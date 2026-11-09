@@ -591,12 +591,12 @@ export async function summary(tx: Tx, orgId: string, since: Date): Promise<Summa
 
 /** The nightly purge (D-963, D-964): events past their brand's retention, signals past 60 days. */
 export async function purge(tx: Tx, orgId: string): Promise<number> {
-  const events = await tx.execute<{ id: string }>(sql`
+  const removed = await tx.execute<{ id: string }>(sql`
     delete from tracking.events where org_id = ${orgId} and expires_at < now() returning id
   `);
   const signals = await tx.execute<{ order_id: string }>(sql`
     delete from tracking.order_signals where org_id = ${orgId} and expires_at < now()
     returning order_id
   `);
-  return events.length + signals.length;
+  return removed.length + signals.length;
 }
