@@ -11,6 +11,7 @@ import {
   type DataTableColumn,
 } from '@elysium/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useId, useMemo, useState } from 'react';
 
 import { useAbility } from '../../auth/session.js';
@@ -129,7 +130,7 @@ function MetaForm({ initial }: { readonly initial: MetaConnection }) {
   });
 
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
-  const check = (key: 'spendImportEnabled' | 'capiEnabled' | 'sendNameAndCity', label: string) => (
+  const check = (key: 'spendImportEnabled', label: string) => (
     <label className="flex items-center gap-2 text-sm">
       <input
         type="checkbox"
@@ -171,16 +172,6 @@ function MetaForm({ initial }: { readonly initial: MetaConnection }) {
           onChange={(event) => set({ adAccountId: event.target.value })}
         />
       </Field>
-      <Field label={t('marketing.meta.pixel')} id={`${id}-pixel`}>
-        <input
-          id={`${id}-pixel`}
-          inputMode="numeric"
-          className={`${control} font-mono`}
-          disabled={!canEdit}
-          value={draft.pixelId}
-          onChange={(event) => set({ pixelId: event.target.value })}
-        />
-      </Field>
       <Field
         label={t('marketing.meta.newToken')}
         id={`${id}-token`}
@@ -196,23 +187,16 @@ function MetaForm({ initial }: { readonly initial: MetaConnection }) {
           onChange={(event) => set({ token: event.target.value })}
         />
       </Field>
-      <Field
-        label={t('marketing.meta.testCode')}
-        id={`${id}-test`}
-        hint={t('marketing.meta.testCodeHint')}
-      >
-        <input
-          id={`${id}-test`}
-          className={`${control} font-mono`}
-          disabled={!canEdit}
-          value={draft.testEventCode}
-          onChange={(event) => set({ testEventCode: event.target.value })}
-        />
-      </Field>
       <div className="space-y-2 md:col-span-2">
         {check('spendImportEnabled', t('marketing.meta.importSwitch'))}
-        {check('capiEnabled', t('marketing.meta.capiSwitch'))}
-        {check('sendNameAndCity', t('marketing.meta.consentSwitch'))}
+        {/* M54 (D-957): conversions are sent from Settings → Tracking now; these values are
+            kept as they were and no longer send anything. */}
+        <p className="text-xs text-muted-foreground">
+          {t('marketing.meta.movedToTracking')}{' '}
+          <Link to="/settings/tracking" className="underline underline-offset-2">
+            {t('marketing.meta.trackingLink')}
+          </Link>
+        </p>
       </div>
       {data.lastImportAt === null ? null : (
         <p className="text-sm text-muted-foreground md:col-span-2">

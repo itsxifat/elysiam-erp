@@ -1529,7 +1529,7 @@ The owner's request of 2026-11-09 and 2026-11-10 (plan: `docs/plans/M54.md`; D-9
 
 1. A desk, a chat, a phone, a website and an ncom order, each confirmed, make exactly one `Purchase` per enabled destination, even with `order.status_changed` delivered twice; their placed, delivered, returned and cancelled stages make their own events where switched on; a brand with tracking off gets none.
 2. A website order's server `Purchase`, sent at confirmation, carries the checkout's `fbp`, `fbc`, IP, user agent and page URL; its UTMs and campaign link are on the order, and the marketing dashboard attributes it; the website's config turns the browser `Purchase` off.
-3. A cancel or return after a sent `Purchase` gives GA4 one `refund` (the difference for a partial delivery) and Meta the stage event; a purchase never sent gets neither.
+3. A cancel or return after a sent `Purchase` gives GA4 one `refund` (the difference for a partial delivery) and Meta the stage event; a purchase never sent gets no refund (its cancel is still a stage event, D-967).
 4. A payload snapshot per platform holds no plaintext phone, email or name, a stable event id and the value in BDT to the poisha; an event past a platform's time limit is skipped with the reason.
 5. Secrets are sealed, write-only and shown as fingerprints; only org_admin changes a destination's ids or secrets; marketing switches and reads the log; another brand sees nothing (RLS on every new table).
 6. A brand's existing Website → Tracking and Marketing → Meta settings appear in Settings → Tracking without being entered again; an old website (no new fields) keeps working.

@@ -5,7 +5,10 @@ import { sql } from 'drizzle-orm';
 import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
+import { attachScope } from '../../platform/auth/scope.js';
 import { open, seal } from '../../platform/crypto/sealed-box.js';
+import type { ActiveContext } from '../../platform/http/context.js';
 import type { DeliveredEvent } from '../../platform/events/dispatcher.js';
 import { JobsRuntime } from '../../platform/jobs/jobs.runtime.js';
 import {
@@ -20,8 +23,10 @@ import { sealToken } from '../marketing/credentials.js';
 import { MARKETPLACE_QUEUE_DEFINITIONS } from '../marketplace/marketplace.queues.js';
 import { NOTIFY_QUEUES } from '../notify/notify.queues.js';
 import { ORDERS_API, type OrdersApi } from '../orders/orders.api.js';
+import { OrdersService } from '../orders/orders.service.js';
 import {
   applyOrderMigrations,
+  ownRiderCourier,
   seedCustomer,
   seedOrder,
   seedStockLevel,
@@ -30,7 +35,7 @@ import { signStorefront } from '../storefront/signature.js';
 import { STOREFRONT_QUEUE_DEFINITIONS } from '../storefront/storefront.queues.js';
 import { insertTestSiteKey, type TestSiteKey } from '../storefront/storefront.testing.js';
 import { upsertTrackingSettings } from '../storefront/web-marketing.repository.js';
-import { TrackingDeliveries } from './delivery.service.js';
+import { TrackingDeliveries, TrackingRetryLater } from './delivery.service.js';
 import { TrackingOrderEvents } from './order-events.service.js';
 import { FakeTrackingGateway, TRACKING_GATEWAY } from './providers/gateway.js';
 import { TrackingSetupService } from './setup.service.js';
@@ -358,7 +363,10 @@ describe('Settings → Tracking (checks 5, 6, 7)', () => {
       expect(saved.body).not.toContain(TOKEN);
       expect(saved.body).not.toContain(API_SECRET);
     }
-    const view = JSON.parse((await admin.client.request('GET', '/v1/tracking')).body) as {
+    const viewed = await admin.client.request('GET', '/v1/tracking');
+    expect(viewed.body).not.toContain(TOKEN);
+    expect(viewed.body).not.toContain(API_SECRET);
+    const view = JSON.parse(viewed.body) as {
       destinations: { kind: string; ready: boolean; secretFingerprint: string | null }[];
     };
     expect(view.destinations.find((d) => d.kind === 'meta')).toMatchObject({ ready: true });
@@ -497,6 +505,81 @@ describe('every channel’s order (check 1)', () => {
     const after = await eventRows(ORG_A, sql`e.order_id = ${placed[0]?.id ?? ''}`);
     expect(after[0]?.payload_sealed).toBeNull();
     expect(after[0]?.deliveries[0]?.status).toBe('sent');
+  });
+
+  it('writes nothing for a brand that sends nowhere', async () => {
+    for (const body of [
+      metaDestination({ accessToken: undefined, enabled: false }),
+      ga4Destination({ apiSecret: undefined, enabled: false }),
+    ]) {
+      await admin.client.request('PUT', `/v1/tracking/destinations/${body.kind}`, { body });
+    }
+    const order = await anOrder('facebook');
+    await events.onStatusChanged(statusEvent(ORG_A, order.id, 'confirmed'));
+    expect(await eventRows(ORG_A, sql`e.order_id = ${order.id}`)).toHaveLength(0);
+    for (const body of [
+      metaDestination({ accessToken: undefined }),
+      ga4Destination({ apiSecret: undefined }),
+    ]) {
+      await admin.client.request('PUT', `/v1/tracking/destinations/${body.kind}`, { body });
+    }
+  });
+
+  it('tracks a desk order confirmed through the state machine, from its own outbox rows', async () => {
+    const context = {
+      orgId: ORG_A,
+      userId: 'usr_tracking_desk',
+      isSuperAdmin: false,
+      roles: ['org_admin'],
+      branchIds: [],
+      branchIdsByRole: {},
+      requestId: randomUUID(),
+    } as unknown as ActiveContext;
+    const request = (): AuditableRequest => {
+      const value = {} as AuditableRequest;
+      attachScope(value, 'update', 'Order', { kind: 'all' });
+      return value;
+    };
+    const desk = harness.app.get(OrdersService, { strict: false });
+    const created = await desk.create(context, request(), {
+      channel: 'whatsapp',
+      customerId,
+      locationId: await warehouseId(ORG_A),
+      courierId: await ownRiderCourier(ORG_A),
+      deliveryChargePoisha: '6000',
+      lines: [{ skuId, qty: 1, unitPricePoisha: '150000' }],
+    });
+    await desk.confirm(context, request(), created.id);
+    const outbox = await withSystem(
+      async (tx) =>
+        tx.execute<{ id: string; name: string; payload: unknown; occurred_at: string }>(sql`
+          select id, name, payload, created_at as occurred_at from events.outbox
+          where org_id = ${ORG_A} and payload->>'id' = ${created.id}
+            and name in ('order.created', 'order.status_changed')
+          order by created_at, id
+        `),
+      { orgId: ORG_A },
+    );
+    expect(outbox.map((row) => row.name)).toEqual(['order.created', 'order.status_changed']);
+    for (const row of [...outbox, ...outbox]) {
+      const event: DeliveredEvent = {
+        id: row.id,
+        orgId: ORG_A,
+        name: row.name,
+        payload: row.payload,
+        rooms: [],
+        attempts: 1,
+        occurredAt: new Date(row.occurred_at),
+        actorUserId: null,
+      };
+      if (row.name === 'order.created') await events.onOrderCreated(event);
+      else await events.onStatusChanged(event);
+    }
+    const rows = await eventRows(ORG_A, sql`e.order_id = ${created.id}`);
+    expect(rows.map((row) => [row.event_name, row.value_poisha, row.action_source])).toEqual([
+      ['OrderPlaced', '150000', 'chat'],
+      ['Purchase', '150000', 'chat'],
+    ]);
   });
 
   it('sends the other stages as their own events where they are routed', async () => {
@@ -639,6 +722,33 @@ describe('the website (checks 2 and 3)', () => {
     expect(meta.user_data.fbc).toMatch(/^fb\.1\.\d+\.IwAR0hub$/);
     expect(meta.user_data.client_ip_address).toBe('203.0.113.10');
     expect(meta.user_data.em).toBe(sha('rahima@example.com'));
+    expect(meta.user_data.client_user_agent).toBe('Mozilla/5.0');
+    // Exactly these identifiers: hashes, Meta's browser ids, the address and the browser.
+    expect(Object.keys(meta.user_data).sort()).toEqual([
+      'client_ip_address',
+      'client_user_agent',
+      'country',
+      'em',
+      'external_id',
+      'fbc',
+      'fbp',
+      'ph',
+    ]);
+    expect((meta as unknown as { custom_data: unknown }).custom_data).toEqual({
+      currency: 'BDT',
+      value: 1500,
+      order_id: orderNo,
+      content_type: 'product',
+      content_ids: [skuCode],
+      contents: [
+        { id: skuCode, quantity: 1, item_price: 1500, name: expect.any(String) as string },
+      ],
+      num_items: 1,
+    });
+    const ga4Text = JSON.stringify(gateway.ga4.at(-1)?.payload);
+    for (const plain of ['rahima', 'Rahima', '01712340001', '8801712340001', 'example.com']) {
+      expect(ga4Text.includes(plain), plain).toBe(false);
+    }
     expect(gateway.ga4.at(-1)?.payload).toMatchObject({
       client_id: '333.444',
       events: [{ name: 'purchase', params: { transaction_id: orderNo, currency: 'BDT' } }],
@@ -667,6 +777,7 @@ describe('the website (checks 2 and 3)', () => {
       sql`e.order_id = ${orderId} and e.kind = 'stage' and e.stage = 'cancelled'`,
     );
     expect(cancel[0]?.event_name).toBe('OrderCancelled');
+    expect(cancel[0]?.deliveries.map((d) => d.destination)).toContain('meta');
 
     const unsent = await anOrder('facebook', { status: 'cancelled' });
     await events.onStatusChanged(statusEvent(ORG_A, unsent.id, 'cancelled'));
@@ -700,6 +811,12 @@ describe('the website (checks 2 and 3)', () => {
     const refunds = await eventRows(ORG_A, sql`e.order_id = ${order.id} and e.kind = 'refund'`);
     expect(refunds.map((row) => [row.event_id, row.value_poisha])).toEqual([
       [`refund_delivered_${order.orderNo}`, '125000'],
+    ]);
+    const stages = await eventRows(ORG_A, sql`e.order_id = ${order.id} and e.kind = 'stage'`);
+    expect(stages.map((row) => [row.event_name, row.value_poisha])).toEqual([
+      ['Purchase', '250000'],
+      ['OrderDelivered', '125000'],
+      ['OrderReturned', '125000'],
     ]);
   });
 
@@ -816,6 +933,21 @@ describe('deliveries (checks 4 and 7)', () => {
       `/v1/tracking/deliveries/${deliveryId}/retry`,
     );
     expect(again.statusCode).toBe(409);
+  });
+
+  it('leaves an answer a retry could change queued for pg-boss to try again, then sends it', async () => {
+    const order = await anOrder('phone');
+    await events.onStatusChanged(statusEvent(ORG_A, order.id, 'confirmed'));
+    const [row] = await eventRows(ORG_A, sql`e.order_id = ${order.id}`);
+    const deliveryId = row?.deliveries[0]?.id ?? '';
+    gateway.failNextMeta = 'Meta did not answer in time.';
+    gateway.failNextMetaRetryable = true;
+    await expect(deliveries.deliver(ORG_A, deliveryId)).rejects.toBeInstanceOf(TrackingRetryLater);
+    const [waiting] = await eventRows(ORG_A, sql`e.order_id = ${order.id}`);
+    expect(waiting?.deliveries[0]).toMatchObject({ status: 'queued' });
+    await deliveries.deliver(ORG_A, deliveryId);
+    const [sent] = await eventRows(ORG_A, sql`e.order_id = ${order.id}`);
+    expect(sent?.deliveries[0]).toMatchObject({ status: 'sent' });
   });
 
   it('skips an event past the platform’s limit with the reason', async () => {

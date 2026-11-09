@@ -65,24 +65,29 @@ export class FakeTrackingGateway implements TrackingGateway {
   readonly ga4: Ga4Send[] = [];
   /** Set to make the next Meta send fail, once. */
   failNextMeta: string | null = null;
+  /** Whether that failure is one a retry could change (a timeout, a 5xx). */
+  failNextMetaRetryable = false;
 
   clear(): void {
     this.meta.length = 0;
     this.ga4.length = 0;
     this.failNextMeta = null;
+    this.failNextMetaRetryable = false;
   }
 
   sendMeta(request: MetaSend): Promise<PlatformResult> {
     if (this.failNextMeta !== null) {
       const error = this.failNextMeta;
+      const retryable = this.failNextMetaRetryable;
       this.failNextMeta = null;
+      this.failNextMetaRetryable = false;
       return Promise.resolve({
         status: 'error',
-        httpStatus: 400,
+        httpStatus: retryable ? 503 : 400,
         latencyMs: 0,
         error,
         detail: {},
-        retryable: false,
+        retryable,
       });
     }
     this.meta.push(request);

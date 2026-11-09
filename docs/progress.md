@@ -4391,23 +4391,38 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   web root (the till's receipt, the console's sticker preview); a 4 × 6 label rendered with
   Elysiam's own API and Gotenberg prints it.
 
-## 2026-11-10 · M54a (in progress) · the tracking hub, server side
+## 2026-11-10 · M54a · the tracking hub: every channel's orders to Meta and GA4, Purchase on confirm
 
-- **Status:** branch `m54-tracking-hub`, not merged, not deployed. Plan `docs/plans/M54.md`,
-  decisions D-957 to D-973.
-- **Done:** schema `tracking` (migrations 0172, 0173: five tables, RLS forced, immutability
-  triggers); domain `@elysium/domain/tracking` (stages, ids, values, refunds, routing, payloads;
-  19 tests with fast-check); server module `tracking` (settings and destinations, sealed
-  secrets, one-time import of Website → Tracking and Marketing → Meta, outbox subscribers for
-  every channel, one delivery job per platform, log, summary, Retry, test send);
-  `ORDERS_API.trackingFacts`; checkout hands signals and puts UTMs and the campaign link on the
-  order; payments release a waiting Purchase; marketing's delivered-Purchase sender retired;
-  the three old `/v1/storefront/tracking*` routes removed, eight `/v1/tracking*` routes added
-  with route-matrix fixtures; brand compose passes `BRAND_TRACKING_PROVIDER`/`_ENABLED`.
-- **Tests:** `tracking.e2e.test.ts` 13/13, `marketing.db.test.ts` 21/21, storefront suites
-  green; tenancy guard 70/70. The marketplace failure ("label is not printed yet") is main's.
-- **Left for M54a:** the console's Settings → Tracking screen (Website → Tracking now calls
-  removed routes: replace or redirect it before deploying), the order page's Tracking card, the
-  runbook `docs/runbooks/tracking.md`, CLAUDE.md commands, architecture §11/§31 update, the
-  route-matrix and cost-sweep runs, `pnpm api:client`, `pnpm verify`, ledger-auditor,
-  acceptance-auditor, a stack spec. Then M54b.
+- **Decisions:** D-957 to D-973, and the row amended after the ledger audit. Plan
+  `docs/plans/M54.md`; runbook `docs/runbooks/tracking.md`. Branch `m54-tracking-hub`.
+- **Schema:** `tracking` (migrations 0172, 0173): settings, destinations, events, deliveries,
+  order signals; RLS forced on all five; an event never changes but for clearing its sealed
+  payload; a delivery moves queued → sent/failed/skipped, failed → queued (Retry) only.
+- **Domain:** `@elysium/domain/tracking`: stages and ids (`purchase_<order no>` for the Purchase
+  stage), values (net items, no delivery), refunds that never exceed the purchase (fast-check),
+  routing, Meta and GA4 payloads, time limits.
+- **Server:** module `tracking`: Settings → Tracking's API (8 routes, `Tracking` and
+  `TrackingCredentials`), one-time import of Website → Tracking and Marketing → Meta (a pixel
+  from Marketing → Meta arrives switched off), outbox subscribers for every channel, one delivery
+  job per platform, the log, the week, Retry, Send test event. `ORDERS_API.trackingFacts`.
+  Checkout hands the signals and puts UTMs and the campaign link on the order; payments release a
+  waiting Purchase; marketing's delivered-Purchase sender is retired; the old
+  `/v1/storefront/tracking*` routes are gone. `BRAND_TRACKING_PROVIDER`/`_ENABLED` in the compose.
+- **Console:** Settings → Tracking (platforms, the Purchase stage and stage grid, the website's
+  events and paths, the week, the log with Retry); Website → Tracking redirects there; the order
+  page's Tracking card; Marketing → Meta keeps the ad account and token for the spend import.
+- **Tests:** tracking e2e 18/18 on real Postgres (every channel once, a desk order through the
+  state machine replayed from its outbox rows, the website's signals and campaign, refunds, the
+  waiting payment, Retry and pg-boss's retry, too old, the log and RLS, the import), domain 19,
+  config 3, worker 1; marketing.db 21, storefront suites 77, console 46 + 113, tenancy guard 70,
+  route matrix and cost sweep. `pnpm test`: 95 failures, the same as main (packing, courier
+  handover and orders "label not printed"), none in tracking.
+- **Gates:** format, lint, typecheck, build, bundle 249.8 KB of 250, white-label, migrations,
+  schema drift, route matrix (688 routes), i18n, API client: PASS. `pnpm verify` as a whole is
+  red only through main's 95.
+- **Audits:** ledger-auditor 0 critical, 5 warnings, all fixed; acceptance-auditor's 8 gaps
+  closed.
+- **Not run:** the console's `web-marketing.stack.ts` (updated for Settings → Tracking): its stack
+  needs this project's Postgres on 5432, held by another project's container on this machine.
+- **Left:** M54b (TikTok, Google Ads, ads in chats); the website repository's half of D-965.
+- **New dependencies:** none.
