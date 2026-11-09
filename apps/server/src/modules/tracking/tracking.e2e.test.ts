@@ -1096,7 +1096,7 @@ describe('the one-time import (check 6)', () => {
   });
 
   it('imports a pixel marketing set in Marketing → Meta switched off, for an org admin (W3)', async () => {
-    const orgC = SEED_ORG_IDS['orvo'] ?? '';
+    const orgC = SEED_ORG_IDS.orvo ?? '';
     const token = sealToken('EAAB-marketing-only-token-000000002', orgC, {
       key: process.env.MARKETING_CREDENTIALS_KEY,
       keyId: 'v1',
