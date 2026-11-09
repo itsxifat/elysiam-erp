@@ -17,9 +17,15 @@ import {
   type OrderDocumentData,
 } from '../../orders/order-documents.js';
 import { SAMPLE_BRAND, SAMPLE_ORDER } from '../../orders/order-documents.sample.js';
-import { encodePng } from './png.js';
+import { decodePng, encodePng } from './png.js';
 import type { MonoBitmap } from './raster.js';
-import { renderForPrinter, testPage, type PrinterPaper, type PrintPage } from './render.js';
+import {
+  renderForPrinter,
+  renderPictureForBrowser,
+  testPage,
+  type PrinterPaper,
+  type PrintPage,
+} from './render.js';
 
 /**
  * A lot's label and slip made ready for a thermal printer through the real Gotenberg (M46,
@@ -361,5 +367,43 @@ describe('a lot’s label and slip on a thermal printer (D-811)', () => {
     const box = /\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/.exec(text);
     expect(Math.abs(Number(box?.[1]) - 283.46)).toBeLessThan(1);
     expect(Math.abs(Number(box?.[2]) - 425.2)).toBeLessThan(1);
+  });
+
+  it('pictures the label for the browser station at the printer’s dots, its bars readable (D-976)', async (context) => {
+    if (!ready) context.skip();
+    const png = await renderPictureForBrowser(client, await lotPage('label'), {
+      language: 'pdf',
+      widthUm: 101_600,
+      heightUm: 152_400,
+      dpi: 203,
+      copies: 1,
+    });
+    const image = decodePng(png);
+    // Exactly the paper's dots, so Chrome prints one pixel to one dot: 812 × 1218, not the
+    // byte-padded 816 the thermal languages carry.
+    expect(image.width).toBe(812);
+    expect(image.height).toBe(1218);
+    expect(image.channels).toBe(1);
+    // Pure black and white: no grey edge for a driver to dither.
+    expect(image.data.every((value) => value === 0 || value === 255)).toBe(true);
+    const widthBytes = Math.ceil(image.width / 8);
+    const rows = new Uint8Array(widthBytes * image.height);
+    for (let y = 0; y < image.height; y += 1) {
+      for (let x = 0; x < image.width; x += 1) {
+        if (image.data[y * image.width + x] === 0) {
+          const at = y * widthBytes + (x >> 3);
+          rows[at] = (rows[at] ?? 0) | (0x80 >> (x & 7));
+        }
+      }
+    }
+    const bitmap: MonoBitmap = {
+      widthDots: widthBytes * 8,
+      widthBytes,
+      heightDots: image.height,
+      rows,
+    };
+    expect(rowsReading(bitmap, EXPECTED)).toBeGreaterThanOrEqual(70);
+    await mkdir(REVIEW_DIR, { recursive: true });
+    await writeFile(path.join(REVIEW_DIR, 'label-lot-2-of-3-browser-station.png'), png);
   });
 });

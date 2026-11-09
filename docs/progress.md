@@ -4471,3 +4471,33 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   one-time import found nothing on either brand (`imported_from = none`): neither ERP had
   Website → Tracking or Marketing → Meta settings saved, so nothing is sent until an org admin
   enters the pixel, token and GA4 ids in Settings → Tracking and the test events pass.
+
+## 2026-11-10 · fix · Print all labels: one dialog for every label, confirmed only once Chrome's print is over (D-976)
+
+- **The report:** Print all labels opened Chrome's print dialog for one label, it opened and shut
+  over and over, nothing printed, and the log said every label printed.
+- **Cause, from production's log:** six labels queued at 14:15:04 were each marked printed about
+  1.1 s apart. The station printed each job's PDF from a hidden frame; Chrome's `print()` of a PDF
+  in a frame returns before its dialog closes, so the loop confirmed the job, loaded the next PDF
+  into the same frame and shut the dialog it had just opened. The `blob:` PDF also inherits the
+  console's `object-src 'none'`.
+- **Server:** `GET /v1/labels/station/jobs/:id/document?format=png` gives the page as a 1-bit
+  picture at the printer's own dots (the thermal drivers' raster, cut to the paper's exact width),
+  with `x-page-width-um` and `x-page-height-um` (`renderPictureForBrowser`, `dotsAsPng`). The PDF
+  stays the default.
+- **Console:** the station takes the waiting jobs of one printer (at most 50), fetches their
+  pictures four at a time, prints them as one HTML document (`@page` at the paper's size, a page
+  a copy, `image-rendering: pixelated`) with one `print()` call, and confirms them only after the
+  call returned and the frame's `afterprint` came. A failed picture fails that job alone. Print
+  station shows how many labels are in the print under way.
+- **Tests:** `background-station.test.tsx` (one print call for six labels × 2 copies, a print call
+  that returns at once is waited on until `afterprint`, kiosk, the sheet's page CSS, fetching in
+  fours) 14/14 with the queue panels; `render.gotenberg.test.ts` 20/20 against Gotenberg, the new
+  case reading the lot's bars back off the browser picture (812 × 1218, pure black and white,
+  `docs/review/M46/label-lot-2-of-3-browser-station.png`).
+- **Verify:** format, lint, typecheck, build, bundle, white-label, migrations, schema, routes and
+  i18n pass. Main was already red before this change, and it still is: 95 tests in 12 files (packing's
+  "label not printed" gate in the pack, camera, label and handover e2e suites, orders, advances,
+  offers, the domain's self-approval check) and the api-client drift from M54's tracking routes.
+  Each failure is the same on `ca1e386d` without this change (labels + pack-station 38/49 failing
+  both ways). Follow-up: bring those suites and the generated client up to main.

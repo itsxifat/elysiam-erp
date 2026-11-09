@@ -42,7 +42,12 @@ import {
   ippSucceeded,
   parseIppResponse,
 } from './printers/ipp.js';
-import { renderForPrinter, testPage, type PrintPage } from './printers/render.js';
+import {
+  renderForPrinter,
+  renderPictureForBrowser,
+  testPage,
+  type PrintPage,
+} from './printers/render.js';
 import { PRINTER_TRANSPORT, PrinterIoError, type PrinterTransport } from './printers/transport.js';
 import { printerPasswordBinding } from './printers.service.js';
 import { mapPackingErrors, PackingError } from './station.errors.js';
@@ -920,12 +925,17 @@ export class PrintingService {
     );
   }
 
-  /** One job's PDF for the station to print: the job is then being sent. */
+  /**
+   * One job's page for the station to print: the job is then being sent. A PDF, or (D-976) a
+   * black-and-white picture at the printer's dots, which the station prints in one dialog with
+   * the other waiting jobs.
+   */
   async stationDocument(
     context: ActiveContext,
     request: object,
     token: string | null,
     jobId: string,
+    format: 'pdf' | 'png' = 'pdf',
   ) {
     return mapPackingErrors(async () => {
       const prepared = await withOrg(
@@ -959,17 +969,24 @@ export class PrintingService {
         prepared.printer,
         prepared.terminal.name,
       );
-      const rendered = await renderForPrinter(this.gotenberg, page, {
+      const paper = {
         language: 'pdf',
         widthUm: prepared.printer.width_um,
         heightUm: prepared.printer.height_um,
         dpi: prepared.printer.dpi,
         copies: 1,
-      });
+      } as const;
+      const bytes =
+        format === 'png'
+          ? await renderPictureForBrowser(this.gotenberg, page, paper)
+          : (await renderForPrinter(this.gotenberg, page, paper)).bytes;
       return {
-        bytes: rendered.bytes,
-        filename: `${prepared.job.order_no === '' ? 'test' : prepared.job.order_no}-${prepared.job.document}-${String(prepared.job.lot_no)}.pdf`,
+        bytes,
+        format,
+        filename: `${prepared.job.order_no === '' ? 'test' : prepared.job.order_no}-${prepared.job.document}-${String(prepared.job.lot_no)}.${format}`,
         copies: prepared.job.copies,
+        widthUm: prepared.printer.width_um,
+        heightUm: prepared.printer.height_um,
       };
     });
   }

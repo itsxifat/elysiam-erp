@@ -2,8 +2,8 @@ import { code128Svg } from '@elysium/domain';
 
 import type { GotenbergAsset, GotenbergClient } from '../../files/pdf/gotenberg.client.js';
 import { escposJob, tsplJob, zplJob } from './languages.js';
-import { decodePng } from './png.js';
-import { dotsFor, toMonochrome } from './raster.js';
+import { decodePng, encodePng } from './png.js';
+import { dotsFor, toMonochrome, type MonoBitmap } from './raster.js';
 
 /**
  * A page made ready for one printer (M46, D-811, D-822): the order's slip or label, or a test
@@ -65,6 +65,27 @@ export async function renderForPrinter(
     });
     return { format: 'pdf', bytes };
   }
+  const bitmap = await pageDots(gotenberg, page, paper, scale);
+  const bytes =
+    paper.language === 'tspl'
+      ? tsplJob(bitmap, { widthUm: paper.widthUm, heightUm: paper.heightUm, copies: paper.copies })
+      : paper.language === 'zpl'
+        ? zplJob(bitmap, { copies: paper.copies })
+        : escposJob(bitmap, { copies: paper.copies });
+  return { format: 'raw', bytes };
+}
+
+/**
+ * The page at the printer's dots, one bit a dot (D-811): Chromium's screenshot at the printer's
+ * dpi, thresholded. What a thermal printer's language carries, and what the browser station
+ * prints (D-976).
+ */
+async function pageDots(
+  gotenberg: GotenbergClient,
+  page: PrintPage,
+  paper: PrinterPaper,
+  scale: number,
+): Promise<MonoBitmap> {
   const widthDots = dotsFor(paper.widthUm, paper.dpi);
   const heightDots = dotsFor(paper.heightUm, paper.dpi);
   // Chromium lays a CSS inch out as 96 px: zoom by dpi / 96 so a millimetre is the printer's
@@ -82,14 +103,36 @@ export async function renderForPrinter(
     height: heightDots,
     fullPage: false,
   });
-  const bitmap = toMonochrome(decodePng(png), { widthDots, heightDots });
-  const bytes =
-    paper.language === 'tspl'
-      ? tsplJob(bitmap, { widthUm: paper.widthUm, heightUm: paper.heightUm, copies: paper.copies })
-      : paper.language === 'zpl'
-        ? zplJob(bitmap, { copies: paper.copies })
-        : escposJob(bitmap, { copies: paper.copies });
-  return { format: 'raw', bytes };
+  return toMonochrome(decodePng(png), { widthDots, heightDots });
+}
+
+/** One-bit dots as a grey PNG exactly `widthDots` across (the byte padding cut off). */
+export function dotsAsPng(bitmap: MonoBitmap, widthDots: number): Uint8Array {
+  const width = Math.min(widthDots, bitmap.widthDots);
+  const data = new Uint8Array(width * bitmap.heightDots).fill(255);
+  for (let y = 0; y < bitmap.heightDots; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const byte = bitmap.rows[y * bitmap.widthBytes + (x >> 3)] ?? 0;
+      if (byte & (0x80 >> (x & 7))) data[y * width + x] = 0;
+    }
+  }
+  return encodePng({ width, height: bitmap.heightDots, channels: 1, data });
+}
+
+/**
+ * The page as a picture for the browser print station (D-976): black and white at the printer's
+ * own dots per inch, so the browser's print maps one pixel to one dot on a thermal printer.
+ * Chrome's `print()` of a PDF in a frame returns before its dialog closes (and the viewer is
+ * refused under the console's `object-src 'none'`); an HTML page of pictures prints the way a
+ * page does, and many labels go in one dialog.
+ */
+export async function renderPictureForBrowser(
+  gotenberg: GotenbergClient,
+  page: PrintPage,
+  paper: PrinterPaper,
+): Promise<Uint8Array> {
+  const bitmap = await pageDots(gotenberg, page, paper, fitScale(page, paper));
+  return dotsAsPng(bitmap, dotsFor(paper.widthUm, paper.dpi));
 }
 
 const escape = (value: string) =>

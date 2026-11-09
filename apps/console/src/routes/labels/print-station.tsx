@@ -34,8 +34,8 @@ export function PrintStation() {
   if (!label) {
     return <EmptyState title={t('lb.station.title')} detail={t('lb.station.needBinding')} />;
   }
-  const waiting = (jobs.data?.items ?? []).filter((job) => job.id !== station.busy);
-  const { paused, busy, last, failure } = station;
+  const waiting = (jobs.data?.items ?? []).filter((job) => !station.batch.includes(job.id));
+  const { paused, busy, batch, last, failure } = station;
   return (
     <div className="space-y-4" data-testid="print-station">
       <section className="space-y-3 rounded-lg border border-border bg-card p-5">
@@ -61,7 +61,7 @@ export function PrintStation() {
                     ? t('lb.station.paused')
                     : busy === null
                       ? t('lb.station.waiting')
-                      : t('lb.station.printing')}
+                      : `${t('lb.station.printing')} (${String(batch.length)})`}
             </StatusBadge>
             {/* Only the tab that prints can pause it (D-900's review). */}
             <Button

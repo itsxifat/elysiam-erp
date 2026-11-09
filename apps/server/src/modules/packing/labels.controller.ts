@@ -226,12 +226,17 @@ export class LabelsController {
     return this.printing.stationJobs(requireContext(request), request, tokenOf(request));
   }
 
-  /** One job's PDF for the station to print; the job is then being sent. */
+  /**
+   * One job's page for the station to print; the job is then being sent. A PDF, or with
+   * `?format=png` the page as a black-and-white picture at the printer's dots and the paper's
+   * size in headers (D-976).
+   */
   @RequireAbility('update', 'Order')
   @Get('station/jobs/:id/document')
   async stationDocument(
     @Req() request: FastifyRequest,
     @Param('id') id: string,
+    @Query('format') format: string | undefined,
     @Res() reply: FastifyReply,
   ): Promise<void> {
     const rendered = await this.printing.stationDocument(
@@ -239,11 +244,14 @@ export class LabelsController {
       request,
       tokenOf(request),
       parse(idSchema, id),
+      format === 'png' ? 'png' : 'pdf',
     );
     await reply
-      .header('content-type', 'application/pdf')
+      .header('content-type', rendered.format === 'png' ? 'image/png' : 'application/pdf')
       .header('content-disposition', `inline; filename="${rendered.filename}"`)
       .header('x-print-copies', String(rendered.copies))
+      .header('x-page-width-um', String(rendered.widthUm))
+      .header('x-page-height-um', String(rendered.heightUm))
       .header('cache-control', 'no-store')
       .send(Buffer.from(rendered.bytes));
   }

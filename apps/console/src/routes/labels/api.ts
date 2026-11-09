@@ -334,15 +334,34 @@ export const stationJobs = () =>
     { headers: terminalHeaders() },
   );
 
-/** One job's PDF, fetched with the session and the binding (same-origin as a blob). */
-export async function stationDocument(jobId: string): Promise<Blob> {
+/**
+ * One job's page as a picture (D-976): black and white at the printer's own dots, with the paper's
+ * size. Fetched with the session and the binding, same-origin, as a blob;
+ * fetching it marks the job being sent from this computer.
+ */
+export interface StationPicture {
+  readonly blob: Blob;
+  readonly widthUm: number;
+  readonly heightUm: number;
+}
+
+export async function stationPicture(jobId: string): Promise<StationPicture> {
   const response = await fetch(
-    new URL(`/v1/labels/station/jobs/${jobId}/document`, env.VITE_API_URL),
+    new URL(`/v1/labels/station/jobs/${jobId}/document?format=png`, env.VITE_API_URL),
     { credentials: 'include', headers: terminalHeaders() },
   );
   if (!response.ok)
     throw new Error(`The print job could not be fetched (${String(response.status)}).`);
-  return response.blob();
+  const size = (name: string) => {
+    const value = Number(response.headers.get(name));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  };
+  const widthUm = size('x-page-width-um');
+  const heightUm = size('x-page-height-um');
+  if (widthUm === null || heightUm === null) {
+    throw new Error('The print job came without its paper size.');
+  }
+  return { blob: await response.blob(), widthUm, heightUm };
 }
 
 export const stationResult = (jobId: string, result: 'printed' | 'failed', error?: string) =>

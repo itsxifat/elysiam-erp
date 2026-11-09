@@ -214,7 +214,7 @@ const en = {
 
   'lb.station.title': 'Print station',
   'lb.station.detail':
-    'This computer prints this terminal’s browser-printer jobs by itself while the ERP is open on it, on any page; each print is confirmed to the server. This page shows what it is printing.',
+    'This computer prints this terminal’s browser-printer jobs by itself while the ERP is open on it, on any page. The labels waiting go together in one print, and each is confirmed to the server once the print is over. This page shows what it is printing.',
   'lb.station.needBinding':
     'Bind this computer to a label terminal first, on the Terminals tab, to make it a print station.',
   'lb.station.on': 'Printing for',

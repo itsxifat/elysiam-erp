@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../env.js', () => ({ env: { VITE_API_URL: 'http://api.test' } }));
 
-const { printPdf, useStationLock, PRINT_DIALOG_MS } = await import('./background-station.js');
+const { printSheet, sheetHtml, inBatches, useStationLock, PRINT_DIALOG_MS } =
+  await import('./background-station.js');
 
 /**
  * One tab of a label computer prints (D-900): each asks the browser for the terminal's lock, the
@@ -105,43 +106,109 @@ describe('the print station’s lock', () => {
   });
 });
 
-describe('printing a job', () => {
-  /** A frame whose print call takes `printMs`, as Chrome's does with (or without) its dialog. */
-  function frameTaking(printMs: number) {
+describe('printing the waiting labels (D-976)', () => {
+  const LABEL = { widthUm: 101_600, heightUm: 152_400 } as const;
+  const pages = (count: number, copies = 1) =>
+    Array.from({ length: count }, (_, at) => ({
+      url: `blob:label-${String(at)}`,
+      ...LABEL,
+      copies,
+    }));
+
+  /**
+   * A frame like Chrome's: `blocking` prints the way an HTML page's print does, the call
+   * returning when the dialog closes (after `printMs`), `afterprint` fired before it returns;
+   * otherwise the call returns at once and `afterprint` comes `printMs` later, the way Chrome's
+   * print of a PDF in a frame behaved (D-816).
+   */
+  function frameLike({ printMs, blocking }: { printMs: number; blocking: boolean }) {
     let clock = 0;
     vi.spyOn(Date, 'now').mockImplementation(() => clock);
-    const prints: number[] = [];
+    const prints: string[] = [];
+    const loaded: string[] = [];
+    const view = new EventTarget() as EventTarget & { focus: () => void; print: () => void };
+    let html = '';
+    view.focus = () => undefined;
+    view.print = () => {
+      prints.push(html);
+      if (blocking) {
+        clock += printMs;
+        view.dispatchEvent(new Event('afterprint'));
+      } else {
+        setTimeout(() => {
+          clock += printMs;
+          view.dispatchEvent(new Event('afterprint'));
+        }, 300);
+      }
+    };
     const frame = {
       onload: null as (() => void) | null,
-      set src(_url: string) {
+      set srcdoc(value: string) {
+        html = value;
+        loaded.push(value);
         setTimeout(() => this.onload?.(), 0);
       },
-      contentWindow: {
-        focus: () => undefined,
-        print: () => {
-          prints.push(clock);
-          clock += printMs;
-        },
+      get contentDocument() {
+        return {
+          querySelector: (selector: string) =>
+            selector === '.page' && html.includes('class="page"') ? {} : null,
+          images: [],
+        };
       },
+      contentWindow: view,
     };
-    return { frame: frame as unknown as HTMLIFrameElement, prints };
+    return { frame: frame as unknown as HTMLIFrameElement, prints, loaded };
   }
 
-  beforeEach(() => {
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:job');
-    vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined);
-  });
   afterEach(() => vi.restoreAllMocks());
 
-  it('prints each copy, and says nothing of a dialog when Chrome prints silently', async () => {
-    const { frame, prints } = frameTaking(20);
-    const printed = await printPdf(frame, new Blob(['%PDF']), 2);
-    expect(prints).toHaveLength(2);
-    expect(printed.dialog).toBe(false);
+  it('prints every waiting label in one print call, so one dialog, a page a copy', async () => {
+    const { frame, prints } = frameLike({ printMs: 20, blocking: true });
+    await printSheet(frame, pages(6, 2));
+    expect(prints).toHaveLength(1);
+    expect(prints[0]?.match(/class="page"/g)).toHaveLength(12);
+    for (let at = 0; at < 6; at += 1) expect(prints[0]).toContain(`blob:label-${String(at)}`);
   });
 
-  it('notices a print that waited on Chrome’s dialog (no --kiosk-printing)', async () => {
-    const { frame } = frameTaking(PRINT_DIALOG_MS + 500);
-    expect((await printPdf(frame, new Blob(['%PDF']), 1)).dialog).toBe(true);
+  it('is not over until Chrome says the print is: a print call that returns at once is waited on', async () => {
+    const { frame, prints } = frameLike({ printMs: PRINT_DIALOG_MS + 500, blocking: false });
+    let done = false;
+    const printing = printSheet(frame, pages(3)).then((result) => {
+      done = true;
+      return result;
+    });
+    await vi.waitFor(() => expect(prints).toHaveLength(1), { interval: 10 });
+    // print() has returned; the dialog is still open, so the labels are not printed yet.
+    expect(done).toBe(false);
+    const printed = await printing;
+    expect(printed.dialog).toBe(true);
+  });
+
+  it('says nothing of a dialog when Chrome prints silently (--kiosk-printing)', async () => {
+    const { frame } = frameLike({ printMs: 20, blocking: true });
+    expect((await printSheet(frame, pages(1))).dialog).toBe(false);
+  });
+
+  it('lays each picture out at the paper’s size, a pixel a dot, no blank page between labels', () => {
+    const html = sheetHtml(pages(2));
+    expect(html).toContain('@page { size: 101.6mm 152.4mm; margin: 0; }');
+    expect(html).toContain('image-rendering: pixelated');
+    expect(html).toContain('height: calc(152.4mm - 0.3mm)');
+    expect(html).toContain('.page:last-child { break-after: auto; }');
+    expect(() => sheetHtml([])).toThrow();
+  });
+
+  it('asks for the pictures a few at a time, in order', async () => {
+    let running = 0;
+    let most = 0;
+    const results = await inBatches([1, 2, 3, 4, 5, 6, 7, 8, 9], 4, async (n) => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      running -= 1;
+      return n * 10;
+    });
+    expect(results).toEqual([10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    expect(most).toBe(4);
   });
 });
