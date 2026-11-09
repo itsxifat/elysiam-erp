@@ -49,4 +49,6 @@ export * from './targets/index.js';
 export * from './telephony/index.js';
 // M41: presence and desk profiles.
 export * from './team/index.js';
+// M54: the tracking hub (Meta, GA4, TikTok, Google Ads; every channel's order events).
+export * from './tracking/index.js';
 export * from './wallets/index.js';

@@ -68,6 +68,8 @@ export default defineConfig({
     // M33. The website's settings, hero, menu, size charts, old ids and site keys.
     'storefront',
     'supply',
+    // M54. The tracking hub: settings, destinations, events, deliveries, order signals.
+    'tracking',
     // M41. Presence at the desks and each person's desk profile.
     'team',
     // M47. Envo connections, extensions, calls and their recordings, Envo's webhook bodies.
