@@ -1033,6 +1033,25 @@ interface CourierAdapter {
   - spend is one figure per (campaign, Dhaka day); a person's figure is never overwritten by the import (D-252), and nothing posts to the ledger (D-253)
   - each event counts in the period it happened in; ratios are null only on a zero denominator (D-255)
   - the CAPI event and its identifiers are D-256; the delivery hook is D-262; the hashed audience export is D-259
+- **The tracking hub (M54, D-957 to D-973)** replaced both Conversions API senders (M18's delivered
+  Purchase and M35b's website Purchase). Module and schema `tracking`:
+  - `settings` (per brand: the Purchase stage, default **confirmed**; stage × platform routes; the
+    website's browser-event routes and paths; test mode; consent; retention), `destinations` (one
+    per platform: Meta, GA4, and M54b's TikTok and Google Ads; ids, a sealed secret, a test code),
+    `events` (one per order stage, refund, browser event; unique event id), `deliveries` (one per
+    event and platform, each its own `tracking.deliver` job; sent and skipped are final), and
+    `order_signals` (the checkout's browser and click ids, IP and user agent, sealed, 60 days).
+  - It hears `order.created` and `order.status_changed` from the outbox for every channel. The
+    Purchase stage is sent as `Purchase` under `purchase_<order no>` (the website's id); other
+    stages as `OrderPlaced`, `OrderConfirmed`, `OrderDelivered`, `OrderReturned`, `OrderCancelled`.
+    Value is net item value after discounts, excluding delivery (D-960). A cancel or a return
+    after a sent purchase is a GA4 `refund` for what the buyer did not keep (D-967).
+  - Storefront hands it the checkout's signals and payments through `TRACKING_API`; the website's
+    `/storefront/v1/events` and `/tracking/config` delegate to it. Storefront and marketing hand
+    over their old settings once through `TrackingLegacySources` (D-961).
+  - `TRACKING_PROVIDER=fake` (the default) records sends; `live` needs `TRACKING_ENABLED=true`
+    (D-968). Console: Settings → Tracking, and the order page's Tracking card. Runbook:
+    `docs/runbooks/tracking.md`.
 
 ---
 
@@ -1836,7 +1855,8 @@ D-551 to D-556. Four pieces the old website ran, now the ERP's:
   highlighted products, a banner and a pop-up (its picture a public `campaign-asset`), and a
   visit counter. The website reads one with `GET /storefront/v1/custom-links/{code}` and counts a
   visit with a signed `POST`. Console: Website → Campaign links (`Storefront`).
-- **Tracking** (`storefront.tracking_settings`, `storefront.tracking_events`): the Meta pixel and
+- **Tracking** — since M54 the tracking hub's (§11, D-959); what follows is M35b's design, kept
+  for its history (`storefront.tracking_settings`, `storefront.tracking_events`): the Meta pixel and
   Conversions API and GA4 with its Measurement Protocol, per brand. The access token and API
   secret are sealed (`STOREFRONT_CREDENTIALS_KEY`). The website forwards its browser events
   (`POST /storefront/v1/events`); the ERP writes the log row with personal data already
