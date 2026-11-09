@@ -4464,3 +4464,10 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   needs this project's Postgres on 5432, held by another project's container on this machine.
 - **Left:** M54b (TikTok, Google Ads, ads in chats); the website repository's half of D-965.
 - **New dependencies:** none.
+- **Deployed:** `255ed951` (M54a merged with main) to both brands 2026-11-10 with
+  `BRAND_TRACKING_PROVIDER=live` and `BRAND_TRACKING_ENABLED=true` (the owner chose to go live at
+  once; each `.env.brand` backed up as `.env.brand.bak-m54-*`): migrations 0172 and 0173 applied,
+  API and worker healthy on 3501 and 3502, `GET /v1/tracking` 401 unsigned, no worker errors. The
+  one-time import found nothing on either brand (`imported_from = none`): neither ERP had
+  Website → Tracking or Marketing → Meta settings saved, so nothing is sent until an org admin
+  enters the pixel, token and GA4 ids in Settings → Tracking and the test events pass.
