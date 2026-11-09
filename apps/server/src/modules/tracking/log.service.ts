@@ -12,7 +12,7 @@ import type {
 } from '@elysium/contracts/tracking';
 import { TRACKING_DESTINATION_KINDS } from '@elysium/contracts/tracking';
 import { withOrg } from '@elysium/db';
-import { eventStatus, type DeliveryStatus } from '@elysium/domain/tracking';
+import { eventStatus } from '@elysium/domain/tracking';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
 import { AuditService } from '../../platform/audit/audit.service.js';
@@ -174,7 +174,7 @@ function eventView(row: repo.LogRow): TrackingEventView {
     testMode: row.test_mode,
     eventTime: new Date(row.event_time).toISOString(),
     createdAt: new Date(row.created_at).toISOString(),
-    status: eventStatus(views.map((view) => view.status as DeliveryStatus)),
+    status: eventStatus(views.map((view) => view.status)),
     deliveries: views,
   };
 }

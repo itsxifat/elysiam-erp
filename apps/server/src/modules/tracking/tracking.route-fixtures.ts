@@ -7,8 +7,9 @@ import { sql } from 'drizzle-orm';
  * How the route-matrix suite and the cost sweep call M54's routes (D-070). The test environment
  * runs the fake gateway, so nothing reaches Meta or Google. Saving a destination keeps its ids
  * as they are (empty), so marketing's save is the switches' and is admitted; the test send finds
- * nothing set up and is refused with `TRACKING_NOT_READY` (still an admission). Every Retry
- * gets a failed delivery of its own.
+ * nothing set up and is refused with `TRACKING_NOT_READY` (still an admission). Retry is asked
+ * about a delivery still queued and is refused with `TRACKING_RETRY_INVALID` (an admission): the
+ * matrix runs no jobs runtime, and a retry that succeeds enqueues; `tracking.e2e.test.ts` covers it.
  */
 
 interface Call {
@@ -18,8 +19,8 @@ interface Call {
 
 const ORG_A = SEED_ORG_IDS['elysium-lifestyle-bd'] ?? '';
 
-/** A delivery that failed, on an event of its own. */
-async function failedDelivery(): Promise<string> {
+/** A delivery still queued, on an event of its own. */
+async function queuedDelivery(): Promise<string> {
   return withSystem(
     async (tx) => {
       const event = await tx.execute<{ id: string }>(sql`
@@ -31,7 +32,7 @@ async function failedDelivery(): Promise<string> {
       `);
       const delivery = await tx.execute<{ id: string }>(sql`
         insert into tracking.deliveries (org_id, event_row_id, destination, status, attempts, last_error)
-        values (${ORG_A}, ${event[0]?.id ?? ''}, 'meta', 'failed', 1, 'Route matrix')
+        values (${ORG_A}, ${event[0]?.id ?? ''}, 'meta', 'queued', 0, null)
         returning id
       `);
       return delivery[0]?.id ?? '';
@@ -72,6 +73,6 @@ export const TRACKING_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call
   'GET /v1/tracking/summary': () => ({ url: '/v1/tracking/summary' }),
   'GET /v1/tracking/orders/:orderId': () => ({ url: `/v1/tracking/orders/${randomUUID()}` }),
   'POST /v1/tracking/deliveries/:id/retry': async () => ({
-    url: `/v1/tracking/deliveries/${await failedDelivery()}/retry`,
+    url: `/v1/tracking/deliveries/${await queuedDelivery()}/retry`,
   }),
 };

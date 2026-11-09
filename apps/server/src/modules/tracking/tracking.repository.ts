@@ -166,7 +166,7 @@ export async function upsertDestination(
   by: string,
 ): Promise<void> {
   const keep = values.secret === undefined;
-  const sealed = values.secret === undefined || values.secret === null ? null : values.secret;
+  const sealed = values.secret ?? null;
   await tx.execute(sql`
     insert into tracking.destinations
       (org_id, kind, enabled, client_enabled, public_ids, secret_sealed, secret_fingerprint,

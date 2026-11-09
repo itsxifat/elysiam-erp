@@ -2,8 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
   NotFoundException,
+  type HttpException,
 } from '@nestjs/common';
 import type { ErrorCode } from '@elysium/contracts';
 

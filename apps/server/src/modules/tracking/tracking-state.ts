@@ -169,7 +169,7 @@ export function metaTarget(ids: Readonly<Record<string, string>>): string {
 
 /** Its ids and secret are all there, so something can be sent (D-958). */
 export function destinationReady(row: DestinationRow | undefined): boolean {
-  if (row === undefined || row.secret_sealed === null) return false;
+  if (row?.secret_sealed == null) return false;
   if (!AVAILABLE_DESTINATIONS.includes(row.kind as TrackingDestinationKind)) return false;
   const ids = publicIdsOf(row);
   switch (row.kind) {
