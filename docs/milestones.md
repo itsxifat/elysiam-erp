@@ -1511,3 +1511,29 @@ The owner's request of 2026-11-02 (plan: `docs/plans/M53.md`; D-946 to D-950).
 7. A partial delivery's quantities are what the lots ticked hold, never more than the order has.
 8. A brand that chose nothing is asked above five pieces; saving only the video setting keeps that; emptying the field asks nobody.
 9. Typecheck, lint, i18n, migrations, schema drift, the route matrix, the API client, the white-label check and the first-download budget pass.
+
+## M54: One tracking hub for every channel
+
+The owner's request of 2026-11-09 and 2026-11-10 (plan: `docs/plans/M54.md`; D-957 to D-973). Built in two parts: M54a (checks 1 to 7) and M54b (checks 8 to 10). Next: M55 CRM leads pipeline, then M56 after-sales service.
+
+**Build**
+
+- **One place:** Settings → Tracking per brand: Meta, GA4, TikTok and Google Ads destinations, the stage that counts as `Purchase` (default confirmed, D-957), stage events per destination, the website's routes and paths, test mode, consent and retention. Website → Tracking and Marketing → Meta's conversions move there without re-entry.
+- **Every channel:** the `tracking` module hears every order's placed, confirmed, delivered, returned and cancelled stage from the outbox, writes each event once and delivers it to each destination on its own job.
+- **The website's part:** checkout keeps the browser and click ids for later stages and the UTMs and campaign link on the order; the browser stops firing `Purchase` unless it is the placed stage.
+- **Cancels and returns:** GA4 refunds, Google Ads restatements, stage events to Meta and TikTok.
+- **Ads in chats:** the inbox keeps the click-to-message referral, the order made from the chat carries the ad, and its events go to Meta as business messaging.
+- **Watching:** the event log, each destination's week, Retry, Send test event, and a Tracking card on the order page; the live switches in the brand deploy kit.
+
+**Acceptance checks**
+
+1. A desk, a chat, a phone, a website and an ncom order, each confirmed, make exactly one `Purchase` per enabled destination, even with `order.status_changed` delivered twice; their placed, delivered, returned and cancelled stages make their own events where switched on; a brand with tracking off gets none.
+2. A website order's server `Purchase`, sent at confirmation, carries the checkout's `fbp`, `fbc`, IP, user agent and page URL; its UTMs and campaign link are on the order, and the marketing dashboard attributes it; the website's config turns the browser `Purchase` off.
+3. A cancel or return after a sent `Purchase` gives GA4 one `refund` (the difference for a partial delivery) and Meta the stage event; a purchase never sent gets neither.
+4. A payload snapshot per platform holds no plaintext phone, email or name, a stable event id and the value in BDT to the poisha; an event past a platform's time limit is skipped with the reason.
+5. Secrets are sealed, write-only and shown as fingerprints; only org_admin changes a destination's ids or secrets; marketing switches and reads the log; another brand sees nothing (RLS on every new table).
+6. A brand's existing Website → Tracking and Marketing → Meta settings appear in Settings → Tracking without being entered again; an old website (no new fields) keeps working.
+7. `fake` is the default and `live` needs both switches, passed by the brand compose file; Send test event uses the destination's test code; a failed delivery is retried on its own and by Retry.
+8. TikTok: a website order goes as `web` with `ttclid` and `ttp`, a chat order as `offline`; Google Ads: a website order with a `gclid` goes through the Data Manager API with its value in the account's currency (D-971), and is restated after a partial delivery.
+9. A signed referral webhook for each channel stores the ad on its conversation; the thread shows it; Create order prefills the ad; with a messaging dataset the chat order's events go as `business_messaging` with that channel's ids.
+10. `pnpm verify` green; the route matrix, i18n, API client and first-download budget pass; `tracking.stack.ts` with screenshots in `docs/review/M54/`; ledger-auditor (tenancy, permissions); acceptance-auditor.
