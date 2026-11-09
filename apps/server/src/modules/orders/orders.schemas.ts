@@ -64,7 +64,10 @@ const sourceSchema = z
     // customer and the chat links to the order.
     inboxConversationId: uuid.optional(),
     // M54 (D-959): the website's five-digit campaign link the shopper arrived through.
-    campaignLinkCode: z.string().regex(/^[1-9][0-9]{4}$/).optional(),
+    campaignLinkCode: z
+      .string()
+      .regex(/^[1-9][0-9]{4}$/)
+      .optional(),
     utmSource: z.string().max(120).optional(),
     utmMedium: z.string().max(120).optional(),
     utmCampaign: z.string().max(120).optional(),

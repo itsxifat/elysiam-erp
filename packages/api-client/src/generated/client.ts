@@ -1805,6 +1805,11 @@ export const OPERATIONS = {
     path: '/v1/inventory/adjustments',
     ability: 'request:StockAdjustment',
   },
+  postV1InventoryAdjustmentsByIdOpeningCorrection: {
+    method: 'POST',
+    path: '/v1/inventory/adjustments/{id}/opening-correction',
+    ability: 'approve:StockAdjustment',
+  },
   postV1InventoryCounts: {
     method: 'POST',
     path: '/v1/inventory/counts',
@@ -4690,6 +4695,12 @@ export function createApiClient(runtime: ApiRuntime) {
     /** POST /v1/inventory/adjustments */
     postV1InventoryAdjustments: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1InventoryAdjustments, undefined, options),
+    /** POST /v1/inventory/adjustments/:id/opening-correction */
+    postV1InventoryAdjustmentsByIdOpeningCorrection: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1InventoryAdjustmentsByIdOpeningCorrection, input, options),
     /** POST /v1/inventory/counts */
     postV1InventoryCounts: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1InventoryCounts, undefined, options),
