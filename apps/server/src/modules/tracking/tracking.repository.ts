@@ -297,6 +297,7 @@ export async function ga4PurchaseOf(
     join tracking.deliveries d on d.org_id = e.org_id and d.event_row_id = e.id
     where e.org_id = ${orgId} and e.event_id = ${eventId} and e.kind = 'stage'
       and d.destination = 'ga4' and d.status in ('queued', 'sent')
+    for update of e
   `);
   const row = rows[0];
   return row === undefined ? undefined : { valuePoisha: BigInt(row.value_poisha ?? '0') };
@@ -481,6 +482,7 @@ export async function signals(
   const rows = await tx.execute<SignalsRow>(sql`
     select signals_sealed, present from tracking.order_signals
     where org_id = ${orgId} and order_id = ${orderId} and expires_at > now()
+    for share
   `);
   const row = rows[0];
   if (row === undefined) return undefined;
@@ -592,7 +594,14 @@ export async function summary(tx: Tx, orgId: string, since: Date): Promise<Summa
 /** The nightly purge (D-963, D-964): events past their brand's retention, signals past 60 days. */
 export async function purge(tx: Tx, orgId: string): Promise<number> {
   const removed = await tx.execute<{ id: string }>(sql`
-    delete from tracking.events where org_id = ${orgId} and expires_at < now() returning id
+    delete from tracking.events e
+    where e.org_id = ${orgId} and e.expires_at < now()
+      -- An order's events go together, so a refund never forgets an earlier one (W4).
+      and (e.order_id is null or not exists (
+        select 1 from tracking.events k
+        where k.org_id = e.org_id and k.order_id = e.order_id and k.expires_at >= now()
+      ))
+    returning e.id
   `);
   const signals = await tx.execute<{ order_id: string }>(sql`
     delete from tracking.order_signals where org_id = ${orgId} and expires_at < now()

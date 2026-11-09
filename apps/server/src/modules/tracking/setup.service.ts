@@ -466,7 +466,14 @@ export class TrackingSetupService {
           IMPORTER,
         );
       };
-      if (meta !== null) await put('meta', meta.destination);
+      // Marketing could set Marketing → Meta's pixel and token; where buyers' details go is the
+      // org admin's (D-969), so a pixel from there arrives switched off (the audit's W3).
+      if (meta !== null) {
+        await put(
+          'meta',
+          meta.from === 'marketing' ? { ...meta.destination, enabled: false } : meta.destination,
+        );
+      }
       if (ga4 !== null) await put('ga4', ga4);
       await this.audit.record(tx, {
         orgId,

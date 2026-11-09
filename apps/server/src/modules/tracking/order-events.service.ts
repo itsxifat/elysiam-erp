@@ -34,7 +34,12 @@ import {
 } from '@elysium/domain/tracking';
 import type { Logger } from 'pino';
 
-import { open, seal, sealedBoxConfigured } from '../../platform/crypto/sealed-box.js';
+import {
+  open,
+  seal,
+  sealedBoxConfigured,
+  SealedBoxUnavailable,
+} from '../../platform/crypto/sealed-box.js';
 import type { DeliveredEvent } from '../../platform/events/dispatcher.js';
 import { enqueue } from '../../platform/jobs/enqueue.js';
 import { createLogger } from '../../platform/logging/logger.js';
@@ -140,6 +145,21 @@ export class TrackingOrderEvents {
    * nowhere, and nothing personal kept on a server with no sealed box.
    */
   async stage(orgId: string, orderId: string, stage: OrderStage, at: Date): Promise<void> {
+    // The outbox row is shared with mail, the marketplace, the inbox and the offers: a tracking
+    // failure is logged and lost here, never retried into theirs (the M54 ledger audit's W1).
+    try {
+      await this.writeStage(orgId, orderId, stage, at);
+    } catch (error) {
+      this.logger.error({ err: error, orgId, orderId, stage }, 'an order stage was not tracked');
+    }
+  }
+
+  private async writeStage(
+    orgId: string,
+    orderId: string,
+    stage: OrderStage,
+    at: Date,
+  ): Promise<void> {
     await this.setup.importIfNeeded(orgId);
     if (!sealedBoxConfigured()) return;
     await withOrg({ orgId, userId: ACTOR }, async (tx) => {
@@ -150,12 +170,17 @@ export class TrackingOrderEvents {
       const facts = await this.orders.trackingFacts(tx, orgId, orderId);
       if (facts === null) return;
       const signalsRow = await repo.signals(tx, orgId, orderId);
-      const signals: OrderSignals =
-        signalsRow === undefined
-          ? {}
-          : cleanSignals(
-              JSON.parse(open(signalsRow.signals_sealed, bindings.signals(orgId, orderId))),
-            );
+      let signals: OrderSignals = {};
+      if (signalsRow !== undefined) {
+        try {
+          signals = cleanSignals(
+            JSON.parse(open(signalsRow.signals_sealed, bindings.signals(orgId, orderId))),
+          );
+        } catch (error) {
+          // Sealed under a key this server no longer has: the order goes without them.
+          if (!(error instanceof SealedBoxUnavailable)) throw error;
+        }
+      }
       const awaitingPayment =
         signalsRow !== undefined &&
         (signalsRow.present as Record<string, unknown> | null)?.awaitingPayment === true;

@@ -74,10 +74,15 @@ export class TrackingService implements OnModuleInit {
     const row = await repo.trackingSettings(tx, orgId);
     if (row === undefined) return null;
     const bind = (field: string) => ({ orgId, row: 'tracking_settings', field });
-    const secret = (sealed: Buffer | null, field: string): string | null =>
-      sealed === null || !sealedBoxConfigured()
-        ? null
-        : open(Buffer.from(sealed as unknown as Uint8Array), bind(field));
+    const secret = (sealed: Buffer | null, field: string): string | null => {
+      if (sealed === null || !sealedBoxConfigured()) return null;
+      try {
+        return open(Buffer.from(sealed as unknown as Uint8Array), bind(field));
+      } catch {
+        // Sealed under another key: this secret stays behind, the rest moves (the audit's W5).
+        return null;
+      }
+    };
     const proxy =
       row.proxy !== null && typeof row.proxy === 'object'
         ? Object.fromEntries(

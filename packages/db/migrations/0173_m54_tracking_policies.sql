@@ -8,8 +8,8 @@
 -- * `events`: inserted once per server event (the unique index), then only its sealed payload is
 --   cleared once every delivery is final; deleted past the brand's retention (D-964).
 -- * `deliveries`: one per event and platform (D-962); `sent` and `skipped` are final, a `failed`
---   one goes back to `queued` only (Retry), `waiting` goes to `queued` or `skipped`. Deleted with
---   its event.
+--   one goes back to `queued` only (Retry), `waiting` goes to `queued` or `skipped`. Never deleted
+--   by the app: they go with their event (the cascade runs as the owner).
 -- * `order_signals`: written at checkout, deleted 60 days later (D-963).
 --
 -- No analytics read on any of them.
@@ -62,7 +62,7 @@ create policy "deliveries_org_isolation" on "tracking"."deliveries"
   using (org_id = nullif(current_setting('app.org_id', true), '')::uuid)
   with check (org_id = nullif(current_setting('app.org_id', true), '')::uuid);
 --> statement-breakpoint
-grant select, insert, update, delete on "tracking"."deliveries" to "erp_app";
+grant select, insert, update on "tracking"."deliveries" to "erp_app";
 --> statement-breakpoint
 alter table "tracking"."order_signals" enable row level security;
 --> statement-breakpoint

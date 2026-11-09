@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { withSystem } from '@elysium/db';
+import { SEED_ORG_IDS, withSystem } from '@elysium/db';
 import { sql } from 'drizzle-orm';
 import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -337,6 +337,16 @@ describe('Settings → Tracking (checks 5, 6, 7)', () => {
     });
     expect(byMarketing.statusCode, byMarketing.body).toBe(403);
     expect(byMarketing.body).toContain('TRACKING_CREDENTIALS_FORBIDDEN');
+    // Ids alone, or clearing the secret alone, are the org admin's too.
+    for (const body of [
+      metaDestination({ accessToken: undefined, pixelId: '999999999999' }),
+      metaDestination({ accessToken: null }),
+    ]) {
+      const refused = await marketing.client.request('PUT', '/v1/tracking/destinations/meta', {
+        body,
+      });
+      expect(refused.statusCode, refused.body).toBe(403);
+    }
     const bySales = await sales.client.request('GET', '/v1/tracking');
     expect(bySales.statusCode).toBe(403);
 
@@ -734,6 +744,47 @@ describe('the website (checks 2 and 3)', () => {
   });
 });
 
+describe('a purchase paid online (W2)', () => {
+  it('waits for the payment when Purchase is the placed stage, then goes; a cancel drops it', async () => {
+    await marketing.client.request('PUT', '/v1/tracking/settings', {
+      body: hubSettings({ purchaseStage: 'placed' }),
+    });
+    const paid = await anOrder('website', { status: 'pending' });
+    const unpaid = await anOrder('website', { status: 'pending' });
+    for (const order of [paid, unpaid]) {
+      await withSystem(
+        (tx) =>
+          hub.recordOrderSignals(
+            tx,
+            ORG_A,
+            order.id,
+            { gaClientId: '777.888' },
+            { awaitingPayment: true },
+          ),
+        { orgId: ORG_A },
+      );
+      await events.onOrderCreated({
+        ...statusEvent(ORG_A, order.id, 'pending'),
+        name: 'order.created',
+        payload: { id: order.id, createdAt: new Date().toISOString() },
+      });
+      const [row] = await eventRows(ORG_A, sql`e.order_id = ${order.id}`);
+      expect(row?.event_name).toBe('Purchase');
+      expect(row?.deliveries.map((d) => d.status)).toEqual(['waiting', 'waiting']);
+    }
+    await withSystem((tx) => hub.paymentBooked(tx, ORG_A, paid.id), { orgId: ORG_A });
+    const [released] = await eventRows(ORG_A, sql`e.order_id = ${paid.id}`);
+    expect(released?.deliveries.map((d) => d.status)).toEqual(['queued', 'queued']);
+    await events.onStatusChanged(statusEvent(ORG_A, unpaid.id, 'cancelled'));
+    const [dropped] = await eventRows(
+      ORG_A,
+      sql`e.order_id = ${unpaid.id} and e.event_name = 'Purchase'`,
+    );
+    expect(dropped?.deliveries.map((d) => d.status)).toEqual(['skipped', 'skipped']);
+    await marketing.client.request('PUT', '/v1/tracking/settings', { body: hubSettings() });
+  });
+});
+
 describe('deliveries (checks 4 and 7)', () => {
   it('fails a refused send on its own, retries it on request, and refuses to retry a sent one', async () => {
     gateway.clear();
@@ -910,5 +961,36 @@ describe('the one-time import (check 6)', () => {
     expect(open(Buffer.from(stored?.secret_sealed ?? []), bindings.secret(ORG_B, 'meta'))).toBe(
       TOKEN,
     );
+  });
+
+  it('imports a pixel marketing set in Marketing → Meta switched off, for an org admin (W3)', async () => {
+    const orgC = SEED_ORG_IDS['orvo'] ?? '';
+    const token = sealToken('EAAB-marketing-only-token-000000002', orgC, {
+      key: process.env.MARKETING_CREDENTIALS_KEY,
+      keyId: 'v1',
+    });
+    await withSystem(
+      (tx) =>
+        tx.execute(sql`
+          insert into marketing.meta_connections
+            (org_id, pixel_id, token, token_key_id, token_fingerprint, capi_enabled, updated_by)
+          values (${orgC}, '444455556666', ${token.ciphertext}, 'v1', ${token.fingerprint}, true,
+                  'usr_old')
+          on conflict do nothing
+        `),
+      { orgId: orgC },
+    );
+    expect(await setup.importIfNeeded(orgC)).toBe(true);
+    const row = await withSystem(
+      async (tx) =>
+        (
+          await tx.execute<{ enabled: boolean; public_ids: Record<string, string> }>(sql`
+            select enabled, public_ids from tracking.destinations
+            where org_id = ${orgC} and kind = 'meta'
+          `)
+        )[0],
+      { orgId: orgC },
+    );
+    expect(row).toMatchObject({ enabled: false, public_ids: { pixelId: '444455556666' } });
   });
 });

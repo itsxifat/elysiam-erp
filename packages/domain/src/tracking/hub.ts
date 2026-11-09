@@ -355,13 +355,16 @@ export function orderCustomData(
   facts: OrderEventFacts,
   valuePoisha: Poisha,
 ): Record<string, unknown> {
+  // At most fifty items and short names, as the website's events are bounded (the event row's
+  // size check would otherwise refuse a very long order).
   const contents = facts.lines
     .filter((line) => line.qty > 0)
+    .slice(0, 50)
     .map((line) => ({
-      id: line.skuCode,
+      id: line.skuCode.slice(0, 80),
       quantity: line.qty,
       item_price: poishaToMajorNumber(line.unitPricePoisha),
-      name: line.productName,
+      name: line.productName.slice(0, 200),
     }));
   return {
     currency: 'BDT',

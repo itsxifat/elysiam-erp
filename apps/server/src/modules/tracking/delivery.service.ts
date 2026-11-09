@@ -62,9 +62,9 @@ export class TrackingDeliveries {
     const prepared = await withOrg({ orgId, userId: 'system:tracking' }, async (tx) => {
       const row = await repo.deliveryForSend(tx, orgId, deliveryId);
       if (row?.status !== 'queued') return null;
+      // Test mode is the event's, fixed when it was written: a test stays a test on Retry.
       const destination = await repo.destination(tx, orgId, row.destination);
-      const settings = await repo.settings(tx, orgId);
-      return { row, destination, testMode: row.test_mode && (settings?.test_mode ?? true) };
+      return { row, destination };
     });
     if (prepared === null) return;
     const { row } = prepared;
