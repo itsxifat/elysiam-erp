@@ -120,12 +120,14 @@ export const COURIER_QUEUE_DEFINITIONS: readonly QueueDefinition[] = [
      * id, and the one it would invent is whichever org is first in the seed.
      */
     scope: 'global',
-    cron: '*/30 * * * *',
+    // Every quarter hour (was half-hourly, D-975): a parcel on its way to the courier's hub is
+    // due after 15 quiet minutes (`AWAITING_HUB_POLL_MINUTES`), and a half-hourly cron would
+    // make that up to 45. The rest still wait their account's hours, so this costs nothing more.
+    cron: '*/15 * * * *',
     retryLimit: 2,
     retryDelaySeconds: 60,
-    // A sweep across every org's stale parcels, each a courier round trip. Ten minutes,
-    // because the default fifteen is longer than the cron interval and two overlapping
-    // sweeps would double every courier's rate-limit consumption.
+    // The fan-out only enqueues one job per org. Ten minutes, under the cron interval, so two
+    // overlapping fan-outs never double every courier's rate-limit consumption.
     expireInSeconds: 600,
   },
   {
@@ -139,7 +141,7 @@ export const COURIER_QUEUE_DEFINITIONS: readonly QueueDefinition[] = [
     name: COURIER_QUEUES.repoll,
     scope: 'org',
     // A person is waiting on the answer, and a courier that is down now will be polled by the
-    // half-hourly sweep anyway. One retry, so a blip does not cost them the click.
+    // quarter-hourly sweep anyway. One retry, so a blip does not cost them the click.
     retryLimit: 1,
     retryDelaySeconds: 30,
     expireInSeconds: 600,
