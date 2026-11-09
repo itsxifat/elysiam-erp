@@ -619,24 +619,45 @@ export async function markPolled(
  * the courier has nothing new to say about would otherwise be polled every thirty minutes
  * forever — and §20 says the poll "respects courier rate limits". Ordered oldest-first so
  * a backlog drains rather than starving its own tail.
+ *
+ * ## Parcels on their way to the courier's hub are asked about every quarter hour (D-975)
+ *
+ * A parcel handed over in the last `AWAITING_HUB_WINDOW_HOURS` whose courier has never said it
+ * has it (Steadfast's `in_review`, a `hold` before pickup) is due after
+ * `AWAITING_HUB_POLL_MINUTES` of quiet rather than the account's hours: the moment the hub scans
+ * it (`in_review` → `pending`) is the one the owner watches, and the hourly window plus the
+ * half-hourly cron showed it a median two hours after handover. They come first in the batch,
+ * so a backlog of quiet parcels further along never delays them. The webhook, when the courier
+ * is pointed at it, is still how a status arrives at once; this is the backstop.
  */
+export const AWAITING_HUB_POLL_MINUTES = 15;
+export const AWAITING_HUB_WINDOW_HOURS = 48;
+
 export async function staleConsignments(
   tx: Tx,
   orgId: string,
   limit: number,
 ): Promise<ConsignmentRow[]> {
+  const quietSince = sql`coalesce(c.last_polled_at, c.last_status_at, c.booked_at)`;
+  const awaitingHub = sql`(c.handover_confirmed_at is not null
+      and c.handover_confirmed_at > now() - make_interval(hours => ${AWAITING_HUB_WINDOW_HOURS})
+      and ${NOT_YET_WITH_COURIER}
+      and not ${COURIER_SAID_IT_HAD_IT})`;
   const rows = await tx.execute<ConsignmentRow>(sql`
     select ${CONSIGNMENT_COLUMNS} from courier.consignments c
     where c.org_id = ${orgId}
       and c.booking_state = 'booked'
       and c.consignment_no is not null
       and c.status not in ('delivered', 'partial_delivered', 'returned_to_merchant', 'cancelled')
-      and coalesce(c.last_polled_at, c.last_status_at, c.booked_at)
-          < now() - make_interval(hours => (
-              select poll_after_hours from courier.courier_accounts
-              where org_id = c.org_id and id = c.courier_account_id
-            ))
-    order by coalesce(c.last_polled_at, c.last_status_at, c.booked_at)
+      and (
+        ${quietSince} < now() - make_interval(hours => (
+            select poll_after_hours from courier.courier_accounts
+            where org_id = c.org_id and id = c.courier_account_id
+          ))
+        or (${awaitingHub}
+            and ${quietSince} < now() - make_interval(mins => ${AWAITING_HUB_POLL_MINUTES}))
+      )
+    order by ${awaitingHub} desc, ${quietSince}
     limit ${limit}
   `);
   return [...rows];

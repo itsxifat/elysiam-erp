@@ -896,6 +896,81 @@ describe('duplicate webhooks and polls (check 3)', () => {
     expect(await journalCount(order.orderId, 'delivered')).toBe(journals);
   });
 
+  it('asks about a parcel on its way to the hub after 15 quiet minutes, and first (D-975)', async () => {
+    const setUp = async (consignmentId: string, assignments: ReturnType<typeof sql>) =>
+      withSystem(
+        async (tx) => {
+          await tx.execute(sql`
+            update courier.consignments set ${assignments}
+            where org_id = ${ORG_A} and id = ${consignmentId}
+          `);
+        },
+        { orgId: ORG_A },
+      );
+    const due = async () =>
+      withOrg({ orgId: ORG_A, userId: ACTOR }, async (tx) =>
+        (await repo.staleConsignments(tx, ORG_A, 500)).map((row) => row.id),
+      );
+
+    // Handed over 20 minutes ago and still Steadfast's `in_review` (a `hold`): due now.
+    const onTheWay = await book(await seedShippedOrder(ORG_A));
+    await setUp(
+      onTheWay,
+      sql`status = 'hold', raw_status = 'in_review', handover_confirmed_at = now() - interval '20 minutes',
+          booked_at = now() - interval '30 minutes', last_status_at = now() - interval '20 minutes',
+          last_polled_at = null`,
+    );
+    // The same, asked about 5 minutes ago: not yet.
+    const justAsked = await book(await seedShippedOrder(ORG_A));
+    await setUp(
+      justAsked,
+      sql`status = 'hold', raw_status = 'in_review', handover_confirmed_at = now() - interval '20 minutes',
+          booked_at = now() - interval '30 minutes', last_status_at = now() - interval '20 minutes',
+          last_polled_at = now() - interval '5 minutes'`,
+    );
+    // Not handed over yet (still on our shelf): the account's hour applies.
+    const onTheShelf = await book(await seedShippedOrder(ORG_A));
+    await setUp(
+      onTheShelf,
+      sql`status = 'hold', raw_status = 'in_review', handover_confirmed_at = null,
+          booked_at = now() - interval '30 minutes', last_status_at = now() - interval '20 minutes',
+          last_polled_at = null`,
+    );
+    // With the courier already (Steadfast's `pending`): the account's hour applies.
+    const withCourier = await book(await seedShippedOrder(ORG_A));
+    await setUp(
+      withCourier,
+      sql`status = 'picked_up', raw_status = 'pending', handover_confirmed_at = now() - interval '40 minutes',
+          booked_at = now() - interval '50 minutes', last_status_at = now() - interval '20 minutes',
+          last_polled_at = null`,
+    );
+    // Handed over three days ago: past the window, the account's hour applies.
+    const longAgo = await book(await seedShippedOrder(ORG_A));
+    await setUp(
+      longAgo,
+      sql`status = 'hold', raw_status = 'in_review', handover_confirmed_at = now() - interval '3 days',
+          booked_at = now() - interval '3 days', last_status_at = now() - interval '20 minutes',
+          last_polled_at = null`,
+    );
+    // Quiet for five hours further along: due by the account's hour, but after the one on its way.
+    const quietLong = await book(await seedShippedOrder(ORG_A));
+    await setUp(
+      quietLong,
+      sql`status = 'picked_up', raw_status = 'pending', handover_confirmed_at = now() - interval '6 hours',
+          booked_at = now() - interval '6 hours', last_status_at = now() - interval '5 hours',
+          last_polled_at = null`,
+    );
+
+    const ids = await due();
+    expect(ids).toContain(onTheWay);
+    expect(ids).toContain(quietLong);
+    expect(ids).not.toContain(justAsked);
+    expect(ids).not.toContain(onTheShelf);
+    expect(ids).not.toContain(withCourier);
+    expect(ids).not.toContain(longAgo);
+    expect(ids.indexOf(onTheWay)).toBeLessThan(ids.indexOf(quietLong));
+  });
+
   it('refuses a webhook with the wrong secret and stores nothing', async () => {
     const order = await seedShippedOrder(ORG_A);
     const consignmentId = await book(order);
