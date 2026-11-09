@@ -24,6 +24,7 @@ const SETTINGS_KEYS = [
   'settings.nav.security',
   'settings.nav.inbox',
   'settings.nav.calls',
+  'settings.nav.tracking',
   'wf.settings.tab',
   'settings.loading',
   'settings.errorTitle',

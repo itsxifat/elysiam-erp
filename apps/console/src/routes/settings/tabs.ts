@@ -22,6 +22,8 @@ import type { SettingsMessageKey } from './messages.js';
  * - inbox: `read InboxChannel` (M42, D-733), org_admin; saving is `update`, the same role.
  * - calls: `read PhoneExtension` (M47, D-831), org_admin and branch_manager; the connections'
  *   writes are `create`/`update Telephony` (org_admin), the extensions' `update PhoneExtension`.
+ * - tracking: `read Tracking` (M54, D-969), org_admin and marketing; saving is `update Tracking`,
+ *   a platform's ids and secret also `update TrackingCredentials` (org_admin).
  */
 export interface SettingsTab {
   readonly path: string;
@@ -71,6 +73,12 @@ export const SETTINGS_TABS: readonly SettingsTab[] = [
     path: '/settings/calls',
     labelKey: 'settings.nav.calls',
     required: { action: 'read', subject: 'PhoneExtension' },
+  },
+  // M54 (D-969): the tracking hub; org_admin and marketing (destinations' ids are org_admin's).
+  {
+    path: '/settings/tracking',
+    labelKey: 'settings.nav.tracking',
+    required: { action: 'read', subject: 'Tracking' },
   },
   // M41: auto-assign, the offer countdown and the cap on open orders (D-715).
   {

@@ -3235,6 +3235,7 @@ const en = {
   'settings.nav.inbox': 'Inbox',
   // M47 (D-830): Envo's connections and the extensions.
   'settings.nav.calls': 'Calls',
+  'settings.nav.tracking': 'Tracking',
   'shell.myAccount': 'My account',
   'auth.walled.detail':
     'Your role now requires two-step sign-in. Enter your password to set it up; it takes about a minute.',

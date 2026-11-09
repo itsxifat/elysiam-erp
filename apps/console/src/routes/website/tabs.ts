@@ -62,11 +62,6 @@ export const WEBSITE_TABS: readonly WebsiteTab[] = [
     required: { action: 'read', subject: 'Storefront' },
   },
   {
-    path: '/website/tracking',
-    labelKey: 'web.nav.tracking',
-    required: { action: 'read', subject: 'Storefront' },
-  },
-  {
     path: '/website/marketplace',
     labelKey: 'web.nav.marketplace',
     required: { action: 'read', subject: 'Storefront' },

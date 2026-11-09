@@ -1,4 +1,4 @@
-import { createRoute, lazyRouteComponent, type AnyRoute } from '@tanstack/react-router';
+import { createRoute, lazyRouteComponent, redirect, type AnyRoute } from '@tanstack/react-router';
 
 /**
  * The Website section's routes (M33), as a factory the router calls — the arrangement
@@ -59,10 +59,15 @@ export function websiteRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     path: '/website/campaign-links',
     component: lazyRouteComponent(() => import('./campaign-links.js'), 'WebsiteCampaignLinksPage'),
   });
+  // M54: tracking moved to Settings → Tracking (D-959); an old bookmark lands there.
   const tracking = createRoute({
     getParentRoute: () => rootRoute,
     path: '/website/tracking',
-    component: lazyRouteComponent(() => import('./tracking.js'), 'WebsiteTrackingPage'),
+    beforeLoad: () => {
+      // TanStack Router's documented way to redirect: throw what `redirect()` returns.
+      // eslint-disable-next-line @typescript-eslint/only-throw-error
+      throw redirect({ to: '/settings/tracking' });
+    },
   });
   const marketplace = createRoute({
     getParentRoute: () => rootRoute,

@@ -13,7 +13,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeft, ClipboardList, FileText, PackageOpen, Pencil, Tag } from 'lucide-react';
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 
 import { ApiError } from '../../api.js';
 import { useAbility } from '../../auth/session.js';
@@ -44,6 +44,10 @@ import { OrderStatusBadge } from './parts.js';
 import { DEFAULT_ORDER_SEARCH } from './search.js';
 import { ordersPath } from './paths.js';
 import { ProductImage } from '../../ui/product-image.js';
+
+const TrackingPanel = lazy(() =>
+  import('./tracking-panel.js').then((module) => ({ default: module.TrackingPanel })),
+);
 
 /**
  * One order: who, where, what, how much, how risky, and its timeline (M11 Build list:
@@ -423,6 +427,10 @@ function Loaded({ order }: { readonly order: OrderDetail }) {
             <PackingPanel orderId={order.id} />
             <ReturnPanel orderId={order.id} />
             <OrderPrintsPanel orderId={order.id} />
+            {/* M54: what the ad platforms were told of this order (read Tracking). */}
+            <Suspense fallback={null}>
+              <TrackingPanel orderId={order.id} />
+            </Suspense>
 
             {order.notes === null && sourceEntries.length === 0 ? null : (
               <section className="space-y-3 rounded-lg border border-border bg-card p-5 text-sm">

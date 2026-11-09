@@ -7,7 +7,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { enrolSecondFactor, signIn, stack, user } from './stack/helpers.js';
 
 /**
- * Website → Campaign links, Tracking and Marketplace, Orders → Scan and the label sheet
+ * Website → Campaign links and Marketplace, Settings → Tracking (M54), Orders → Scan and the label sheet
  * (M35b, D-551 to D-555), against the real stack.
  *
  * Marketing makes a campaign link with a banner, changes where it opens, and routes the
@@ -98,24 +98,32 @@ test.describe('marketing', () => {
   });
 
   test('marketing routes the events; the pixel and its secrets are the org admin’s', async () => {
-    await page
-      .getByRole('navigation', { name: 'Website' })
-      .getByRole('link', { name: 'Tracking' })
-      .click();
-    await expect(page).toHaveURL(/\/website\/tracking$/);
-    const tracking = page.getByRole('region', { name: 'Tracking' });
-    await expect(tracking.getByText(/events are logged here but not sent/)).toBeVisible();
-    await expect(tracking.getByLabel('Pixel ID')).toBeDisabled();
-    await expect(tracking.getByLabel('Conversions API access token')).toBeDisabled();
-    await tracking.getByRole('checkbox', { name: 'Pixel in the browser' }).check();
-    await tracking.getByRole('checkbox', { name: 'PageView: Server' }).uncheck();
-    await tracking.getByRole('button', { name: 'Save' }).click();
-    await expect(tracking.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    // M54: Website → Tracking moved to Settings → Tracking; an old address lands there.
+    await page.goto('/website/tracking');
+    await expect(page).toHaveURL(/\/settings\/tracking$/);
+    await expect(page.getByText(/events are logged here but not sent/)).toBeVisible();
+    const platforms = page.getByRole('region', { name: 'Platforms' });
+    await expect(platforms.getByLabel('Pixel ID')).toBeDisabled();
+    await expect(platforms.getByLabel('Conversions API access token')).toBeDisabled();
+    await platforms.getByRole('checkbox', { name: 'Pixel in the browser' }).check();
+    await platforms.getByRole('button', { name: 'Save' }).first().click();
+    await expect(platforms.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    const stages = page.getByRole('region', { name: 'When an order counts as a Purchase' });
+    await stages.getByRole('checkbox', { name: 'PageView: Server' }).uncheck();
+    await stages.getByRole('button', { name: 'Save' }).click();
+    await expect(stages.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
 
     await page.reload();
-    const again = page.getByRole('region', { name: 'Tracking' });
-    await expect(again.getByRole('checkbox', { name: 'Pixel in the browser' })).toBeChecked();
-    await expect(again.getByRole('checkbox', { name: 'PageView: Server' })).not.toBeChecked();
+    await expect(
+      page
+        .getByRole('region', { name: 'Platforms' })
+        .getByRole('checkbox', { name: 'Pixel in the browser' }),
+    ).toBeChecked();
+    await expect(
+      page
+        .getByRole('region', { name: 'When an order counts as a Purchase' })
+        .getByRole('checkbox', { name: 'PageView: Server' }),
+    ).not.toBeChecked();
     await expect(page.getByRole('region', { name: 'Event log' })).toBeVisible();
   });
 
@@ -145,19 +153,23 @@ test.describe('org admin', () => {
   });
 
   test('sets the pixel up, and the screen says this server only logs events', async () => {
-    await page.goto('/website/tracking');
-    const tracking = page.getByRole('region', { name: 'Tracking' });
-    await tracking.getByLabel('Pixel ID').fill('123456789012345');
-    await tracking.getByLabel('Conversions API access token').fill(`EAAB${RUN}token-value-0001`);
-    await tracking.getByRole('button', { name: 'Save' }).click();
-    await expect(tracking.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    await page.goto('/settings/tracking');
+    const platforms = page.getByRole('region', { name: 'Platforms' });
+    await platforms.getByLabel('Pixel ID').fill('123456789012345');
+    await platforms.getByLabel('Conversions API access token').fill(`EAAB${RUN}token-value-0001`);
+    await platforms.getByRole('button', { name: 'Save' }).first().click();
+    await expect(platforms.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
 
     await page.reload();
-    const again = page.getByRole('region', { name: 'Tracking' });
+    const again = page.getByRole('region', { name: 'Platforms' });
     await expect(again.getByLabel('Pixel ID')).toHaveValue('123456789012345');
     await expect(again.getByLabel('Conversions API access token')).toHaveValue('');
     await expect(again.getByText(/Set\. Fingerprint: [0-9a-f]{12}/)).toBeVisible();
-    await expect(again.getByRole('checkbox', { name: 'PageView: Server' })).not.toBeChecked();
+    await expect(
+      page
+        .getByRole('region', { name: 'When an order counts as a Purchase' })
+        .getByRole('checkbox', { name: 'PageView: Server' }),
+    ).not.toBeChecked();
     await shot(page, 'tracking');
     await noBlockingViolations(page, 'tracking');
   });

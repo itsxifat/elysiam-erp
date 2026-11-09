@@ -1,13 +1,9 @@
-import type {
-  CampaignLinkInput,
-  MarketplaceSettingsInput,
-  TrackingSettingsInput,
-} from '@elysium/contracts';
+import type { CampaignLinkInput, MarketplaceSettingsInput } from '@elysium/contracts';
 
 import { api } from '../../api.js';
 
 /**
- * Website → Campaign links, Tracking and Marketplace (M35b, D-551 to D-553), typed to what the
+ * Website → Campaign links and Marketplace (M35b, D-551 to D-553), typed to what the
  * server returns. Bodies are the shared contract types. Secrets go one way: a save may carry a
  * token, an answer carries only its fingerprint.
  */
@@ -67,93 +63,6 @@ export function updateCampaignLink(id: string, input: CampaignLinkInput): Promis
 }
 export function deleteCampaignLink(id: string): Promise<{ id: string }> {
   return api.delete(`/v1/storefront/campaign-links/${id}`);
-}
-
-export interface TrackingRoute {
-  readonly name: string;
-  readonly enabled: boolean;
-  readonly client: boolean;
-  readonly server: boolean;
-  readonly meta: boolean;
-  readonly ga4: boolean;
-}
-
-export interface TrackingSettingsView {
-  readonly settings: {
-    readonly meta: {
-      readonly pixelEnabled: boolean;
-      readonly capiEnabled: boolean;
-      readonly pixelId: string;
-      readonly datasetId: string;
-      readonly apiVersion: string;
-      readonly accessTokenSet: boolean;
-      readonly accessTokenFingerprint: string | null;
-      readonly testEventCode: string;
-      readonly defaultCountryCode: string;
-    };
-    readonly ga4: {
-      readonly clientEnabled: boolean;
-      readonly mpEnabled: boolean;
-      readonly measurementId: string;
-      readonly apiSecretSet: boolean;
-      readonly apiSecretFingerprint: string | null;
-    };
-    readonly proxy: {
-      readonly metaScriptPath: string;
-      readonly metaCollectPath: string;
-      readonly ga4ScriptPath: string;
-      readonly ga4CollectPath: string;
-    };
-    readonly testMode: boolean;
-    readonly events: readonly TrackingRoute[];
-    readonly logRetentionDays: number;
-    readonly updatedAt: string | null;
-  };
-  /** `fake` records sends without making them; `live` calls Meta and Google. */
-  readonly provider: 'fake' | 'live';
-  readonly credentialsKey: boolean;
-}
-
-export type TrackingStatus = 'waiting' | 'queued' | 'success' | 'partial' | 'error' | 'skipped';
-
-export interface TrackingEventRow {
-  readonly id: string;
-  readonly eventId: string;
-  readonly eventName: string;
-  readonly source: 'client' | 'server';
-  readonly testMode: boolean;
-  readonly orderId: string | null;
-  /** Already masked by the server: `R***@Example.com`, `+880 17** ***678`. */
-  readonly user: Record<string, string> | null;
-  readonly matchKeys: readonly string[] | null;
-  readonly value: string | null;
-  readonly currency: string | null;
-  readonly status: TrackingStatus;
-  readonly meta: { readonly status?: string; readonly error?: string | null } | null;
-  readonly ga4: { readonly status?: string; readonly error?: string | null } | null;
-  readonly attempts: number;
-  readonly sentAt: string | null;
-  readonly createdAt: string;
-}
-
-export function getTracking(): Promise<TrackingSettingsView> {
-  return api.get('/v1/storefront/tracking');
-}
-export function saveTracking(input: TrackingSettingsInput): Promise<TrackingSettingsView> {
-  return api.put('/v1/storefront/tracking', input);
-}
-export function listTrackingEvents(query: {
-  readonly status?: TrackingStatus | undefined;
-  readonly cursor?: string | undefined;
-}): Promise<{
-  items: readonly TrackingEventRow[];
-  nextCursor: string | null;
-  stats: readonly { status: string; count: number }[];
-}> {
-  const params = new URLSearchParams({ limit: '50' });
-  if (query.status !== undefined) params.set('status', query.status);
-  if (query.cursor !== undefined) params.set('cursor', query.cursor);
-  return api.get(`/v1/storefront/tracking/events?${params.toString()}`);
 }
 
 export interface MarketplaceView {

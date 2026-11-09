@@ -62,6 +62,12 @@ export function settingsRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     path: '/settings/calls',
     component: lazyRouteComponent(() => import('./calls.js'), 'CallsSettingsPage'),
   });
+  // M54: the tracking hub (D-957 to D-969).
+  const tracking = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/settings/tracking',
+    component: lazyRouteComponent(() => import('./tracking.js'), 'TrackingSettingsPage'),
+  });
   return [
     index,
     thresholds,
@@ -72,6 +78,7 @@ export function settingsRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     security,
     inbox,
     calls,
+    tracking,
     workflow,
   ] as const;
 }
