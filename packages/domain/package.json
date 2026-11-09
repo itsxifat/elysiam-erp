@@ -99,6 +99,10 @@
     "./telephony": {
       "types": "./dist/telephony/index.d.ts",
       "default": "./dist/telephony/index.js"
+    },
+    "./tracking": {
+      "types": "./dist/tracking/index.d.ts",
+      "default": "./dist/tracking/index.js"
     }
   },
   "files": [
