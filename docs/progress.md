@@ -4390,3 +4390,24 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   (`erp.elysium-lifestyle.bd`, `erp.beownz.com`). The credit is in each API's templates and each
   web root (the till's receipt, the console's sticker preview); a 4 × 6 label rendered with
   Elysiam's own API and Gotenberg prints it.
+
+## 2026-11-10 · M54a (in progress) · the tracking hub, server side
+
+- **Status:** branch `m54-tracking-hub`, not merged, not deployed. Plan `docs/plans/M54.md`,
+  decisions D-957 to D-973.
+- **Done:** schema `tracking` (migrations 0172, 0173: five tables, RLS forced, immutability
+  triggers); domain `@elysium/domain/tracking` (stages, ids, values, refunds, routing, payloads;
+  19 tests with fast-check); server module `tracking` (settings and destinations, sealed
+  secrets, one-time import of Website → Tracking and Marketing → Meta, outbox subscribers for
+  every channel, one delivery job per platform, log, summary, Retry, test send);
+  `ORDERS_API.trackingFacts`; checkout hands signals and puts UTMs and the campaign link on the
+  order; payments release a waiting Purchase; marketing's delivered-Purchase sender retired;
+  the three old `/v1/storefront/tracking*` routes removed, eight `/v1/tracking*` routes added
+  with route-matrix fixtures; brand compose passes `BRAND_TRACKING_PROVIDER`/`_ENABLED`.
+- **Tests:** `tracking.e2e.test.ts` 13/13, `marketing.db.test.ts` 21/21, storefront suites
+  green; tenancy guard 70/70. The marketplace failure ("label is not printed yet") is main's.
+- **Left for M54a:** the console's Settings → Tracking screen (Website → Tracking now calls
+  removed routes: replace or redirect it before deploying), the order page's Tracking card, the
+  runbook `docs/runbooks/tracking.md`, CLAUDE.md commands, architecture §11/§31 update, the
+  route-matrix and cost-sweep runs, `pnpm api:client`, `pnpm verify`, ledger-auditor,
+  acceptance-auditor, a stack spec. Then M54b.
