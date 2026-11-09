@@ -415,26 +415,8 @@ export class NcomOrdersService {
       }
       await repo.noteOrderReceived(tx, orgId, true);
 
-      const summary = await this.orders.summary(tx, orgId, created.id);
-      await this.storefront.recordPurchase(tx, orgId, {
-        orderId: created.id,
-        orderNo: created.orderNo,
-        totalPoisha: money.codPoisha,
-        lines: priced.ours.map((line) => ({
-          productId: rebuilt.facts.get(line.skuId)?.productId ?? line.skuId,
-          name: rebuilt.facts.get(line.skuId)?.productName ?? '',
-          qty: line.qty,
-          unitPricePoisha: line.unitPricePoisha,
-        })),
-        buyer: {
-          name,
-          phoneE164: phone,
-          email: str(customer.email, 254) || null,
-          city: place.districtName,
-          customerId: summary?.customerId ?? '',
-        },
-        waitForPayment: false,
-      });
+      // M54 (D-959): the order's events (its Purchase at the brand's stage) are the tracking
+      // hub's, heard from the outbox like every other channel's.
       await this.audit.record(tx, {
         orgId,
         actorUserId: NCOM_ORDER_ACTOR,

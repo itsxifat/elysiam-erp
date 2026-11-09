@@ -1,7 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
 import { withOrg, withSystem } from '@elysium/db';
-import { poisha } from '@elysium/domain';
 import { sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,19 +11,14 @@ import { attachScope } from '../../platform/auth/scope.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import { JobsRuntime } from '../../platform/jobs/jobs.runtime.js';
 import { ORG_A, ORG_B, startHttpHarness, type HttpHarness } from '../../testing/http-harness.js';
-import { INVENTORY_API, type InventoryApi } from '../inventory/inventory.api.js';
-import {
-  seedProductWithSkus,
-  warehouseId,
-  type SeededSku,
-} from '../inventory/inventory.testing.js';
-import { OrdersService } from '../orders/orders.service.js';
-import { ownRiderCourier, seedCustomer } from '../orders/orders.testing.js';
+import { seedProductWithSkus, type SeededSku } from '../inventory/inventory.testing.js';
+import { DeliveryObserverRegistry } from '../orders/ports/delivery-observer.port.js';
+import { seedCustomer } from '../orders/orders.testing.js';
 import { mapPromoErrors } from '../promo/promo.errors.js';
 import { PromoService } from '../promo/promo.service.js';
 import { MarketingService } from './marketing.service.js';
 import { MetaJobsService } from './meta-jobs.service.js';
-import { FakeMetaGateway, META_GATEWAY, MetaApiError } from './providers/meta-gateway.js';
+import { FakeMetaGateway, META_GATEWAY } from './providers/meta-gateway.js';
 
 /**
  * The marketing module against real Postgres (M18, architecture §11).
@@ -712,7 +706,7 @@ describe('the Meta spend import is idempotent per (campaign, day) (check 2)', ()
 
 // --- check 3: the Conversions API sender ------------------------------------------------
 
-describe('a delivered order’s Purchase is queued in the delivery and sent once (check 3)', () => {
+describe('a delivered order’s Purchase is the tracking hub’s now (M54, D-957)', () => {
   const PHONE = '+8801712345678';
   let orderId = '';
 
@@ -729,188 +723,58 @@ describe('a delivered order’s Purchase is queued in the delivery and sent once
 
   beforeAll(async () => {
     await connect({ capiEnabled: true });
-    const orders = harness.app.get(OrdersService);
-    const inventory = harness.app.get<InventoryApi>(INVENTORY_API);
+    gateway.clear();
     const sku = (await seedProductWithSkus(ORG_A, 'mktcapi', 1)).skus[0]!;
-    const location = await warehouseId(ORG_A);
-    const courierId = await ownRiderCourier(ORG_A);
     const customerId = await seedCustomer(ORG_A, { phoneE164: PHONE, name: 'Afsana Rahman' });
-    const actor = { orgId: ORG_A, userId: ACTOR };
-    await withOrg(actor, (tx) =>
-      inventory.receiveSupply(tx, actor, {
-        supplyId: randomUUID(),
-        supplierId: randomUUID(),
-        locationId: location,
-        branchId: null,
-        occurredAt: new Date(),
-        lines: [{ skuId: sku.id, qty: 5, unitCostPoisha: poisha(40_000n) }],
-      }),
-    );
-    const created = await orders.create(context(), request(), {
-      channel: 'facebook',
+    orderId = await factOrder({
       customerId,
-      locationId: location,
-      courierId,
-      deliveryChargePoisha: '6000',
-      lines: [{ skuId: sku.id, qty: 2, unitPricePoisha: '150000' }],
+      status: 'delivered',
+      confirmedAt: new Date().toISOString(),
+      deliveredAt: new Date().toISOString(),
+      lines: [{ sku, qty: 2, unitPoisha: 150_000n, delivered: 2 }],
     });
-    orderId = created.id;
-    await orders.confirm(context(), request(), orderId);
-    await orders.transition(context(), request(), orderId, 'ship', { courierId });
-    expect(await capiRows(orderId)).toHaveLength(0);
-    await orders.transition(context(), request(), orderId, 'deliver');
+    // The orders module tells whoever registered that it was delivered, as a delivery does
+    // (D-262); marketing no longer registers (M54, D-957).
+    const deliveries = harness.app.get(DeliveryObserverRegistry, { strict: false });
+    await withOrg({ orgId: ORG_A, userId: ACTOR }, (tx) =>
+      deliveries.notify(tx, { orgId: ORG_A, orderId, status: 'delivered', at: new Date() }),
+    );
   }, 120_000);
 
-  it('writes one queued event, keyed by the order id, and its job, with the delivery', async () => {
-    const rows = await capiRows(orderId);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ status: 'queued', event_id: orderId, payload: null });
+  it('writes no conversion and queues no job here when an order is delivered', async () => {
+    expect(await capiRows(orderId)).toHaveLength(0);
     const queued = await withSystem(async (tx) =>
       tx.execute<{ n: number }>(sql`
-        select count(*)::int as n from pgboss.job
-        where name = 'marketing.capi_delivered'
-          and data->'payload'->>'eventId' = ${rows[0]?.id ?? ''}
+        select count(*)::int as n from pgboss.job where name = 'marketing.capi_delivered'
       `),
     );
-    expect(queued[0]?.n).toBe(1);
+    expect(queued[0]?.n).toBe(0);
   });
 
-  it('a second delivery signal for the same order queues nothing', async () => {
-    await withOrg({ orgId: ORG_A, userId: ACTOR }, (tx) =>
-      meta.orderDelivered(tx, { orgId: ORG_A, orderId }),
+  it('closes a conversion queued before the hub as skipped, without calling Meta', async () => {
+    const id = await withSystem(
+      async (tx) =>
+        (
+          await tx.execute<{ id: string }>(sql`
+            insert into marketing.capi_events (org_id, order_id, event_name, event_id, status)
+            values (${ORG_A}, ${orderId}, 'Purchase', ${orderId}, 'queued')
+            returning id
+          `)
+        )[0]?.id ?? '',
+      { orgId: ORG_A },
     );
-    expect(await capiRows(orderId)).toHaveLength(1);
-  });
-
-  it('sends hashes only, with the order id as event_id, and records Meta’s answer', async () => {
-    const [row] = await capiRows(orderId);
-    expect(await meta.sendConversion(ORG_A, row?.id ?? '')).toBe('sent');
-    expect(gateway.sent).toHaveLength(1);
-    const sent = gateway.sent[0];
-    expect(sent?.pixelId).toBe('5550001');
-    expect(sent?.token).toBe('EAAB-test-system-user-token-not-real-0001');
-    const event = sent?.events[0];
-    expect(event?.event_id).toBe(orderId);
-    expect(event?.custom_data).toMatchObject({ currency: 'BDT', value: 3000, order_id: orderId });
-    expect(event?.user_data.ph).toEqual([
-      createHash('sha256').update('8801712345678', 'utf8').digest('hex'),
-    ]);
-
-    const [stored] = await capiRows(orderId);
-    expect(stored?.status).toBe('sent');
-    const text = JSON.stringify(stored?.payload) + JSON.stringify(sent?.events);
-    for (const plain of ['8801712345678', '01712345678', 'afsana', 'Afsana', 'rahman', 'Rahman']) {
-      expect(text).not.toContain(plain);
-    }
-    expect(stored?.payload).toEqual(JSON.parse(JSON.stringify(event)));
-  });
-
-  it('never sends a sent event again, and the database refuses to reopen it', async () => {
-    const [row] = await capiRows(orderId);
-    expect(await meta.sendConversion(ORG_A, row?.id ?? '')).toBe('already_final');
+    expect(await meta.sendConversion(ORG_A, id)).toBe('skipped');
     expect(gateway.sent).toHaveLength(0);
-    expect(
-      await refusal(
-        withSystem(
-          (tx) =>
-            tx.execute(sql`
-              update marketing.capi_events set status = 'queued'
-              where org_id = ${ORG_A} and id = ${row?.id ?? ''}
-            `),
-          { orgId: ORG_A },
-        ),
-      ),
-    ).toMatch(/MARKETING_CAPI_IMMUTABLE/);
-  });
-
-  it('records a transient failure, retries it, and sends once on the retry', async () => {
-    const sku = (await seedProductWithSkus(ORG_A, 'mktcapi2', 1)).skus[0]!;
-    const buyer = await seedCustomer(ORG_A, { phoneE164: '+8801812345678', name: 'Retry Buyer' });
-    const id = await factOrder({
-      customerId: buyer,
-      status: 'delivered',
-      confirmedAt: new Date().toISOString(),
-      deliveredAt: new Date().toISOString(),
-      lines: [{ sku, qty: 1, unitPoisha: 90_000n, delivered: 1 }],
-    });
-    const eventId = await withOrg({ orgId: ORG_A, userId: ACTOR }, async (tx) => {
-      await meta.orderDelivered(tx, { orgId: ORG_A, orderId: id });
-      return (
-        await tx.execute<{ id: string }>(sql`
-          select id from marketing.capi_events where org_id = ${ORG_A} and order_id = ${id}
-        `)
-      )[0]?.id;
-    });
-
-    gateway.failNextSend = new MetaApiError('Meta did not answer in time.', true, null, null, null);
-    await expect(meta.sendConversion(ORG_A, eventId ?? '')).rejects.toThrow(MetaApiError);
-    expect((await capiRows(id))[0]?.status).toBe('failed');
-
-    expect(await meta.sendConversion(ORG_A, eventId ?? '')).toBe('sent');
-    expect(await meta.sendConversion(ORG_A, eventId ?? '')).toBe('already_final');
-    expect(gateway.sent).toHaveLength(1);
-  });
-
-  it('does not log a send Meta accepted as failed when recording it fails', async () => {
-    const sku = (await seedProductWithSkus(ORG_A, 'mktcapi4', 1)).skus[0]!;
-    const buyer = await seedCustomer(ORG_A, { phoneE164: '+8801612345678', name: 'Record Buyer' });
-    const id = await factOrder({
-      customerId: buyer,
-      status: 'delivered',
-      confirmedAt: new Date().toISOString(),
-      deliveredAt: new Date().toISOString(),
-      lines: [{ sku, qty: 1, unitPoisha: 90_000n, delivered: 1 }],
-    });
-    const eventId = await withOrg({ orgId: ORG_A, userId: ACTOR }, async (tx) => {
-      await meta.orderDelivered(tx, { orgId: ORG_A, orderId: id });
-      return (
-        await tx.execute<{ id: string }>(sql`
-          select id from marketing.capi_events where org_id = ${ORG_A} and order_id = ${id}
-        `)
-      )[0]?.id;
-    });
-
-    // Meta accepts the event, then recording its answer fails: an answer the database
-    // cannot store stands in for the connection dropping between the two.
-    const send = vi.spyOn(gateway, 'sendEvents').mockImplementationOnce(async (asked) => {
-      await FakeMetaGateway.prototype.sendEvents.call(gateway, asked);
-      return { eventsReceived: 1n } as never;
-    });
-    try {
-      await expect(meta.sendConversion(ORG_A, eventId ?? '')).rejects.toThrow();
-    } finally {
-      send.mockRestore();
-    }
-    expect((await capiRows(id))[0]?.status).toBe('queued');
-
-    // The retry sends the same event id, which Meta de-duplicates, and records it as sent.
-    expect(await meta.sendConversion(ORG_A, eventId ?? '')).toBe('sent');
-    expect(gateway.sent.map((sent) => sent.events[0]?.event_id)).toEqual([id, id]);
-    expect((await capiRows(id))[0]?.status).toBe('sent');
-  });
-
-  it('skips an order delivered more than seven days ago, as Meta would refuse it', async () => {
-    const sku = (await seedProductWithSkus(ORG_A, 'mktcapi3', 1)).skus[0]!;
-    const buyer = await seedCustomer(ORG_A, { phoneE164: '+8801912345678', name: 'Old Buyer' });
-    const id = await factOrder({
-      customerId: buyer,
-      status: 'delivered',
-      confirmedAt: noon('2026-09-01'),
-      deliveredAt: noon('2026-09-02'),
-      lines: [{ sku, qty: 1, unitPoisha: 90_000n, delivered: 1 }],
-    });
-    const eventId = await withOrg({ orgId: ORG_A, userId: ACTOR }, async (tx) => {
-      await meta.orderDelivered(tx, { orgId: ORG_A, orderId: id });
-      return (
-        await tx.execute<{ id: string }>(sql`
-          select id from marketing.capi_events where org_id = ${ORG_A} and order_id = ${id}
-        `)
-      )[0]?.id;
-    });
-    expect(await meta.sendConversion(ORG_A, eventId ?? '', new Date('2026-09-20T06:00:00Z'))).toBe(
-      'skipped',
+    const rows = await withSystem(
+      async (tx) =>
+        tx.execute<{ status: string; last_error: string | null }>(sql`
+          select status, last_error from marketing.capi_events where org_id = ${ORG_A} and id = ${id}
+        `),
+      { orgId: ORG_A },
     );
-    expect(gateway.sent).toHaveLength(0);
+    expect(rows[0]?.status).toBe('skipped');
+    expect(rows[0]?.last_error).toContain('Settings → Tracking');
+    expect(await meta.sendConversion(ORG_A, id)).toBe('already_final');
   });
 
   it('never returns the token, only its fingerprint', async () => {

@@ -34,7 +34,7 @@ import { StorefrontBulkController } from './storefront-bulk.controller.js';
 import { StorefrontPublicController } from './storefront-public.controller.js';
 import { StorefrontPublicService } from './storefront-public.service.js';
 import { StorefrontService } from './storefront.service.js';
-import { FakeTrackingGateway, LiveTrackingGateway, TRACKING_GATEWAY } from './tracking.gateway.js';
+import { TrackingModule } from '../tracking/tracking.module.js';
 import { TrackingService } from './tracking.service.js';
 import {
   WebMarketingController,
@@ -104,6 +104,8 @@ class StorefrontValkey implements OnModuleDestroy {
     PromoModule,
     NotifyModule,
     WalletsModule,
+    // M54 (D-959): the tracking hub takes the website's signals, browser events and config.
+    TrackingModule,
   ],
   controllers: [
     StorefrontController,
@@ -158,29 +160,10 @@ class StorefrontValkey implements OnModuleDestroy {
     PaymentsService,
     CommerceService,
     FlashSalesReader,
-    // M35b: campaign links and tracking (D-551, D-552).
-    {
-      provide: TRACKING_GATEWAY,
-      useFactory: (config: StorefrontConfig) =>
-        config.STOREFRONT_TRACKING_PROVIDER === 'live'
-          ? new LiveTrackingGateway({
-              metaBaseUrl: config.STOREFRONT_TRACKING_META_BASE_URL,
-              ga4BaseUrl: config.STOREFRONT_TRACKING_GA4_BASE_URL,
-              timeoutMs: config.STOREFRONT_TRACKING_TIMEOUT_MS,
-            })
-          : new FakeTrackingGateway(),
-      inject: [STOREFRONT_CONFIG],
-    },
+    // M35b: campaign links (D-551); the website's tracking routes, handed to the hub (M54).
     CampaignLinksService,
     TrackingService,
   ],
-  exports: [
-    STOREFRONT_API,
-    PaymentsService,
-    OrderMail,
-    PAYMENT_GATEWAY,
-    TrackingService,
-    TRACKING_GATEWAY,
-  ],
+  exports: [STOREFRONT_API, PaymentsService, OrderMail, PAYMENT_GATEWAY, TrackingService],
 })
 export class StorefrontModule {}

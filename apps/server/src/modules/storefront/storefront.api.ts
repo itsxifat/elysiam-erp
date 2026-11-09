@@ -8,9 +8,6 @@ import * as buying from './buying.repository.js';
 import { StorefrontPublicService } from './storefront-public.service.js';
 import * as repo from './storefront.repository.js';
 import { StorefrontService } from './storefront.service.js';
-import { TrackingService, type PurchaseFacts } from './tracking.service.js';
-
-export type { PurchaseFacts };
 
 /**
  * What other modules may ask the website module (invariant 12; M33, D-503, D-505).
@@ -79,12 +76,6 @@ export interface StorefrontApi {
   ): Promise<ReadonlyMap<string, string>>;
 
   /**
-   * The server-side `Purchase` for an order another module placed (M35b, D-552: the
-   * marketplace's), logged and queued in the caller's transaction.
-   */
-  recordPurchase(tx: Tx, orgId: string, facts: PurchaseFacts): Promise<void>;
-
-  /**
    * One size chart as the brand typed it (M44b, D-771): the inbox turns a customer's measurement
    * into a size through the chart of the product being sold. Absent when the brand has none.
    */
@@ -119,7 +110,6 @@ export const STOREFRONT_API = Symbol('StorefrontApi');
 export class StorefrontApiService implements StorefrontApi {
   constructor(
     private readonly storefront: StorefrontService,
-    private readonly tracking: TrackingService,
     private readonly files: FilesService,
     private readonly publicService: StorefrontPublicService,
   ) {}
@@ -146,10 +136,6 @@ export class StorefrontApiService implements StorefrontApi {
       if (image !== null) out.set(fileId, image.urls.full);
     }
     return out;
-  }
-
-  async recordPurchase(tx: Tx, orgId: string, facts: PurchaseFacts): Promise<void> {
-    await this.tracking.recordPurchase(tx, orgId, facts);
   }
 
   async webLocationIds(tx: Tx, orgId: string): Promise<readonly string[]> {

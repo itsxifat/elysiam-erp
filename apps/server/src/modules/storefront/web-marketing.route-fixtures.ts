@@ -91,32 +91,6 @@ export const WEB_MARKETING_ROUTE_FIXTURES: Readonly<Record<string, () => Promise
   'DELETE /v1/storefront/campaign-links/:id': async () => ({
     url: `/v1/storefront/campaign-links/${(await insertLink()).id}`,
   }),
-  'GET /v1/storefront/tracking': () => ({ url: '/v1/storefront/tracking' }),
-  'PUT /v1/storefront/tracking': () => ({
-    url: '/v1/storefront/tracking',
-    body: {
-      meta: {
-        pixelEnabled: false,
-        capiEnabled: false,
-        pixelId: '',
-        datasetId: '',
-        apiVersion: 'v21.0',
-        testEventCode: '',
-        defaultCountryCode: '880',
-      },
-      ga4: { clientEnabled: false, mpEnabled: false, measurementId: '' },
-      proxy: {
-        metaScriptPath: '/e1/s.js',
-        metaCollectPath: '/e1/t',
-        ga4ScriptPath: '/e2/s.js',
-        ga4CollectPath: '/e2',
-      },
-      testMode: false,
-      events: [],
-      logRetentionDays: 30,
-    },
-  }),
-  'GET /v1/storefront/tracking/events': () => ({ url: '/v1/storefront/tracking/events' }),
 };
 
 /** The signed reads (the cost sweep, as the website). */

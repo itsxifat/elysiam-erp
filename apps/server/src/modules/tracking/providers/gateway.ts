@@ -1,6 +1,7 @@
 /**
- * The two calls the website's tracking makes (M35b, D-552): Meta's Conversions API and GA4's
- * Measurement Protocol, ported from the old site's `lib/tracking/meta.js` and `ga4.js`.
+ * The tracking hub's calls (M54; first built for the website in M35b, D-552): Meta's Conversions
+ * API and GA4's Measurement Protocol, ported from the old site's `lib/tracking/meta.js` and
+ * `ga4.js`.
  *
  * - **Meta**: `POST {base}/{version}/{dataset or pixel id}/events?access_token=…` with
  *   `{ data: [event], test_event_code? }`; the answer is `events_received` or an `error`.
@@ -10,7 +11,7 @@
  *
  * Both were in use on the old site, and the ERP's ports have not yet spoken to either with a
  * brand's real credentials: UNVERIFIED (decisions.md), off unless
- * `STOREFRONT_TRACKING_PROVIDER=live` and `STOREFRONT_TRACKING_ENABLED=true`. Aligned with
+ * `TRACKING_PROVIDER=live` and `TRACKING_ENABLED=true` (D-968). Aligned with
  * M18's Meta gateway: the token and the API secret travel in query strings, so no URL is ever
  * logged or put into an error, and a failure says whether trying again could help.
  *
@@ -49,7 +50,7 @@ export interface Ga4Send {
 }
 
 export interface TrackingGateway {
-  /** `live` or `fake`: shown on Website → Tracking so nobody mistakes one for the other. */
+  /** `live` or `fake`: shown on Settings → Tracking so nobody mistakes one for the other. */
   readonly provider: 'live' | 'fake';
   sendMeta(request: MetaSend): Promise<PlatformResult>;
   sendGa4(request: Ga4Send): Promise<PlatformResult>;

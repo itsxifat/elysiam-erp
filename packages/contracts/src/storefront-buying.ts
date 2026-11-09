@@ -39,6 +39,14 @@ export const shopperClientSchema = z
  * The browser's half of a purchase, sent with the checkout so the ERP's own server-side
  * `Purchase` carries Meta's browser ids and GA4's client id (M35b, D-552). Optional.
  */
+/** A platform's click id or browser cookie value: printable, short. */
+const clickId = z
+  .string()
+  .max(200)
+  .regex(/^[\x21-\x7e]+$/, 'A click id: printable characters, no spaces.')
+  .optional();
+const utmText = z.string().trim().min(1).max(120).optional();
+
 export const purchaseTrackingSchema = z
   .object({
     fbp: z.string().max(200).optional(),
@@ -50,6 +58,24 @@ export const purchaseTrackingSchema = z
       .optional(),
     gaClientId: z.string().max(100).optional(),
     gaSessionId: z.string().max(100).optional(),
+    // M54 (D-959, D-963): the click ids and the campaign, all optional, so an older website
+    // that sends none of them still checks out.
+    fbclid: clickId,
+    ttp: clickId,
+    ttclid: clickId,
+    gclid: clickId,
+    gbraid: clickId,
+    wbraid: clickId,
+    utmSource: utmText,
+    utmMedium: utmText,
+    utmCampaign: utmText,
+    utmContent: utmText,
+    utmTerm: utmText,
+    /** The website's five-digit campaign link the shopper arrived through (D-551). */
+    campaignLinkCode: z
+      .string()
+      .regex(/^[1-9][0-9]{4}$/, 'A five-digit campaign link code.')
+      .optional(),
   })
   .strict();
 

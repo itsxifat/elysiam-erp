@@ -11,6 +11,7 @@ import { HealthModule } from './modules/health/health.module.js';
 import { HrModule } from './modules/hr/hr.module.js';
 import { InboxModule } from './modules/inbox/inbox.module.js';
 import { TelephonyModule } from './modules/telephony/telephony.module.js';
+import { TrackingModule } from './modules/tracking/tracking.module.js';
 import { IntakeModule } from './modules/intake/intake.module.js';
 import { IamModule } from './modules/iam/iam.module.js';
 import { InventoryModule } from './modules/inventory/inventory.module.js';
@@ -119,6 +120,8 @@ export class AppModule {
         InboxModule,
         // M47: phone calls through Envo; after orders, IAM and files, whose APIs it reads.
         TelephonyModule,
+        // M54: the tracking hub; storefront and marketing import it too.
+        TrackingModule,
         ...(withDemo ? [DemoModule] : []),
       ],
     };

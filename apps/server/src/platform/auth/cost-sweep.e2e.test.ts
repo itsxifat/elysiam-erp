@@ -28,6 +28,7 @@ import {
   TELEPHONY_ROUTE_FIXTURES,
   prepareTelephonyFixtures,
 } from '../../modules/telephony/telephony.route-fixtures.js';
+import { TRACKING_ROUTE_FIXTURES } from '../../modules/tracking/tracking.route-fixtures.js';
 import {
   CATALOG_ROUTE_FIXTURES,
   prepareCatalogFixtures,
@@ -210,6 +211,7 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
   ...VOICE_CALLS_ROUTE_FIXTURES,
   // M47: phone calls through Envo.
   ...TELEPHONY_ROUTE_FIXTURES,
+  ...TRACKING_ROUTE_FIXTURES,
   // M41: presence and desk profiles.
   ...TEAM_ROUTE_FIXTURES,
 };

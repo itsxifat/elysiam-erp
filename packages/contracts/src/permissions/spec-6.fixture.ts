@@ -387,6 +387,16 @@ export const SPEC_6_GRANTS: readonly string[] = [
   'org_admin|update|WebsiteCredentials|org',
   'sales|read|Storefront|org',
 
+  // | (not a row in the grid) | the tracking hub (M54, D-969) |
+  // Marketing runs the switches, the Purchase stage, the routes and the log; where buyers'
+  // hashed details go (the destinations' ids and secrets) is the org admin's, as D-558's is.
+  'marketing|read|Tracking|org',
+  'marketing|update|Tracking|org',
+  'org_admin|read|Tracking|org',
+  'org_admin|update|Tracking|org',
+  'org_admin|read|TrackingCredentials|org',
+  'org_admin|update|TrackingCredentials|org',
+
   // | (not a row in the grid) | a branch's own record (M39a, D-633) |
   // §6's "users, roles, settings" cell: org_admin renames a branch or switches it off.
   'org_admin|read|Branch|org',

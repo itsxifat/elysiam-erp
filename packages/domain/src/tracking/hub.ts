@@ -268,6 +268,8 @@ export interface OrderSignals {
   readonly ip?: string | undefined;
   readonly userAgent?: string | undefined;
   readonly eventSourceUrl?: string | undefined;
+  /** The email typed at checkout, when the buyer's record has none. */
+  readonly email?: string | undefined;
 }
 
 const SIGNAL_KEYS = [
@@ -284,6 +286,7 @@ const SIGNAL_KEYS = [
   'ip',
   'userAgent',
   'eventSourceUrl',
+  'email',
 ] as const satisfies readonly (keyof OrderSignals)[];
 
 /** The signals kept: known keys, short printable strings, an https page address only. */
@@ -303,6 +306,7 @@ export function cleanSignals(input: unknown): OrderSignals {
     }
     if (!/^[\x20-\x7e]+$/.test(trimmed)) continue;
     if (key === 'eventSourceUrl' && !/^https:\/\//i.test(trimmed)) continue;
+    if (key === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) continue;
     out[key] = trimmed;
   }
   return out;
@@ -333,7 +337,7 @@ export function orderTrackingUser(
     (signals.fbclid === undefined ? undefined : fbcFromClickId(signals.fbclid, options.placedAt));
   return {
     phone: facts.phoneE164,
-    email: facts.email ?? undefined,
+    email: facts.email ?? signals.email,
     country: 'bd',
     externalId: facts.customerId,
     ...(options.sendNameAndCity

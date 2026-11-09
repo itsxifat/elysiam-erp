@@ -54,6 +54,9 @@ x-server-env: &server-env
   # BRAND_INBOX_META_PROVIDER=graph and BRAND_INBOX_META_ENABLED=true. Receiving needs neither.
   INBOX_META_PROVIDER: ${BRAND_INBOX_META_PROVIDER:-fake}
   INBOX_META_ENABLED: ${BRAND_INBOX_META_ENABLED:-false}
+  # M54 (D-968): the tracking hub sends for real only with both: live and enabled.
+  TRACKING_PROVIDER: ${BRAND_TRACKING_PROVIDER:-fake}
+  TRACKING_ENABLED: ${BRAND_TRACKING_ENABLED:-false}
   # Calls through Envo (M47, D-830): `fake` for a demo brand with no SIP server; and a private
   # address a connection's base URL may resolve to (a LAN Envo), refused unless listed here.
   TELEPHONY_ENVO_PROVIDER: ${BRAND_TELEPHONY_ENVO_PROVIDER:-http}

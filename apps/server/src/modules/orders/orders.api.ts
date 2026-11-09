@@ -300,6 +300,42 @@ export interface ConversionFacts {
 }
 
 /**
+ * What the tracking hub tells the ad platforms about an order (M54, D-957, D-960): its
+ * number, channel and buyer (phone, email, name, district: hashed by the hub before anything
+ * is stored or sent, never logged, invariant 10), its lines by SKU code at the selling price,
+ * its net item value after discounts (no delivery) and, once delivered, the delivered part.
+ * No cost (invariant 5).
+ */
+export interface TrackingOrderFacts {
+  readonly orderId: string;
+  readonly orderNo: string;
+  readonly channel: string;
+  readonly status: OrderStatus;
+  readonly customerId: string;
+  readonly phoneE164: string;
+  readonly email: string | null;
+  readonly name: string;
+  readonly city: string | null;
+  readonly placedAt: Date;
+  readonly confirmedAt: Date | null;
+  readonly deliveredAt: Date | null;
+  readonly returnedAt: Date | null;
+  readonly cancelledAt: Date | null;
+  readonly netItemsPoisha: Poisha;
+  /** Null until something was delivered. */
+  readonly deliveredPoisha: Poisha | null;
+  readonly lines: readonly {
+    readonly skuCode: string;
+    readonly productName: string;
+    readonly qty: number;
+    readonly unitPricePoisha: Poisha;
+  }[];
+  /** The inbox conversation it was taken from (M42), and the ad it names, if any. */
+  readonly inboxConversationId: string | null;
+  readonly adId: string | null;
+}
+
+/**
  * One order, as the analytics rollup needs it (M24, D-321): the Dhaka day each thing
  * happened to it, where it came from, and two amounts computed here, where the lines are.
  *
@@ -704,6 +740,8 @@ export interface OrdersApi {
 
   /** One order's conversion inputs, or null when it is not this org's (M18). */
   conversionFacts(tx: Tx, orgId: string, orderId: string): Promise<ConversionFacts | null>;
+  /** M54: the order as the tracking hub describes it to the ad platforms. */
+  trackingFacts(tx: Tx, orgId: string, orderId: string): Promise<TrackingOrderFacts | null>;
 
   /**
    * What each agent's orders came to per Asia/Dhaka day, `from` to `to` inclusive (M20).
@@ -2112,6 +2150,45 @@ export class OrdersApiService implements OrdersApi {
       name: order.ship_name,
       city: area?.district_en ?? null,
       lines: lines.map((line) => ({ skuCode: line.sku_code, deliveredQty: line.delivered_qty })),
+    };
+  }
+
+  async trackingFacts(tx: Tx, orgId: string, orderId: string): Promise<TrackingOrderFacts | null> {
+    const order = await repo.orderById(tx, orgId, orderId);
+    if (order === undefined) return null;
+    const lines = await repo.orderLines(tx, orgId, orderId);
+    const area = await repo.areaNames(tx, order.ship_district_id, order.ship_thana_id);
+    const customer = await repo.customerById(tx, orgId, order.customer_id);
+    const net = BigInt(order.items_poisha) - BigInt(order.discount_poisha);
+    const source = (order.source ?? {}) as Record<string, unknown>;
+    const delivered = order.delivered_at !== null || lines.some((line) => line.delivered_qty > 0);
+    return {
+      orderId: order.id,
+      orderNo: order.order_no,
+      channel: order.channel,
+      status: order.status as OrderStatus,
+      customerId: order.customer_id,
+      phoneE164: order.customer_phone,
+      email: customer?.email ?? null,
+      name: order.customer_name,
+      city: area?.district_en ?? null,
+      placedAt: new Date(order.created_at),
+      confirmedAt: instant(order.confirmed_at),
+      deliveredAt: instant(order.delivered_at),
+      returnedAt: instant(order.returned_at),
+      cancelledAt: instant(order.cancelled_at),
+      netItemsPoisha: poisha(net > 0n ? net : 0n),
+      deliveredPoisha: delivered ? deliveredNetItems(order, lines) : null,
+      lines: lines.map((line) => ({
+        skuCode: line.sku_code,
+        productName: line.product_name,
+        qty: line.qty,
+        unitPricePoisha: poisha(BigInt(line.unit_price_poisha)),
+      })),
+      inboxConversationId:
+        typeof source.inboxConversationId === 'string' ? source.inboxConversationId : null,
+      adId:
+        typeof source.adId === 'string' && source.adId.trim() !== '' ? source.adId.trim() : null,
     };
   }
 

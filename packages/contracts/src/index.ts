@@ -79,6 +79,9 @@ export * from './inbox-voice.js';
 // types alone are here too (erased from every bundle), for the generated API client, which
 // names each contract type from this entry.
 export type * from './telephony.js';
+// M54: the tracking hub's request shapes are the `@elysium/contracts/tracking` subpath (the
+// console's first-download budget, as M47's); their types are here for the generated client.
+export type * from './tracking.js';
 // M41: the order workflow: ownership, presence, desk profiles, calls and auto-assign.
 export * from './workflow.js';
 // D-913: connecting a courier in one step (choose it, add its keys, default or not).

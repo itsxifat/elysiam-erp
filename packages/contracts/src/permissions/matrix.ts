@@ -296,6 +296,9 @@ export const MATRIX: Readonly<Record<MembershipRole, readonly Rule[]>> = {
     { action: ['read', 'create', 'update', 'delete'], subject: 'Storefront', scope: 'org' },
     // M34 (D-528): the website's SSLCommerz and email server credentials, org_admin only.
     { action: ['read', 'update'], subject: 'WebsiteCredentials', scope: 'org' },
+    // M54 (D-969): the tracking hub, and where it sends buyers' hashed details.
+    { action: ['read', 'update'], subject: 'Tracking', scope: 'org' },
+    { action: ['read', 'update'], subject: 'TrackingCredentials', scope: 'org' },
     // M39a (D-633): rename a branch, or switch it off once nothing runs there.
     { action: ['read', 'update'], subject: 'Branch', scope: 'org' },
     // M38b (D-614): the packing videos, and the brand's packing settings.
@@ -441,6 +444,8 @@ export const MATRIX: Readonly<Record<MembershipRole, readonly Rule[]>> = {
     { action: ['read', 'create', 'update'], subject: 'LandingPage', scope: 'org' },
     // M33 (D-508): the website is marketing's work as much as the landing pages are.
     { action: ['read', 'create', 'update', 'delete'], subject: 'Storefront', scope: 'org' },
+    // M54 (D-969): the tracking hub's switches, stages, routes and log; not its destinations.
+    { action: ['read', 'update'], subject: 'Tracking', scope: 'org' },
     // M41 (D-713): their own presence, for the inbox's messages (M42).
     { action: ['read', 'update'], subject: 'Presence', scope: 'own' },
     { action: 'read', subject: 'Employee', scope: 'own' },

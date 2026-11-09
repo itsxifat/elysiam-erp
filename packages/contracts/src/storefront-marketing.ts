@@ -117,6 +117,8 @@ export const trackingEventRouteSchema = z
     server: flag,
     meta: flag,
     ga4: flag,
+    /** M54: TikTok's Events API; on unless switched off. */
+    tiktok: flag.optional(),
   })
   .strict();
 
@@ -203,6 +205,12 @@ export const trackingEventSchema = z
         externalId: userText,
         fbp: userText,
         fbc: userText,
+        // M54 (M54b's TikTok and Google Ads): their browser and click ids.
+        ttp: userText,
+        ttclid: userText,
+        gclid: userText,
+        gbraid: userText,
+        wbraid: userText,
       })
       .strict()
       .optional(),

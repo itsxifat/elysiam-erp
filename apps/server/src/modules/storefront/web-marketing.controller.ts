@@ -8,20 +8,15 @@ import {
   Param,
   Post,
   Put,
-  Query,
   Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
-import {
-  campaignLinkSchema,
-  trackingEventsSchema,
-  trackingSettingsSchema,
-} from '@elysium/contracts';
+import { campaignLinkSchema, trackingEventsSchema } from '@elysium/contracts';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { AuditExempt, type AuditableRequest } from '../../platform/audit/audit.interceptor.js';
+import { AuditExempt } from '../../platform/audit/audit.interceptor.js';
 import { Public, RequireAbility } from '../../platform/auth/abilities.js';
 import { requireContext } from '../../platform/http/context.js';
 import { CampaignLinksService } from './campaign-links.service.js';
@@ -31,19 +26,6 @@ import { mapStorefrontErrors } from './storefront.errors.js';
 import { TrackingService } from './tracking.service.js';
 
 const idSchema = z.string().uuid('No such record.');
-const auditable = (request: FastifyRequest): AuditableRequest =>
-  request as unknown as AuditableRequest;
-const logQuerySchema = z
-  .object({
-    status: z.enum(['waiting', 'queued', 'success', 'partial', 'error', 'skipped']).optional(),
-    eventName: z
-      .string()
-      .regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/)
-      .optional(),
-    cursor: z.string().max(200).optional(),
-    limit: z.coerce.number().int().min(1).max(100).default(50),
-  })
-  .strict();
 
 function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
   const parsed = schema.safeParse(value);
@@ -61,17 +43,13 @@ function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
 }
 
 /**
- * The console's campaign links and tracking (M35b, D-551, D-552), under the Website section's
- * subject (`Storefront`, D-508): org_admin and marketing change them, sales reads them. The
- * tracking token and API secret are written here too: the pixel is marketing's to run, and the
- * audit's redaction keeps both out of the log.
+ * The console's campaign links (M35b, D-551), under the Website section's subject (`Storefront`,
+ * D-508): org_admin and marketing change them, sales reads them. Tracking moved to Settings →
+ * Tracking, the tracking hub's (M54, D-959).
  */
 @Controller('v1/storefront')
 export class WebMarketingController {
-  constructor(
-    private readonly links: CampaignLinksService,
-    private readonly tracking: TrackingService,
-  ) {}
+  constructor(private readonly links: CampaignLinksService) {}
 
   // --- campaign links -------------------------------------------------------------------------
 
@@ -108,37 +86,6 @@ export class WebMarketingController {
   async deleteLink(@Req() request: FastifyRequest, @Param('id') id: string) {
     const linkId = parse(idSchema, id);
     return mapStorefrontErrors(() => this.links.remove(requireContext(request), linkId));
-  }
-
-  // --- tracking -------------------------------------------------------------------------------
-
-  @RequireAbility('read', 'Storefront')
-  @Get('tracking')
-  async trackingSettings(@Req() request: FastifyRequest) {
-    return mapStorefrontErrors(() => this.tracking.settings(requireContext(request)));
-  }
-
-  @RequireAbility('update', 'Storefront')
-  @Put('tracking')
-  async saveTracking(@Req() request: FastifyRequest, @Body() body: unknown) {
-    const input = parse(trackingSettingsSchema, body);
-    return mapStorefrontErrors(() =>
-      this.tracking.save(requireContext(request), input, auditable(request)),
-    );
-  }
-
-  @RequireAbility('read', 'Storefront')
-  @Get('tracking/events')
-  async trackingLog(@Req() request: FastifyRequest, @Query() query: unknown) {
-    const parsed = parse(logQuerySchema, query);
-    return mapStorefrontErrors(() =>
-      this.tracking.eventLog(requireContext(request), {
-        limit: parsed.limit,
-        ...(parsed.status === undefined ? {} : { status: parsed.status }),
-        ...(parsed.eventName === undefined ? {} : { eventName: parsed.eventName }),
-        ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
-      }),
-    );
   }
 }
 

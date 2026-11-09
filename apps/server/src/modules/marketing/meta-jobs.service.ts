@@ -3,8 +3,6 @@ import { withGlobal, withOrg, type Tx } from '@elysium/db';
 import { addDays, businessDate, type IsoDate } from '@elysium/domain';
 import {
   aggregateMetaSpend,
-  buildPurchaseEvent,
-  capiEventTimeAllowed,
   MetaSpendError,
   spendPerCampaign,
   type MetaInsightRow,
@@ -13,22 +11,13 @@ import { sql } from 'drizzle-orm';
 
 import { AuditService } from '../../platform/audit/audit.service.js';
 import { enqueue } from '../../platform/jobs/enqueue.js';
-import { ORDERS_API, type OrdersApi } from '../orders/orders.api.js';
-import {
-  DeliveryObserverRegistry,
-  type DeliveryObserver,
-} from '../orders/ports/delivery-observer.port.js';
-import { openToken, sha256Hex } from './credentials.js';
+import { TrackingLegacySources, type LegacyTrackingSnapshot } from '../tracking/tracking.api.js';
+import { openToken } from './credentials.js';
 import { MARKETING_CONFIG, type MarketingConfig } from './marketing.config.js';
 import { MarketingError } from './marketing.errors.js';
 import { MARKETING_QUEUES } from './marketing.queues.js';
 import * as repo from './marketing.repository.js';
-import {
-  META_GATEWAY,
-  MetaApiError,
-  type CapiResponse,
-  type MetaGateway,
-} from './providers/meta-gateway.js';
+import { META_GATEWAY, MetaApiError, type MetaGateway } from './providers/meta-gateway.js';
 
 /** Who the jobs act as in the audit log and on the rows they write. */
 const ACTOR = 'system:marketing';
@@ -66,20 +55,53 @@ export type ConversionOutcome = 'sent' | 'failed' | 'skipped' | 'already_final';
  * none open, and records Meta's answer in a third.
  */
 @Injectable()
-export class MetaJobsService implements DeliveryObserver, OnModuleInit {
+export class MetaJobsService implements OnModuleInit {
   private readonly logger = new Logger('marketing');
 
   constructor(
     private readonly audit: AuditService,
-    private readonly deliveries: DeliveryObserverRegistry,
-    @Inject(ORDERS_API) private readonly orders: OrdersApi,
+    private readonly legacy: TrackingLegacySources,
     @Inject(MARKETING_CONFIG) private readonly config: MarketingConfig,
     @Inject(META_GATEWAY) private readonly gateway: MetaGateway,
   ) {}
 
-  /** Hear about deliveries from the orders module, inside the delivering transaction (D-262). */
+  /**
+   * M54 (D-957, D-961): conversions are the tracking hub's now, at the brand's Purchase stage,
+   * for every channel. This module no longer hears deliveries; it hands its Meta link's pixel,
+   * token, test code and consent to the hub once, for a brand that has no tracking settings.
+   */
   onModuleInit(): void {
-    this.deliveries.register(this);
+    this.legacy.register({ name: 'marketing', read: (tx, orgId) => this.snapshot(tx, orgId) });
+  }
+
+  private async snapshot(tx: Tx, orgId: string): Promise<LegacyTrackingSnapshot | null> {
+    const link = await repo.connection(tx, orgId);
+    if (link === undefined) return null;
+    let secret: string | null = null;
+    if (link.token !== null && this.config.MARKETING_CREDENTIALS_KEY !== undefined) {
+      try {
+        secret = openToken(Buffer.from(link.token), orgId, this.tokenKey());
+      } catch {
+        // A token this server cannot open stays behind; the org admin enters it again.
+        secret = null;
+      }
+    }
+    return {
+      source: 'marketing',
+      sendNameAndCity: link.send_name_and_city,
+      ...(link.pixel_id === null
+        ? {}
+        : {
+            meta: {
+              enabled: link.capi_enabled,
+              clientEnabled: false,
+              publicIds: { pixelId: link.pixel_id, datasetId: '' },
+              secret,
+              testCode: link.test_event_code ?? '',
+              apiVersion: '',
+            },
+          }),
+    };
   }
 
   private tokenKey() {
@@ -89,156 +111,28 @@ export class MetaJobsService implements DeliveryObserver, OnModuleInit {
     };
   }
 
-  // --- the delivery hook -----------------------------------------------------------
-
-  /**
-   * Runs in the transaction that delivered the order, so the conversion row and its job
-   * commit or roll back with the delivery. A brand that has not turned conversions on
-   * gets nothing written at all. The row is unique per order, so a second delivery event
-   * for the same order (a redelivered courier webhook) queues nothing new.
-   */
-  async orderDelivered(
-    tx: Tx,
-    input: { readonly orgId: string; readonly orderId: string },
-  ): Promise<void> {
-    const link = await repo.connection(tx, input.orgId);
-    if (link?.capi_enabled !== true || link.pixel_id === null || link.token === null) return;
-    const id = await repo.insertCapiEvent(tx, input.orgId, input.orderId);
-    if (id === undefined) return;
-    await enqueue(
-      tx,
-      MARKETING_QUEUES.capi,
-      { eventId: id },
-      { orgId: input.orgId, ref: id, singletonKey: `capi:${id}` },
-    );
-  }
-
   // --- the conversion sender -------------------------------------------------------
 
   /**
-   * Send one delivered order's Purchase, once.
-   *
-   * A row already `sent` or `skipped` is final (0086's trigger), so a redelivered job ends
-   * here without calling Meta. Throws only for a failure worth retrying — a timeout or a
-   * 5xx — after recording it; a refusal Meta named is recorded as `failed` and not retried.
+   * A delivered order's Purchase queued before M54 (D-957): never sent. The tracking hub sends
+   * every order's Purchase at the brand's stage, for every channel; a second one at delivery
+   * would count the sale twice. The row is closed as `skipped` with the reason; a row already
+   * final is left alone.
    */
-  async sendConversion(
-    orgId: string,
-    eventId: string,
-    now: Date = new Date(),
-  ): Promise<ConversionOutcome> {
-    const actor = { orgId, userId: ACTOR };
-    const staged = await withOrg(actor, async (tx) => {
+  async sendConversion(orgId: string, eventId: string): Promise<ConversionOutcome> {
+    return withOrg({ orgId, userId: ACTOR }, async (tx) => {
       const row = await repo.capiEventById(tx, orgId, eventId);
       if (row === undefined || row.status === 'sent' || row.status === 'skipped') {
-        return { kind: 'already_final' as const };
+        return 'already_final';
       }
-      const finish = async (status: 'skipped' | 'failed', reason: string) => {
-        await repo.finishCapiEvent(tx, orgId, eventId, {
-          status,
-          response: null,
-          error: reason,
-          sentAt: null,
-        });
-        return { kind: status };
-      };
-
-      const link = await repo.connection(tx, orgId);
-      if (link?.capi_enabled !== true || link.pixel_id === null || link.token === null) {
-        return finish('skipped', 'Conversions are turned off for this brand, or not set up.');
-      }
-      const facts = await this.orders.conversionFacts(tx, orgId, row.order_id);
-      if (facts?.deliveredAt == null) {
-        return finish('skipped', 'The order is not delivered.');
-      }
-      if (!capiEventTimeAllowed(facts.deliveredAt, now)) {
-        return finish(
-          'skipped',
-          'Delivered more than seven days ago; Meta refuses events that old.',
-        );
-      }
-
-      let token: string;
-      try {
-        token = openToken(Buffer.from(link.token as Uint8Array), orgId, this.tokenKey());
-      } catch (cause) {
-        if (cause instanceof MarketingError) return finish('failed', cause.message);
-        throw cause;
-      }
-
-      const event = buildPurchaseEvent(
-        {
-          orderId: facts.orderId,
-          customerId: facts.customerId,
-          channel: facts.channel,
-          deliveredAt: facts.deliveredAt,
-          valuePoisha: facts.deliveredRevenuePoisha,
-          phoneE164: facts.phoneE164,
-          name: facts.name,
-          city: facts.city,
-          includeNameAndCity: link.send_name_and_city,
-          contents: facts.lines.map((line) => ({ id: line.skuCode, quantity: line.deliveredQty })),
-        },
-        sha256Hex,
-      );
-      // Recorded before the send: the log shows exactly what went out, hashes only.
-      await repo.stageCapiPayload(tx, orgId, eventId, {
-        payload: event,
-        valuePoisha: BigInt(facts.deliveredRevenuePoisha),
-        eventTime: facts.deliveredAt,
+      await repo.finishCapiEvent(tx, orgId, eventId, {
+        status: 'skipped',
+        response: null,
+        error: 'Conversions moved to Settings → Tracking (D-957).',
+        sentAt: null,
       });
-      return {
-        kind: 'send' as const,
-        event,
-        pixelId: link.pixel_id,
-        token,
-        testEventCode: link.test_event_code,
-      };
+      return 'skipped';
     });
-
-    if (staged.kind !== 'send') return staged.kind;
-
-    // Only the send is guarded. Once Meta has accepted the event, a failure to record that
-    // is not a failed send: it propagates, the job retries, and the retry sends the same
-    // `event_id` again, which Meta de-duplicates (D-256) before the row is recorded `sent`.
-    let response: CapiResponse;
-    try {
-      response = await this.gateway.sendEvents({
-        pixelId: staged.pixelId,
-        token: staged.token,
-        events: [staged.event],
-        testEventCode: staged.testEventCode,
-      });
-    } catch (cause) {
-      const failure =
-        cause instanceof MetaApiError
-          ? cause
-          : new MetaApiError('The send failed unexpectedly.', true, null, null, null);
-      await withOrg(actor, (tx) =>
-        repo.finishCapiEvent(tx, orgId, eventId, {
-          status: 'failed',
-          response: {
-            status: failure.status,
-            code: failure.metaCode,
-            fbtraceId: failure.fbtraceId,
-          },
-          error: failure.message,
-          sentAt: null,
-        }),
-      );
-      if (failure.retryable) throw failure;
-      return 'failed';
-    }
-
-    await withOrg(actor, (tx) =>
-      repo.finishCapiEvent(tx, orgId, eventId, {
-        status: 'sent',
-        response,
-        error: null,
-        sentAt: new Date(),
-      }),
-    );
-    return 'sent';
   }
 
   // --- the spend import ------------------------------------------------------------

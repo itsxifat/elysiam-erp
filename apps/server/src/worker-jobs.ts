@@ -61,6 +61,11 @@ import { TelephonyModule } from './modules/telephony/telephony.module.js';
 import { TelephonySyncService } from './modules/telephony/sync.service.js';
 import { registerTelephonyJobs } from './modules/telephony/telephony.worker.js';
 import { TelephonyWebhookService } from './modules/telephony/webhook.service.js';
+import { TrackingDeliveries } from './modules/tracking/delivery.service.js';
+import { TrackingOrderEvents } from './modules/tracking/order-events.service.js';
+import { TrackingSetupService } from './modules/tracking/setup.service.js';
+import { TrackingModule } from './modules/tracking/tracking.module.js';
+import { registerTrackingJobs } from './modules/tracking/tracking.worker.js';
 import type { OutboxDispatcher } from './platform/events/dispatcher.js';
 import { reportJobFailedThroughOutbox } from './platform/jobs/job-failed.js';
 import type { JobsRuntime } from './platform/jobs/jobs.runtime.js';
@@ -104,6 +109,8 @@ export const WORKER_MODULES = [
   InboxModule,
   // M47: Envo's webhooks applied, the call history synced, old webhook bodies pruned.
   TelephonyModule,
+  // M54: every order's stage events to the ad platforms, one delivery per job, the purge.
+  TrackingModule,
 ] as const;
 
 export interface WorkerJobDependencies {
@@ -212,6 +219,16 @@ export async function registerWorkerJobs(deps: WorkerJobDependencies): Promise<v
     dispatcher,
     webhooks: context.get(TelephonyWebhookService),
     sync: context.get(TelephonySyncService),
+    report,
+  });
+
+  // M54: every order's stages from the outbox, the deliveries, the purge, the one-time import.
+  await registerTrackingJobs({
+    jobs,
+    dispatcher,
+    events: context.get(TrackingOrderEvents),
+    deliveries: context.get(TrackingDeliveries),
+    setup: context.get(TrackingSetupService),
     report,
   });
 

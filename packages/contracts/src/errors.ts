@@ -748,6 +748,21 @@ export const ERROR_CODES = [
   'CUSTOMER_ADDRESS_NOT_FOUND',
   /** Changing an order's buyer and merging buyers are a supervisor's (D-886). */
   'CUSTOMER_SUPERVISOR_ONLY',
+  // M54: the tracking hub (D-957 to D-973)
+  /** No such destination, delivery or order in this brand's tracking. */
+  'TRACKING_NOT_FOUND',
+  /** The settings or a destination's ids do not fit together. */
+  'TRACKING_INVALID',
+  /** This installation has no credentials key, so a token or secret cannot be kept. */
+  'TRACKING_CREDENTIALS_MISSING',
+  /** The destination is switched off, or its ids or secret are missing. */
+  'TRACKING_NOT_READY',
+  /** That platform arrives in M54b and cannot be set up yet. */
+  'TRACKING_DESTINATION_UNAVAILABLE',
+  /** Changing where buyers' hashed details go is the org admin's (D-969). */
+  'TRACKING_CREDENTIALS_FORBIDDEN',
+  /** Only a failed delivery can be tried again. */
+  'TRACKING_RETRY_INVALID',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

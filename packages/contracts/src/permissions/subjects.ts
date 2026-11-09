@@ -163,6 +163,18 @@ export const SUBJECTS = [
    */
   'InboxChannel',
   /**
+   * The tracking hub (M54, D-969): which order stage is the platforms' Purchase, which stage
+   * events go where, the website's browser-event routes, test mode, the event log and Retry.
+   * org_admin and marketing. Not a row in §6's grid, which predates the hub.
+   */
+  'Tracking',
+  /**
+   * The tracking hub's destinations (M54, D-969): the pixel, dataset, measurement id, pixel code
+   * and account ids and their secrets, which decide where buyers' hashed details go. org_admin
+   * only, as the website's credentials are (D-558); the secrets are never shown to anyone.
+   */
+  'TrackingCredentials',
+  /**
    * The inbox's saved replies (M44a, D-763): the brand's shared answers typed with `/`. Everyone
    * who answers the inbox reads (and so uses) them; org_admin, the inbox's supervisor (the role
    * that holds `update ConversationAssignment`), writes and removes them. Not a row in §6's grid.
@@ -543,6 +555,8 @@ export const STOREFRONT_VISIBLE_FIELDS = [
   'client',
   'results',
   'eventId',
+  // M54 (D-965): the stage the hub sends the Purchase at, so the browser fires it only then
+  'purchaseStage',
 ] as const;
 
 export type CostField = (typeof COST_FIELDS)[number];

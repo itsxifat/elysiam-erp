@@ -4,6 +4,7 @@ import { AuditService } from '../../platform/audit/audit.service.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { OrdersModule } from '../orders/orders.module.js';
 import { PromoModule } from '../promo/promo.module.js';
+import { TrackingModule } from '../tracking/tracking.module.js';
 import {
   MARKETING_CONFIG,
   marketingConfig,
@@ -42,7 +43,8 @@ const gatewayProvider: Provider = {
 };
 
 @Module({
-  imports: [OrdersModule, PromoModule, CatalogModule],
+  // M54 (D-961): the tracking hub, to hand it the Meta link's conversion settings once.
+  imports: [OrdersModule, PromoModule, CatalogModule, TrackingModule],
   // M39a: deleting a campaign nothing used (D-632).
   controllers: [MarketingController, CampaignDeletesController],
   providers: [

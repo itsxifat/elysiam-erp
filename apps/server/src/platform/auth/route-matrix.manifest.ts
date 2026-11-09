@@ -532,15 +532,12 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'GET /v1/accounts/heads',
   'POST /v1/accounts/heads',
   'PATCH /v1/accounts/heads/:id',
-  // M35b: campaign links and tracking (`Storefront`, D-551, D-552).
+  // M35b: campaign links (`Storefront`, D-551). Tracking moved to the hub (M54).
   'GET /v1/storefront/campaign-links',
   'GET /v1/storefront/campaign-links/:id',
   'POST /v1/storefront/campaign-links',
   'PUT /v1/storefront/campaign-links/:id',
   'DELETE /v1/storefront/campaign-links/:id',
-  'GET /v1/storefront/tracking',
-  'PUT /v1/storefront/tracking',
-  'GET /v1/storefront/tracking/events',
   // M35b: Website → Marketplace (`read Storefront`, `update WebsiteCredentials`, D-553).
   'GET /v1/marketplace/ncom',
   'PUT /v1/marketplace/ncom',
@@ -699,6 +696,15 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'GET /v1/telephony/calls/:id',
   'GET /v1/telephony/calls/:id/recording',
   'POST /v1/telephony/calls/:id/wrap-up',
+  // M54: the tracking hub (`Tracking`; a destination's ids and secret also `TrackingCredentials`).
+  'GET /v1/tracking',
+  'PUT /v1/tracking/settings',
+  'PUT /v1/tracking/destinations/:kind',
+  'POST /v1/tracking/destinations/:kind/test',
+  'GET /v1/tracking/events',
+  'GET /v1/tracking/summary',
+  'GET /v1/tracking/orders/:orderId',
+  'POST /v1/tracking/deliveries/:id/retry',
 ];
 
 /** The manifest key for a route, as `describeRoutes` reports it. */

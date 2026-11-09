@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { type CartQuoteRequest, type CheckoutRequest } from '@elysium/contracts';
+import {
+  type CartQuoteRequest,
+  type CheckoutRequest,
+  type PurchaseTracking,
+} from '@elysium/contracts';
 import { withOrg, type Tx } from '@elysium/db';
 import { add, normalizeBdPhone, OrderError, poisha, sub, type Poisha } from '@elysium/domain';
 import { planFlashLines, type FlashLinePlan } from '@elysium/domain/promo';
@@ -40,8 +44,7 @@ import * as repo from './storefront.repository.js';
 import { STOREFRONT_RATE_LIMITER } from './signature.guard.js';
 import { StorefrontService } from './storefront.service.js';
 import { httpCodeOf, newToken, tokenHash } from './tokens.js';
-import { TrackingService } from './tracking.service.js';
-import { districtName } from './web-marketing.repository.js';
+import { TRACKING_API, type TrackingApi } from '../tracking/tracking.api.js';
 
 /** The actor a website order is created by: the website key that signed the checkout. */
 export function websiteActor(orgId: string, siteKeyId: string) {
@@ -119,7 +122,7 @@ export class BuyingService {
     private readonly settings: StorefrontService,
     private readonly mail: OrderMail,
     private readonly audit: AuditService,
-    private readonly tracking: TrackingService,
+    @Inject(TRACKING_API) private readonly tracking: TrackingApi,
   ) {}
 
   // --- the quote ---------------------------------------------------------------------------------
@@ -428,7 +431,8 @@ export class BuyingService {
           actor,
           {
             channel: 'website',
-            source: {},
+            // M54 (D-959): where the shopper came from, for the marketing dashboard.
+            source: websiteSource(input.tracking),
             customer: { phone, name: input.contact.name },
             shipTo: {
               name: input.contact.name,
@@ -524,36 +528,21 @@ export class BuyingService {
         });
         await buying.completeCheckout(tx, orgId, claim, created.id);
 
-        // M35b (D-552): the server-side Purchase, `purchase_<order no>`, as the confirmation
-        // page's browser event names it. Cash on delivery goes now; paid online, it waits for
-        // the payment.
-        await this.tracking.recordPurchase(tx, orgId, {
-          orderId: created.id,
-          orderNo: created.orderNo,
-          totalPoisha: quote.totalPoisha,
-          lines: quote.lines.map((line) => {
-            const fact = priced.facts.get(line.skuId);
-            return {
-              productId: fact?.productId ?? line.skuId,
-              name: fact?.productName ?? '',
-              qty: line.qty,
-              unitPricePoisha: line.unitPricePoisha,
-            };
-          }),
-          buyer: {
-            name: input.contact.name,
-            phoneE164: phone,
-            email: orderEmail,
-            city:
-              input.address.districtId === undefined
-                ? null
-                : await districtName(tx, input.address.districtId),
-            customerId: summary.customerId,
+        // M54 (D-963): what the website knew of the shopper, sealed, for the order's events at
+        // the brand's stages (D-957). The hub sends its Purchase; paid online, it waits for the
+        // payment when the Purchase stage is placement.
+        await this.tracking.recordOrderSignals(
+          tx,
+          orgId,
+          created.id,
+          {
+            ...input.tracking,
+            ip: input.client?.ip,
+            userAgent: input.client?.userAgent,
+            email: orderEmail ?? undefined,
           },
-          browser: input.tracking,
-          client: input.client,
-          waitForPayment: input.paymentMethod === 'sslcommerz',
-        });
+          { awaitingPayment: input.paymentMethod === 'sslcommerz' },
+        );
 
         if (orderEmail !== null) {
           await this.mail.queueOrderEmail(tx, orgId, {
@@ -993,3 +982,22 @@ function repriced(priced: PricedCart, codes: readonly string[]): StorefrontRefus
 }
 
 export type { Poisha };
+
+/** The order's source from the checkout's campaign fields (M54): UTMs and the campaign link. */
+function websiteSource(tracking: PurchaseTracking | undefined): Record<string, string> {
+  if (tracking === undefined) return {};
+  const source: Record<string, string> = {};
+  const keys = [
+    'utmSource',
+    'utmMedium',
+    'utmCampaign',
+    'utmContent',
+    'utmTerm',
+    'campaignLinkCode',
+  ] as const;
+  for (const key of keys) {
+    const value = tracking[key];
+    if (value !== undefined && value !== '') source[key] = value;
+  }
+  return source;
+}

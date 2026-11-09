@@ -15,6 +15,7 @@ import { INBOX_QUEUE_DEFINITIONS } from './modules/inbox/inbox.queues.js';
 import { VOICE_CALLS_QUEUE_DEFINITIONS } from './modules/inbox/voice-calls.queues.js';
 import { OFFER_QUEUE_DEFINITIONS } from './modules/orders/offers.queues.js';
 import { TELEPHONY_QUEUE_DEFINITIONS } from './modules/telephony/telephony.queues.js';
+import { TRACKING_QUEUE_DEFINITIONS } from './modules/tracking/tracking.queues.js';
 
 /**
  * Every pg-boss queue the application defines, for both entrypoints.
@@ -51,4 +52,6 @@ export const ALL_QUEUES: readonly QueueDefinition[] = [
   ...OFFER_QUEUE_DEFINITIONS,
   // M47: Envo's webhooks applied, the call history synced, old webhook bodies pruned.
   ...TELEPHONY_QUEUE_DEFINITIONS,
+  // M54: the tracking hub's deliveries and purge.
+  ...TRACKING_QUEUE_DEFINITIONS,
 ];

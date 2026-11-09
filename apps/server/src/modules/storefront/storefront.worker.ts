@@ -14,14 +14,13 @@ const validatePayload = z
   .object({ sessionId: z.string().uuid(), valId: z.string().min(1).max(80) })
   .strict();
 const orderPayload = z.object({ orderId: z.string().uuid() }).strict();
-const trackingPayload = z.object({ eventId: z.string().uuid() }).strict();
 
 export interface StorefrontWorkerDependencies {
   readonly jobs: JobsRuntime;
   readonly dispatcher: OutboxDispatcher;
   readonly payments: PaymentsService;
   readonly mail: OrderMail;
-  /** M35b: the website's events to Meta and GA4, and the log's retention (D-552). */
+  /** M35b's old event log's retention (D-552); the hub sends since M54. */
   readonly tracking: TrackingService;
   readonly report: JobFailureReporter;
 }
@@ -72,16 +71,9 @@ export async function registerStorefrontJobs(deps: StorefrontWorkerDependencies)
     },
     report,
   );
-  await jobs.work(
-    STOREFRONT_QUEUES.trackingSend.name,
-    async (job) => {
-      if (job.orgId === null)
-        throw new Error(`${STOREFRONT_QUEUES.trackingSend.name} is tenant-scoped`);
-      const { eventId } = trackingPayload.parse(job.payload);
-      await tracking.send(job.orgId, eventId);
-    },
-    report,
-  );
+  // M54 (D-959): the tracking hub sends now. A job M35b queued before the switch finds nothing
+  // to do here: its event's Purchase is the hub's, at the brand's stage.
+  await jobs.work(STOREFRONT_QUEUES.trackingSend.name, () => Promise.resolve(), report);
   await jobs.work(
     STOREFRONT_QUEUES.trackingPurge.name,
     async () => {
