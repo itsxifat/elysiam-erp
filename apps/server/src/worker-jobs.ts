@@ -66,6 +66,9 @@ import { TrackingOrderEvents } from './modules/tracking/order-events.service.js'
 import { TrackingSetupService } from './modules/tracking/setup.service.js';
 import { TrackingModule } from './modules/tracking/tracking.module.js';
 import { registerTrackingJobs } from './modules/tracking/tracking.worker.js';
+import { PresenceHistoryService } from './modules/team/presence-history.service.js';
+import { TeamModule } from './modules/team/team.module.js';
+import { registerTeamJobs } from './modules/team/team.worker.js';
 import type { OutboxDispatcher } from './platform/events/dispatcher.js';
 import { reportJobFailedThroughOutbox } from './platform/jobs/job-failed.js';
 import type { JobsRuntime } from './platform/jobs/jobs.runtime.js';
@@ -111,6 +114,8 @@ export const WORKER_MODULES = [
   TelephonyModule,
   // M54: every order's stage events to the ad platforms, one delivery per job, the purge.
   TrackingModule,
+  // M57: the presence history's nightly purge.
+  TeamModule,
 ] as const;
 
 export interface WorkerJobDependencies {
@@ -231,6 +236,9 @@ export async function registerWorkerJobs(deps: WorkerJobDependencies): Promise<v
     setup: context.get(TrackingSetupService),
     report,
   });
+
+  // M57: presence history past 400 days (D-981).
+  await registerTeamJobs({ jobs, history: context.get(PresenceHistoryService), report });
 
   // Every registered queue gets its dead-letter watcher, whether or not this
   // release also registered a handler for the queue itself. A queue with a

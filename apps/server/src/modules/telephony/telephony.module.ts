@@ -21,6 +21,7 @@ import { CustomerPinnedNoteController, TelephonyController } from './telephony.c
 import { ENVO_GATEWAY } from './telephony.tokens.js';
 import { EnvoWebhookController } from './webhook.controller.js';
 import { TelephonyWebhookService } from './webhook.service.js';
+import { TELEPHONY_API, TelephonyApiService } from './telephony.api.js';
 
 /**
  * Phone calls through Envo (M47, D-830 to D-853): Settings → Calls, the extensions, calling a
@@ -59,7 +60,9 @@ const gatewayProvider: Provider = {
     CallerPanelService,
     TelephonyWebhookService,
     TelephonySyncService,
+    // M57 (D-982): staff activity reads calls through it.
+    { provide: TELEPHONY_API, useClass: TelephonyApiService },
   ],
-  exports: [TelephonyWebhookService, TelephonySyncService, ENVO_GATEWAY],
+  exports: [TelephonyWebhookService, TelephonySyncService, ENVO_GATEWAY, TELEPHONY_API],
 })
 export class TelephonyModule {}

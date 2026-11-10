@@ -392,6 +392,8 @@ export const packingSessions = packing.table(
     index('packing_sessions_kind_started_idx').on(table.orgId, table.kind, table.startedAt),
     index('packing_sessions_org_idx').on(table.orgId),
     index('packing_sessions_org_started_idx').on(table.orgId, table.startedAt),
+    // M57: a period's completed packings.
+    index('packing_sessions_org_completed_idx').on(table.orgId, table.completedAt),
     foreignKey({
       name: 'packing_sessions_org_id_order_id_fk',
       columns: [table.orgId, table.orderId],
@@ -466,6 +468,8 @@ export const packingScans = packing.table(
     unique('packing_scans_session_scan_key').on(table.orgId, table.sessionId, table.scanId),
     index('packing_scans_org_idx').on(table.orgId),
     index('packing_scans_session_idx').on(table.orgId, table.sessionId, table.scannedAt),
+    // M57: a period's scans across the hub.
+    index('packing_scans_org_scanned_idx').on(table.orgId, table.scannedAt),
     foreignKey({
       name: 'packing_scans_org_id_session_id_fk',
       columns: [table.orgId, table.sessionId],
@@ -1013,6 +1017,8 @@ export const lotClosures = packing.table(
       columns: [table.orgId, table.sessionId, table.lotNo],
     }),
     index('lot_closures_org_idx').on(table.orgId),
+    // M57: a period's closed lots.
+    index('lot_closures_org_closed_idx').on(table.orgId, table.closedAt),
     foreignKey({
       name: 'lot_closures_org_id_session_id_fk',
       columns: [table.orgId, table.sessionId],

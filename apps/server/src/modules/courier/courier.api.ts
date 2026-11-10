@@ -1,11 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import type { Tx } from '@elysium/db';
+import {
+  ZERO_RETURNS,
+  type ReturnCounts,
+  type StaffPeriod,
+  type TimelineItem,
+} from '@elysium/domain/staff-activity';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import * as repo from './courier.repository.js';
 import type { ReceiveReturnInput } from './courier.schemas.js';
 import { ReturnsService } from './returns.service.js';
+import * as staff from './staff.repository.js';
 
 /**
  * What the courier module offers other modules (invariant 12): the parcel an order went out in
@@ -37,6 +44,22 @@ export interface CourierApi {
     consignmentId: string,
     input: ReceiveReturnInput,
   ): Promise<{ readonly receiptId: string; readonly orderStatus: string }>;
+
+  /** M57 (D-982): returned parcels each person received in `[from, to)`, by user id. */
+  staffCounts(
+    tx: Tx,
+    orgId: string,
+    period: StaffPeriod,
+  ): Promise<ReadonlyMap<string, ReturnCounts>>;
+
+  /** M57: one person's receipts for the timeline, newest first. */
+  staffTimeline(
+    tx: Tx,
+    orgId: string,
+    userId: string,
+    period: StaffPeriod,
+    limit: number,
+  ): Promise<readonly TimelineItem[]>;
 }
 
 export interface ReturnParcel {
@@ -53,6 +76,40 @@ export const COURIER_API = Symbol('CourierApi');
 @Injectable()
 export class CourierApiService implements CourierApi {
   constructor(private readonly returns: ReturnsService) {}
+
+  async staffCounts(
+    tx: Tx,
+    orgId: string,
+    period: StaffPeriod,
+  ): Promise<ReadonlyMap<string, ReturnCounts>> {
+    const counts = new Map<string, ReturnCounts>();
+    for (const row of await staff.receiptCounts(tx, orgId, period)) {
+      counts.set(row.user_id, {
+        ...ZERO_RETURNS,
+        received: row.received,
+        piecesReceived: row.pieces,
+        damagedPieces: row.damaged,
+      });
+    }
+    return counts;
+  }
+
+  async staffTimeline(
+    tx: Tx,
+    orgId: string,
+    userId: string,
+    period: StaffPeriod,
+    limit: number,
+  ): Promise<readonly TimelineItem[]> {
+    return (await staff.timeline(tx, orgId, userId, period, limit)).map((row) => ({
+      id: `courier:return_received:${row.id}`,
+      at: new Date(row.at),
+      desk: 'returns' as const,
+      kind: 'return.received',
+      ref: { type: 'order' as const, id: row.order_id, label: null },
+      detail: { pieces: row.pieces, damaged: row.damaged },
+    }));
+  }
 
   async parcelOfOrder(
     tx: Tx,

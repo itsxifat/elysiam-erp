@@ -8,6 +8,12 @@
  * never decides attribution.
  */
 
+/** A staff-activity period: `[from, to)` on the instant. */
+export interface StaffPeriod {
+  readonly from: Date;
+  readonly to: Date;
+}
+
 /** The desks a person's work falls under. */
 export const STAFF_DESKS = ['orders', 'inbox', 'calls', 'packing', 'returns'] as const;
 export type StaffDesk = (typeof STAFF_DESKS)[number];
@@ -67,6 +73,9 @@ export interface PackingCounts {
   readonly handoverScans: number;
   readonly labelsPrinted: number;
   readonly reprints: number;
+  /** Return-station sessions they completed (M51), and the pieces they checked back in. */
+  readonly returnsClosed: number;
+  readonly piecesReturned: number;
 }
 
 export interface ReturnCounts {
@@ -119,6 +128,8 @@ export const ZERO_PACKING: PackingCounts = {
   handoverScans: 0,
   labelsPrinted: 0,
   reprints: 0,
+  returnsClosed: 0,
+  piecesReturned: 0,
 };
 
 export const ZERO_RETURNS: ReturnCounts = { received: 0, piecesReceived: 0, damagedPieces: 0 };

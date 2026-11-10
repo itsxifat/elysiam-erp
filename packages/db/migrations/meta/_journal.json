@@ -1219,6 +1219,13 @@
       "when": 1794290279944,
       "tag": "0175_m57_staff_activity_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1794291397290,
+      "tag": "0176_m57_staff_activity_indexes",
+      "breakpoints": true
     }
   ]
 }

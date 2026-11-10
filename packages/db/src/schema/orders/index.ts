@@ -664,6 +664,9 @@ export const orders = sales.table(
     index('orders_org_customer_idx').on(table.orgId, table.customerId),
     index('orders_org_assigned_idx').on(table.orgId, table.assignedTo),
     index('orders_org_created_idx').on(table.orgId, table.createdAt),
+    // M57: the orders confirmed in a period, and those handed to someone in it.
+    index('orders_org_confirmed_idx').on(table.orgId, table.confirmedAt),
+    index('orders_org_assigned_at_idx').on(table.orgId, table.assignedAt),
     // The unassigned queue is the COD workflow's front door (§6), and it is read every
     // few seconds by every agent on shift. A partial index keeps that read proportional
     // to the queue rather than to the order table.
@@ -925,6 +928,8 @@ export const orderEvents = sales.table(
     index('order_events_org_idx').on(table.orgId),
     index('order_events_org_order_idx').on(table.orgId, table.orderId, table.occurredAt),
     index('order_events_org_date_idx').on(table.orgId, table.businessDate),
+    // M57: staff activity reads a period's events by when they happened.
+    index('order_events_org_occurred_idx').on(table.orgId, table.occurredAt),
     foreignKey({
       name: 'order_events_org_id_order_id_fk',
       columns: [table.orgId, table.orderId],
@@ -970,6 +975,8 @@ export const orderOffers = sales.table(
     index('order_offers_org_idx').on(table.orgId),
     index('order_offers_org_order_idx').on(table.orgId, table.orderId),
     index('order_offers_org_user_idx').on(table.orgId, table.userId, table.offeredAt),
+    // M57: a period's offers across the team.
+    index('order_offers_org_offered_idx').on(table.orgId, table.offeredAt),
     uniqueIndex('order_offers_live_order_idx')
       .on(table.orgId, table.orderId)
       .where(sql`${table.status} = 'offered'`),
@@ -1019,6 +1026,9 @@ export const callAttempts = sales.table(
     unique('call_attempts_org_id_id_key').on(table.orgId, table.id),
     index('call_attempts_org_idx').on(table.orgId),
     index('call_attempts_org_order_idx').on(table.orgId, table.orderId, table.calledAt),
+    // M57: a period's attempts, and the call-backs falling due in it.
+    index('call_attempts_org_called_idx').on(table.orgId, table.calledAt),
+    index('call_attempts_org_call_back_idx').on(table.orgId, table.callBackAt),
     foreignKey({
       name: 'call_attempts_org_id_order_id_fk',
       columns: [table.orgId, table.orderId],

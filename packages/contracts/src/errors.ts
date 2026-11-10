@@ -763,6 +763,12 @@ export const ERROR_CODES = [
   'TRACKING_CREDENTIALS_FORBIDDEN',
   /** Only a failed delivery can be tried again. */
   'TRACKING_RETRY_INVALID',
+
+  // M57: staff activity (D-976 to D-982)
+  /** No such person or mistake in this brand, or not one the caller may see. */
+  'STAFF_ACTIVITY_NOT_FOUND',
+  /** The team table and the mistakes of others need `read StaffActivity` across the brand. */
+  'STAFF_ACTIVITY_TEAM_ONLY',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

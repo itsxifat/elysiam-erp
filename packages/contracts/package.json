@@ -17,6 +17,10 @@
       "types": "./dist/tracking.d.ts",
       "default": "./dist/tracking.js"
     },
+    "./staff-activity": {
+      "types": "./dist/staff-activity.d.ts",
+      "default": "./dist/staff-activity.js"
+    },
     "./customers": {
       "types": "./dist/customers.d.ts",
       "default": "./dist/customers.js"

@@ -175,6 +175,14 @@ export const SUBJECTS = [
    */
   'TrackingCredentials',
   /**
+   * Staff activity (M57, D-976): each person's figures, hours, timeline and mistakes, the
+   * comparison table, the reviews of mistakes and the brand's thresholds. org_admin reads every
+   * person and reviews and sets; hr reads every person; every other desk role reads `own` (their
+   * own page, and the comparison table's headline figures of their colleagues). Not a row in §6's
+   * grid, which predates it.
+   */
+  'StaffActivity',
+  /**
    * The inbox's saved replies (M44a, D-763): the brand's shared answers typed with `/`. Everyone
    * who answers the inbox reads (and so uses) them; org_admin, the inbox's supervisor (the role
    * that holds `update ConversationAssignment`), writes and removes them. Not a row in §6's grid.

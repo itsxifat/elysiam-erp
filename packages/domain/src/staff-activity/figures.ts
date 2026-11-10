@@ -62,6 +62,7 @@ export function actionsOf(parts: {
     parts.calls.outbound +
     parts.calls.answered +
     parts.packing.packed +
+    // A return closed at the station books its receipt (M51), so the receipt alone counts.
     parts.returns.received
   );
 }
@@ -85,7 +86,10 @@ function desksOf(parts: {
     ['inbox', parts.inbox.messagesSent + parts.inbox.notes],
     ['calls', parts.calls.outbound + parts.calls.inbound],
     ['packing', parts.packing.packed + parts.packing.lotsClosed + parts.packing.handoverScans],
-    ['returns', parts.returns.received + parts.orders.returnsRecorded],
+    [
+      'returns',
+      parts.returns.received + parts.orders.returnsRecorded + parts.packing.returnsClosed,
+    ],
   ];
   return weights
     .filter(([, weight]) => weight > 0)
@@ -137,6 +141,7 @@ export const HEADLINE_FIGURES = [
   'packed',
   'piecesPacked',
   'returnsReceived',
+  'returnsClosed',
   'mistakeRateTenths',
 ] as const;
 export type HeadlineFigure = (typeof HEADLINE_FIGURES)[number];
@@ -156,6 +161,7 @@ export function headline(figures: PersonFigures): Record<HeadlineFigure, number 
     packed: figures.packing.packed,
     piecesPacked: figures.packing.piecesPacked,
     returnsReceived: figures.returns.received,
+    returnsClosed: figures.packing.returnsClosed,
     mistakeRateTenths: figures.mistakeRateTenths,
   };
 }
@@ -217,7 +223,7 @@ export interface ComparisonRow {
   readonly name: string | null;
   readonly colleagueNo: number | null;
   readonly isViewer: boolean;
-  /** Only the viewer's own row and a reader who sees everyone carry the id. */
+  /** The viewer's own row carries the id; every row does for a reader who sees everyone. */
   readonly userId: string | null;
   readonly figures: Record<HeadlineFigure, number | null>;
   readonly ranks: Record<HeadlineFigure, number | null>;
@@ -233,6 +239,8 @@ export function comparison(input: {
   readonly names: ReadonlyMap<string, string>;
   readonly viewerId: string;
   readonly showNames: boolean;
+  /** A supervisor reading someone's page (`read StaffActivity` at `org`) learns each row's id. */
+  readonly revealIds?: boolean;
   /** The desk to compare on; null for the viewer's own busiest desk. */
   readonly desk: StaffDesk | null;
   /** The viewer's role's desk, for a viewer who did nothing yet in the period. */
@@ -261,7 +269,7 @@ export function comparison(input: {
       name: named ? (input.names.get(person.userId) ?? null) : null,
       colleagueNo: named ? null : colleague,
       isViewer,
-      userId: isViewer ? person.userId : null,
+      userId: isViewer || input.revealIds === true ? person.userId : null,
       figures: headline(person),
       ranks: rankOf.get(person.userId) ?? ({} as Record<HeadlineFigure, number | null>),
     };

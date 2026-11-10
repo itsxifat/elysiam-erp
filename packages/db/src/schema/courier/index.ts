@@ -608,6 +608,8 @@ export const returnReceipts = courier.table(
     index('return_receipts_org_idx').on(table.orgId),
     uniqueIndex('return_receipts_org_consignment_idx').on(table.orgId, table.consignmentId),
     index('return_receipts_org_date_idx').on(table.orgId, table.businessDate),
+    // M57: a period's receipts by when they were received.
+    index('return_receipts_org_received_idx').on(table.orgId, table.receivedAt),
     foreignKey({
       name: 'return_receipts_org_id_consignment_id_fk',
       columns: [table.orgId, table.consignmentId],

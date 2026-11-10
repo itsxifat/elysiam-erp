@@ -10,6 +10,7 @@ import {
   type HttpHarness,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { PresenceHistoryService } from './presence-history.service.js';
 import { TEAM_API, type TeamApi } from './team.api.js';
 
 /**
@@ -199,5 +200,25 @@ describe('presence history (M57 check 2)', () => {
     );
     const spans = await spansOf(actor.userId);
     expect(spans).toHaveLength(1);
+  }, 60_000);
+});
+
+describe('presence history retention (D-981)', () => {
+  it('purges spans that ended over 400 days ago, and keeps the rest', async () => {
+    const actor = await harness.asRole('sales', ORG_A);
+    await withSystem(
+      (tx) =>
+        tx.execute(sql`
+          insert into team.presence_spans (org_id, user_id, state, paused, started_at, ended_at)
+          values (${ORG_A}, ${actor.userId}, 'active', false,
+                  now() - interval '402 days', now() - interval '401 days'),
+                 (${ORG_A}, ${actor.userId}, 'active', false,
+                  now() - interval '399 days', now() - interval '398 days')
+        `),
+      { orgId: ORG_A },
+    );
+    const removed = await harness.app.get(PresenceHistoryService).purgeAll();
+    expect(removed).toBeGreaterThanOrEqual(1);
+    expect(await spansOf(actor.userId)).toHaveLength(1);
   }, 60_000);
 });

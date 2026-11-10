@@ -312,6 +312,8 @@ export const inboxConversationOffers = inbox.table(
     index('conversation_offers_org_idx').on(table.orgId),
     index('conversation_offers_org_conversation_idx').on(table.orgId, table.conversationId),
     index('conversation_offers_org_user_idx').on(table.orgId, table.userId, table.offeredAt),
+    // M57: a period's offers across the team.
+    index('conversation_offers_org_offered_idx').on(table.orgId, table.offeredAt),
     uniqueIndex('conversation_offers_live_conversation_idx')
       .on(table.orgId, table.conversationId)
       .where(sql`${table.status} = 'offered'`),
@@ -374,6 +376,8 @@ export const inboxMessages = inbox.table(
       .on(table.orgId, table.providerMessageId)
       .where(sql`${table.providerMessageId} is not null`),
     index('messages_org_conversation_idx').on(table.orgId, table.conversationId, table.occurredAt),
+    // M57: a period's messages across the inbox.
+    index('messages_org_occurred_idx').on(table.orgId, table.occurredAt),
     foreignKey({
       name: 'messages_org_id_conversation_id_fk',
       columns: [table.orgId, table.conversationId],
@@ -411,6 +415,8 @@ export const inboxNotes = inbox.table(
     unique('notes_org_id_id_key').on(table.orgId, table.id),
     index('notes_org_idx').on(table.orgId),
     index('notes_org_contact_idx').on(table.orgId, table.contactId, table.createdAt),
+    // M57: a period's notes.
+    index('notes_org_created_idx').on(table.orgId, table.createdAt),
     foreignKey({
       name: 'notes_org_id_contact_id_fk',
       columns: [table.orgId, table.contactId],
