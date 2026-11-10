@@ -1,4 +1,4 @@
-import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { withOrg, type Tx } from '@elysium/db';
 import {
   bonusRuleToJson,
@@ -6,12 +6,15 @@ import {
   parseBonusRule,
   type BonusRule,
 } from '@elysium/domain/targets';
+import { periodForMonth } from '@elysium/domain';
+import type { MistakeKind } from '@elysium/domain/staff-activity';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
 import { AuditService } from '../../platform/audit/audit.service.js';
 import { assertInScope } from '../../platform/auth/scope.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import { ApprovalsService, type ApprovalExecutor } from '../approvals/approvals.service.js';
+import { STAFF_ACTIVITY_API, type StaffActivityApi } from '../staff-activity/staff-activity.api.js';
 import { HrError, mapHrErrors } from './hr.errors.js';
 import * as hrRepo from './hr.repository.js';
 import { approvalStatus, PayrollService } from './payroll.service.js';
@@ -72,7 +75,22 @@ export interface PreviewRow {
   readonly pctBps: number;
   readonly amountPoisha: string;
   readonly capped: boolean;
+  /** M57 (D-977): the brand's switch was on and the rule has a mistakes block. */
+  readonly mistakesApplied: boolean;
+  /** The bonus before mistakes, what they took off, and which mistakes those were. */
+  readonly beforeMistakesPoisha: string;
+  readonly mistakeDeductionPoisha: string;
+  readonly mistakesCounted: number;
+  readonly mistakeKeys: readonly string[];
 }
+
+/**
+ * The confirmed mistakes of a month, by login (M57, D-977), or null when the brand's switch is off.
+ */
+type MonthMistakes = ReadonlyMap<
+  string,
+  readonly { readonly key: string; readonly kind: string }[]
+> | null;
 
 export interface AwardView {
   readonly id: string;
@@ -88,6 +106,10 @@ export interface AwardView {
   readonly achieved: string;
   readonly pctBps: number;
   readonly amountPoisha: string;
+  /** M57 (D-977): fixed with the award when the bonus was applied. */
+  readonly mistakesApplied: boolean;
+  readonly mistakeDeductionPoisha: string;
+  readonly mistakeKeys: readonly string[];
 }
 
 /** A payroll input label is at most 60 characters (0053). */
@@ -103,7 +125,18 @@ export class BonusRulesService implements OnModuleInit {
     private readonly audit: AuditService,
     private readonly targets: TargetsService,
     private readonly payroll: PayrollService,
+    @Inject(STAFF_ACTIVITY_API) private readonly staff: StaffActivityApi,
   ) {}
+
+  /** The month's confirmed mistakes when the brand's switch is on (D-977), else null. */
+  private async monthMistakes(tx: Tx, orgId: string, month: string): Promise<MonthMistakes> {
+    const period = periodForMonth(month);
+    const confirmed = await this.staff.confirmedMistakes(tx, orgId, {
+      from: period.startsOn,
+      to: period.endsOn,
+    });
+    return confirmed.enabled ? confirmed.byUser : null;
+  }
 
   onModuleInit(): void {
     this.approvals.registerExecutor('bonus_rule', this.execute);
@@ -229,6 +262,7 @@ export class BonusRulesService implements OnModuleInit {
           context.orgId,
           month,
           parseBonusRule(version.definition),
+          await this.monthMistakes(tx, context.orgId, month),
         );
         const total = items.reduce((sum, item) => sum + BigInt(item.amountPoisha), 0n);
         return { month, items, totalPoisha: total.toString() };
@@ -242,6 +276,7 @@ export class BonusRulesService implements OnModuleInit {
     orgId: string,
     month: string,
     rule: BonusRule,
+    mistakes: MonthMistakes,
   ): Promise<PreviewRow[]> {
     const targets = (await repo.activeTargets(tx, orgId, [month])).filter(
       (target) => target.scope === 'employee' && target.metric === rule.metric,
@@ -249,8 +284,29 @@ export class BonusRulesService implements OnModuleInit {
     const progress = await this.targets.progressOf(tx, orgId, targets);
     return targets.map((target) => {
       const achieved = progress.get(target.id)?.achieved ?? 0n;
-      const result = evaluateBonus(rule, { targetValue: BigInt(target.target_value), achieved });
+      // Only the mistakes of the rule's kinds, of this person, and only with the switch on.
+      const applies = mistakes !== null && rule.mistakes !== null;
+      const kinds = new Set<string>(rule.mistakes?.kinds ?? []);
+      const theirs =
+        applies && target.employee_user_id !== null
+          ? (mistakes.get(target.employee_user_id) ?? []).filter((m) => kinds.has(m.kind))
+          : [];
+      const byKind: Partial<Record<MistakeKind, number>> = {};
+      for (const mistake of theirs) {
+        const kind = mistake.kind as MistakeKind;
+        byKind[kind] = (byKind[kind] ?? 0) + 1;
+      }
+      const result = evaluateBonus(
+        rule,
+        { targetValue: BigInt(target.target_value), achieved },
+        applies ? byKind : undefined,
+      );
       return {
+        mistakesApplied: applies,
+        beforeMistakesPoisha: result.beforeMistakesPoisha.toString(),
+        mistakeDeductionPoisha: result.mistakeDeductionPoisha.toString(),
+        mistakesCounted: result.mistakesCounted,
+        mistakeKeys: applies ? theirs.map((m) => m.key) : [],
         targetId: target.id,
         employeeId: target.employee_id ?? '',
         employeeCode: target.employee_code,
@@ -450,6 +506,7 @@ export class BonusRulesService implements OnModuleInit {
     items: AwardView[];
     totalPoisha: string;
     skipped: { employeeId: string; employeeCode: string | null; amountPoisha: string }[];
+    zeroedByMistakes: { employeeId: string; employeeCode: string | null; mistakes: number }[];
   }> {
     return mapHrErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
@@ -467,11 +524,23 @@ export class BonusRulesService implements OnModuleInit {
         const skipped: { employeeId: string; employeeCode: string | null; amountPoisha: string }[] =
           [];
         let total = 0n;
+        const mistakes = await this.monthMistakes(tx, context.orgId, run.month);
+        // A bonus its mistakes took to nothing: nothing to pay, but HR is told who and why.
+        const zeroed: { employeeId: string; employeeCode: string | null; mistakes: number }[] = [];
         for (const version of await repo.approvedVersions(tx, context.orgId)) {
           const rule = parseBonusRule(version.definition);
-          for (const row of await this.evaluate(tx, context.orgId, run.month, rule)) {
+          for (const row of await this.evaluate(tx, context.orgId, run.month, rule, mistakes)) {
             const amount = BigInt(row.amountPoisha);
-            if (amount <= 0n) continue;
+            if (amount <= 0n) {
+              if (BigInt(row.beforeMistakesPoisha) > 0n) {
+                zeroed.push({
+                  employeeId: row.employeeId,
+                  employeeCode: row.employeeCode,
+                  mistakes: row.mistakesCounted,
+                });
+              }
+              continue;
+            }
             if (!payable.has(row.employeeId)) {
               skipped.push({
                 employeeId: row.employeeId,
@@ -487,7 +556,11 @@ export class BonusRulesService implements OnModuleInit {
               kind: 'bonus',
               label: inputLabel(version.rule_name, version.version),
               amountPoisha: amount,
-              note: `${row.achieved} of ${row.targetValue} (${percentText(row.pctBps)})`,
+              note:
+                `${row.achieved} of ${row.targetValue} (${percentText(row.pctBps)})` +
+                (row.mistakesCounted > 0
+                  ? `, less ${String(row.mistakesCounted)} confirmed mistake(s)`
+                  : ''),
               createdBy: context.userId,
             });
             await repo.insertAward(tx, {
@@ -501,6 +574,9 @@ export class BonusRulesService implements OnModuleInit {
               achieved: BigInt(row.achieved),
               pctBps: row.pctBps,
               amountPoisha: amount,
+              mistakesApplied: row.mistakesApplied,
+              mistakeDeductionPoisha: BigInt(row.mistakeDeductionPoisha),
+              mistakeKeys: row.mistakeKeys,
               createdBy: context.userId,
             });
             total += amount;
@@ -516,11 +592,17 @@ export class BonusRulesService implements OnModuleInit {
           entityType: 'Payroll',
           entityId: runId,
           before: { ruleInputs: removed },
-          after: { awards: awards.length, totalPoisha: total.toString(), skipped },
+          after: {
+            awards: awards.length,
+            totalPoisha: total.toString(),
+            skipped,
+            mistakesSwitch: mistakes !== null,
+            zeroedByMistakes: zeroed,
+          },
           requestId: context.requestId,
           request,
         });
-        return { items: awards, totalPoisha: total.toString(), skipped };
+        return { items: awards, totalPoisha: total.toString(), skipped, zeroedByMistakes: zeroed };
       }),
     );
   }
@@ -576,5 +658,8 @@ function awardView(row: repo.AwardRow): AwardView {
     achieved: row.achieved,
     pctBps: row.pct_bps,
     amountPoisha: row.amount_poisha,
+    mistakesApplied: row.mistakes_applied,
+    mistakeDeductionPoisha: row.mistake_deduction_poisha,
+    mistakeKeys: row.mistake_keys,
   };
 }

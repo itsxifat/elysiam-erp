@@ -35,13 +35,15 @@ export interface TargetRow extends Record<string, unknown> {
   readonly created_by: string;
   readonly employee_code: string | null;
   readonly employee_name: string | null;
+  /** The employee's login, for the mistakes a bonus rule may count (M57, D-977). */
+  readonly employee_user_id: string | null;
 }
 
 const TARGET_COLUMNS = sql`
   t.id, t.month, t.metric::text as metric, t.scope::text as scope, t.employee_id, t.team_name,
   t.branch_id, t.calendar_id, t.target_value::text as target_value, t.achieved::text as achieved,
   t.progress_at::text as progress_at, t.status::text as status, t.note, t.created_by,
-  e.code as employee_code, e.full_name as employee_name
+  e.code as employee_code, e.full_name as employee_name, e.user_id as employee_user_id
 `;
 
 /**
@@ -545,6 +547,9 @@ export interface AwardRow extends Record<string, unknown> {
   readonly achieved: string;
   readonly pct_bps: number;
   readonly amount_poisha: string;
+  readonly mistakes_applied: boolean;
+  readonly mistake_deduction_poisha: string;
+  readonly mistake_keys: readonly string[];
 }
 
 export async function awardsForRun(tx: Tx, orgId: string, runId: string): Promise<AwardRow[]> {
@@ -552,6 +557,8 @@ export async function awardsForRun(tx: Tx, orgId: string, runId: string): Promis
     select a.id, a.employee_id, e.code as employee_code, e.full_name as employee_name,
            a.target_id, a.rule_version_id, r.name as rule_name, v.version, a.payroll_input_id,
            a.target_value::text as target_value, a.achieved::text as achieved, a.pct_bps,
+           a.mistakes_applied, a.mistake_deduction_poisha::text as mistake_deduction_poisha,
+           a.mistake_keys,
            a.amount_poisha::text as amount_poisha
     from hr.bonus_awards a
     join hr.employees e on e.org_id = a.org_id and e.id = a.employee_id
@@ -685,17 +692,23 @@ export async function insertAward(
     readonly achieved: bigint;
     readonly pctBps: number;
     readonly amountPoisha: bigint;
+    /** M57 (D-977); a bonus applied with the switch off leaves these at their defaults. */
+    readonly mistakesApplied?: boolean;
+    readonly mistakeDeductionPoisha?: bigint;
+    readonly mistakeKeys?: readonly string[];
     readonly createdBy: string;
   },
 ): Promise<void> {
   await tx.execute(sql`
     insert into hr.bonus_awards
       (org_id, run_id, employee_id, target_id, rule_version_id, payroll_input_id,
-       target_value, achieved, pct_bps, amount_poisha, created_by)
+       target_value, achieved, pct_bps, amount_poisha, mistakes_applied,
+       mistake_deduction_poisha, mistake_keys, created_by)
     values (${input.orgId}, ${input.runId}, ${input.employeeId}, ${input.targetId},
             ${input.ruleVersionId}, ${input.payrollInputId}, ${input.targetValue.toString()},
             ${input.achieved.toString()}, ${input.pctBps}, ${input.amountPoisha.toString()},
-            ${input.createdBy})
+            ${input.mistakesApplied ?? false}, ${(input.mistakeDeductionPoisha ?? 0n).toString()},
+            ${sql.param([...(input.mistakeKeys ?? [])])}::text[], ${input.createdBy})
   `);
 }
 
