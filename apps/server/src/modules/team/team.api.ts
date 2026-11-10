@@ -7,6 +7,7 @@ import {
   type PresenceFacts,
   type WorkType,
 } from '@elysium/domain/assignment';
+import type { PresenceSpan } from '@elysium/domain/staff-activity';
 
 import { IAM_API, type IamApi } from '../iam/iam.api.js';
 import * as repo from './team.repository.js';
@@ -44,6 +45,15 @@ export interface TeamApi {
   members(tx: Tx, orgId: string): Promise<readonly TeamMember[]>;
   /** The stock location of the hub this person works at, from their desk profile; null if none. */
   hubLocationOf(tx: Tx, orgId: string, userId: string): Promise<string | null>;
+  /**
+   * Presence history (M57, D-981): each person's spans that touch `[from, to)`, by user id,
+   * oldest first; for one person when `userId` is given. Not clipped: the caller clips.
+   */
+  presenceSpans(
+    tx: Tx,
+    orgId: string,
+    period: { readonly from: Date; readonly to: Date; readonly userId?: string },
+  ): Promise<ReadonlyMap<string, readonly PresenceSpan[]>>;
 }
 
 export const TEAM_API = Symbol('TEAM_API');
@@ -61,6 +71,26 @@ export class TeamApiService implements TeamApi {
 
   async hubLocationOf(tx: Tx, orgId: string, userId: string): Promise<string | null> {
     return (await repo.deskProfileOf(tx, orgId, userId))?.hub_location_id ?? null;
+  }
+
+  async presenceSpans(
+    tx: Tx,
+    orgId: string,
+    period: { readonly from: Date; readonly to: Date; readonly userId?: string },
+  ): Promise<ReadonlyMap<string, readonly PresenceSpan[]>> {
+    const rows = await repo.spansBetween(tx, orgId, period.from, period.to, period.userId ?? null);
+    const byUser = new Map<string, PresenceSpan[]>();
+    for (const row of rows) {
+      const spans = byUser.get(row.user_id) ?? [];
+      spans.push({
+        state: row.state,
+        paused: row.paused,
+        startedAt: new Date(row.started_at),
+        endedAt: new Date(row.ended_at),
+      });
+      byUser.set(row.user_id, spans);
+    }
+    return byUser;
   }
 
   async members(tx: Tx, orgId: string): Promise<readonly TeamMember[]> {

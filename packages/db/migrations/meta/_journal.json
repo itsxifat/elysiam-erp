@@ -1205,6 +1205,20 @@
       "when": 1794249361263,
       "tag": "0173_m54_tracking_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1794290255726,
+      "tag": "0174_m57_staff_activity_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1794290279944,
+      "tag": "0175_m57_staff_activity_policies",
+      "breakpoints": true
     }
   ]
 }

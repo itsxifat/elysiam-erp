@@ -103,6 +103,10 @@
     "./tracking": {
       "types": "./dist/tracking/index.d.ts",
       "default": "./dist/tracking/index.js"
+    },
+    "./staff-activity": {
+      "types": "./dist/staff-activity/index.d.ts",
+      "default": "./dist/staff-activity/index.js"
     }
   },
   "files": [

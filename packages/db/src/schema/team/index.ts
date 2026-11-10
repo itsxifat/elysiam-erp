@@ -11,7 +11,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
-import { timestamps } from '../columns.js';
+import { primaryId, timestamps } from '../columns.js';
 import { users } from '../iam/index.js';
 import { locations, organizations } from '../org/index.js';
 
@@ -102,5 +102,43 @@ export const deskProfiles = team.table(
       'desk_profiles_work_types',
       sql`${table.workTypes} <@ array['orders', 'messages']::text[]`,
     ),
+  ],
+);
+
+/**
+ * Presence history (M57, D-981): the heartbeat folded into spans by `spanStep` in
+ * `@elysium/domain/staff-activity`, so a person's hours in the ERP can be told for any past day.
+ *
+ * Written only by the team module's heartbeat and pause, in the transaction that locks the
+ * person's `team.presence` row, so one person's reports are applied one after another and their
+ * spans never overlap (the domain's property tests and the module's db test prove it; no
+ * exclusion constraint, which would need `btree_gist` on every brand server). A span is extended
+ * while the state holds; nothing else ever changes one. Deleted after 400 days by the team
+ * module's purge job.
+ */
+export const presenceSpans = team.table(
+  'presence_spans',
+  {
+    id: primaryId,
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    /** What the reports said: `active` or `idle` (away is the time between spans). */
+    state: text('state').notNull(),
+    /** "Not taking orders" was on. */
+    paused: boolean('paused').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
+    endedAt: timestamp('ended_at', { withTimezone: true, mode: 'date' }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('presence_spans_org_idx').on(table.orgId),
+    index('presence_spans_org_user_started_idx').on(table.orgId, table.userId, table.startedAt),
+    index('presence_spans_org_started_idx').on(table.orgId, table.startedAt),
+    check('presence_spans_state', sql`${table.state} in ('active', 'idle')`),
+    check('presence_spans_order', sql`${table.endedAt} >= ${table.startedAt}`),
   ],
 );

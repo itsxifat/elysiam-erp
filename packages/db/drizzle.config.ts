@@ -67,6 +67,8 @@ export default defineConfig({
     'sales',
     // M33. The website's settings, hero, menu, size charts, old ids and site keys.
     'storefront',
+    // M57. Staff activity: a brand's thresholds and the reviews of detected mistakes.
+    'staff_activity',
     'supply',
     // M54. The tracking hub: settings, destinations, events, deliveries, order signals.
     'tracking',
