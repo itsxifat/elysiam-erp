@@ -14,6 +14,7 @@ import {
 import { applyIntakeMigrations } from '../intake/intake.testing.js';
 import { seedProductWithSkus, warehouseId } from '../inventory/inventory.testing.js';
 import { seedWallet } from '../wallets/wallets.testing.js';
+import { seedMissedCallBack, seedPendingOrder } from '../staff-activity/staff-activity.testing.js';
 import { ownRiderCourier, seedCustomer, seedOrder, seedStockLevel } from './orders.testing.js';
 
 /**
@@ -162,6 +163,11 @@ async function create(): Promise<void> {
     // M41: the order workflow's supervisor (order-workflow.stack.ts), an org admin of their own
     // so their two-step enrolment never races another suite's.
     { label: 'supervisor', grants: [{ orgId, role: 'org_admin' }] },
+    // M57: staff activity (staff-activity.stack.ts): an org admin who reviews, and two agents
+    // at the order desk, their own so no other suite's work changes what they show.
+    { label: 'activityadmin', grants: [{ orgId, role: 'org_admin' }] },
+    { label: 'activityagent', grants: [{ orgId, role: 'sales' }] },
+    { label: 'activitypeer', grants: [{ orgId, role: 'sales' }] },
   ];
 
   const users: { role: string; email: string; userId: string }[] = [];
@@ -178,6 +184,47 @@ async function create(): Promise<void> {
     users.push({ role: label, email, userId: user.id });
   }
   await created.close();
+
+  // M57: a morning at the order desk for staff activity's suite: both agents' presence, a few
+  // orders and calls, and one call-back the first agent promised and never made.
+  const activityAgent = users.find((one) => one.role === 'activityagent')?.userId ?? '';
+  const activityPeer = users.find((one) => one.role === 'activitypeer')?.userId ?? '';
+  await seedMissedCallBack(orgId, activityAgent);
+  for (const [agentId, orders] of [
+    [activityAgent, 3],
+    [activityPeer, 5],
+  ] as const) {
+    for (let index = 0; index < orders; index += 1) {
+      const order = await seedPendingOrder(orgId, agentId);
+      await withSystem(
+        async (tx) => {
+          await tx.execute(sql`
+            insert into sales.call_attempts (org_id, order_id, outcome, called_by, called_at)
+            values (${orgId}, ${order.id}, 'reached', ${agentId}, now() - interval '100 minutes')
+          `);
+          await tx.execute(sql`
+            insert into sales.order_events
+              (org_id, order_id, from_status, to_status, trigger, actor_user_id, business_date,
+               occurred_at)
+            values (${orgId}, ${order.id}, null, 'pending', 'create', ${agentId}, current_date,
+                    now() - interval '2 hours')
+          `);
+        },
+        { orgId },
+      );
+    }
+    await withSystem(
+      (tx) =>
+        tx.execute(sql`
+          insert into team.presence_spans (org_id, user_id, state, paused, started_at, ended_at)
+          values (${orgId}, ${agentId}, 'active', false, now() - interval '150 minutes',
+                  now() - interval '60 minutes'),
+                 (${orgId}, ${agentId}, 'idle', false, now() - interval '60 minutes',
+                  now() - interval '40 minutes')
+        `),
+      { orgId },
+    );
+  }
 
   const { skus } = await seedProductWithSkus(orgId, `e2e${run}`, 2);
   const location = await warehouseId(orgId);

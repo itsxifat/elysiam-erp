@@ -173,6 +173,7 @@ const en = {
   'nav.courierPortal': 'Courier handover',
   // M47 (D-845): the Calls page, after the inbox in Sell.
   'nav.calls': 'Calls',
+  'nav.staffActivity': 'Staff activity',
   'nav.customers': 'Customers',
   'nav.catalog': 'Catalog',
   'nav.stock': 'Stock',
@@ -1194,6 +1195,7 @@ const en = {
   'perf.version.superseded': 'Superseded',
   'perf.total': 'Total',
   'perf.capped': 'Capped',
+  'perf.lessMistakes': 'confirmed mistakes taken off',
   'perf.invalidJson': 'That is not valid JSON.',
   'perf.emptyRules': 'No bonus rules yet.',
   'perf.emptyProductivity': 'No staff to show for this period.',

@@ -48,6 +48,7 @@ import { en as telephonyEn, type TelephonyKey } from './locales/sections/telepho
 import { en as peopleEn, type PeopleKey } from './locales/sections/people.en.js';
 import { en as courierEn, type CourierKey } from './locales/sections/courier.en.js';
 import { en as orderEditEn, type OrderEditKey } from './locales/sections/order-edit.en.js';
+import { en as staffEn, type StaffKey } from './locales/sections/staff.en.js';
 
 export { DEFAULT_LOCALE, LOCALES, isLocale, type Locale } from './locale.js';
 
@@ -95,11 +96,13 @@ export type MessageKey =
   | TelephonyKey
   | PeopleKey
   | CourierKey
-  | OrderEditKey;
+  | OrderEditKey
+  | StaffKey;
 export type {
   AccountKey,
   CourierKey,
   OrderEditKey,
+  StaffKey,
   AliveKey,
   InboxKey,
   LabelsKey,
@@ -152,6 +155,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     ...peopleEn,
     ...courierEn,
     ...orderEditEn,
+    ...staffEn,
   },
 };
 

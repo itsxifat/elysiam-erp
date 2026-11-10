@@ -81,6 +81,10 @@
       "types": "./dist/locales/sections/people.en.d.ts",
       "default": "./dist/locales/sections/people.en.js"
     },
+    "./locales/sections/staff.en": {
+      "types": "./dist/locales/sections/staff.en.d.ts",
+      "default": "./dist/locales/sections/staff.en.js"
+    },
     "./locales/sections/courier.en": {
       "types": "./dist/locales/sections/courier.en.d.ts",
       "default": "./dist/locales/sections/courier.en.js"

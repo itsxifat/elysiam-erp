@@ -1,6 +1,7 @@
 import type { Action, AppAbility, Subject } from '@elysium/contracts';
 import type { MessageKey } from '@elysium/i18n';
 import {
+  Activity,
   ArrowLeftRight,
   BadgeCheck,
   Banknote,
@@ -315,6 +316,17 @@ export const NAVIGATION: readonly NavSection[] = [
         labelKey: 'nav.performance',
         icon: Target,
         required: { action: 'read', subject: 'Target' },
+      },
+      /*
+       * M57 (D-976). `read StaffActivity`, which every desk role holds for their own: a
+       * supervisor's entry opens the team table, everyone else's their own page with their
+       * desk's comparison.
+       */
+      {
+        to: '/staff-activity',
+        labelKey: 'nav.staffActivity',
+        icon: Activity,
+        required: { action: 'read', subject: 'StaffActivity' },
       },
       {
         to: '/resellers',

@@ -119,6 +119,12 @@ export function RunTargetBonuses({
                 <td className="py-2 text-right tabular-nums">{percentText(award.pctBps)}</td>
                 <td className="py-2 text-right">
                   <Money poisha={award.amountPoisha} />
+                  {award.mistakeDeductionPoisha === '0' ? null : (
+                    <span className="block text-xs text-muted-foreground">
+                      −<Money poisha={award.mistakeDeductionPoisha} /> · {award.mistakeKeys.length}{' '}
+                      {t('perf.lessMistakes')}
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}
