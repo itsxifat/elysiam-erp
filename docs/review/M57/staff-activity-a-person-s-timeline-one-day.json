@@ -1,0 +1,22 @@
+{
+  "name": "staff activity: a person’s timeline, one day",
+  "warmup": 2,
+  "samples": 20,
+  "min": 11.718332999997074,
+  "p50": 12.367417000001296,
+  "p95": 13.534124999991036,
+  "p99": 14.714458000002196,
+  "max": 14.714458000002196,
+  "mean": 12.502918649999629,
+  "budgetMs": null,
+  "withinBudget": null,
+  "environment": {
+    "commit": "f7e36176",
+    "node": "v24.22.1",
+    "platform": "darwin arm64",
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memoryGb": 16,
+    "at": "2026-11-10T06:50:04.927Z"
+  }
+}

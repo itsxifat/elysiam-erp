@@ -1,0 +1,22 @@
+{
+  "name": "staff activity: mistakes, 31 days",
+  "warmup": 2,
+  "samples": 10,
+  "min": 1199.3229160000046,
+  "p50": 1213.5109999999986,
+  "p95": 1299.0676669999957,
+  "p99": 1299.0676669999957,
+  "max": 1299.0676669999957,
+  "mean": 1227.6215706999997,
+  "budgetMs": null,
+  "withinBudget": null,
+  "environment": {
+    "commit": "f7e36176",
+    "node": "v24.22.1",
+    "platform": "darwin arm64",
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memoryGb": 16,
+    "at": "2026-11-10T06:50:19.858Z"
+  }
+}

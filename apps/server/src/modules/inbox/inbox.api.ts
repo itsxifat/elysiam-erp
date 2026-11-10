@@ -59,23 +59,18 @@ export interface InboxApi {
 
   // --- M57: staff activity (D-982) -------------------------------------------------------
 
-  /** Each person's inbox counts for `[from, to)`, by user id. */
-  staffCounts(
-    tx: Tx,
-    orgId: string,
-    period: StaffPeriod,
-  ): Promise<ReadonlyMap<string, InboxCounts>>;
-
   /**
-   * The inbox's candidates for the mistake rules: waits that started in the period and lasted
-   * longer than `longerThanMinutes` on the clock (or are not answered), and offers left to lapse.
+   * The inbox's part of staff activity for `[from, to)`, read in one pass (M57's budget): each
+   * person's counts by user id, and the mistake rules' candidates: waits that lasted longer than
+   * `longerThanMinutes` on the clock (or are not answered) and offers left to lapse.
    */
-  staffMistakeFacts(
+  staffFacts(
     tx: Tx,
     orgId: string,
     period: StaffPeriod,
     longerThanMinutes: number,
   ): Promise<{
+    readonly counts: ReadonlyMap<string, InboxCounts>;
     readonly waits: readonly WaitFact[];
     readonly expiredOffers: readonly ExpiredOfferFact[];
   }>;
@@ -146,11 +141,7 @@ export interface ConversationCallTarget {
 export class InboxApiService implements InboxApi {
   constructor(private readonly conversations: ConversationsService) {}
 
-  async staffCounts(
-    tx: Tx,
-    orgId: string,
-    period: StaffPeriod,
-  ): Promise<ReadonlyMap<string, InboxCounts>> {
+  async staffFacts(tx: Tx, orgId: string, period: StaffPeriod, longerThanMinutes: number) {
     const counts = new Map<string, InboxCounts>();
     const set = (userId: string, patch: Partial<InboxCounts>) =>
       counts.set(userId, { ...(counts.get(userId) ?? ZERO_INBOX), ...patch });
@@ -160,28 +151,23 @@ export class InboxApiService implements InboxApi {
     for (const row of await staff.noteCounts(tx, orgId, period)) {
       set(row.user_id, { notes: row.notes });
     }
-    for (const row of await staff.replyCounts(tx, orgId, period)) {
+    const summary = await staff.waitSummary(tx, orgId, period, longerThanMinutes);
+    for (const row of summary.replies) {
       set(row.user_id, {
         firstReplies: row.replies,
         medianFirstReplySeconds: row.median_seconds === null ? null : Number(row.median_seconds),
       });
     }
-    return counts;
-  }
-
-  async staffMistakeFacts(tx: Tx, orgId: string, period: StaffPeriod, longerThanMinutes: number) {
     const maybe = (value: Date | string | null) => (value === null ? null : new Date(value));
-    const waits = (await staff.longWaits(tx, orgId, period, longerThanMinutes)).map(
-      (row): WaitFact => ({
-        conversationId: row.conversation_id,
-        messageId: row.message_id,
-        inboundAt: new Date(row.inbound_at),
-        holder: row.holder,
-        heldSince: maybe(row.held_since),
-        repliedAt: maybe(row.replied_at),
-        repliedBy: row.replied_by,
-      }),
-    );
+    const waits = summary.long.map((row): WaitFact => ({
+      conversationId: row.conversation_id,
+      messageId: row.message_id,
+      inboundAt: new Date(row.inbound_at),
+      holder: row.holder,
+      heldSince: maybe(row.held_since),
+      repliedAt: maybe(row.replied_at),
+      repliedBy: row.replied_by,
+    }));
     const expiredOffers = (await staff.expiredOffers(tx, orgId, period)).map(
       (row): ExpiredOfferFact => ({
         offerId: row.offer_id,
@@ -190,7 +176,7 @@ export class InboxApiService implements InboxApi {
         expiredAt: new Date(row.expired_at),
       }),
     );
-    return { waits, expiredOffers };
+    return { counts, waits, expiredOffers };
   }
 
   async staffTimeline(

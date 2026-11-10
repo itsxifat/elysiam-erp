@@ -26,8 +26,12 @@ import {
   presenceTotals,
   roleDesk,
   teamMedians,
+  type CallCounts,
   type Mistake,
   type MistakeFacts,
+  type OrderCounts,
+  type PackingCounts,
+  type ReturnCounts,
   type PersonFigures,
   type PresenceSpan,
   type StaffActivitySettings,
@@ -82,6 +86,8 @@ interface Gathered {
   readonly reviews: Map<string, repo.StoredReview>;
   readonly spans: ReadonlyMap<string, readonly PresenceSpan[]>;
   readonly settings: StaffActivitySettings;
+  readonly members: readonly TeamMember[];
+  readonly now: Date;
 }
 
 const TIMELINE_LIMIT_PER_MODULE = STAFF_TIMELINE_LIMIT;
@@ -142,109 +148,157 @@ export class StaffActivityService {
     return [...people.values()];
   }
 
-  /** The mistake rules' facts from every module, for the period. */
-  async mistakeFacts(
-    tx: Tx,
+  /** One read in its own transaction, so the modules' reads run side by side (check 5). */
+  private read<T>(orgId: string, userId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
+    return withOrg({ orgId, userId }, work);
+  }
+
+  /** The brand's thresholds and the database's clock, read once per request. */
+  private async basics(orgId: string, userId: string) {
+    return this.read(orgId, userId, async (tx) => ({
+      now: await repo.transactionNow(tx),
+      settings: await repo.settingsOrDefaults(tx, orgId),
+    }));
+  }
+
+  /**
+   * Everything every module says of the period: the counts (unless `counts` is false) and the
+   * mistake rules' facts. Each module reads in a transaction of its own, all at once, so a team
+   * table waits for the slowest module rather than for the sum of them (M57 check 5); a report
+   * read moments apart across modules is no less true than one read in one snapshot.
+   */
+  private async collect(
     orgId: string,
+    userId: string,
     period: StaffPeriod,
     settings: StaffActivitySettings,
-  ): Promise<MistakeFacts> {
-    const orders = await this.orders.staffMistakeFacts(tx, orgId, period);
-    const inbox = await this.inbox.staffMistakeFacts(
-      tx,
-      orgId,
-      period,
-      Math.min(settings.firstReplyMinutes, settings.unansweredMinutes),
-    );
-    const calls = await this.telephony.staffMistakeFacts(tx, orgId, period, settings.wrapUpMinutes);
-    const packing = await this.packing.staffMistakeFacts(tx, orgId, period);
-    const wrongItemOrders = orders.returns
+    counts: boolean,
+  ) {
+    const none = <T>() => new Map<string, T>() as ReadonlyMap<string, T>;
+    const longer = Math.min(settings.firstReplyMinutes, settings.unansweredMinutes);
+    const [orders, inbox, calls, packing, returns, team] = await Promise.all([
+      this.read(orgId, userId, async (tx) => ({
+        counts: counts ? await this.orders.staffCounts(tx, orgId, period) : none<OrderCounts>(),
+        facts: await this.orders.staffMistakeFacts(tx, orgId, period),
+      })),
+      this.read(orgId, userId, (tx) => this.inbox.staffFacts(tx, orgId, period, longer)),
+      this.read(orgId, userId, async (tx) => ({
+        counts: counts ? await this.telephony.staffCounts(tx, orgId, period) : none<CallCounts>(),
+        facts: await this.telephony.staffMistakeFacts(tx, orgId, period, settings.wrapUpMinutes),
+      })),
+      this.read(orgId, userId, async (tx) => ({
+        counts: counts ? await this.packing.staffCounts(tx, orgId, period) : none<PackingCounts>(),
+        facts: await this.packing.staffMistakeFacts(tx, orgId, period),
+      })),
+      counts
+        ? this.read(orgId, userId, (tx) => this.courier.staffCounts(tx, orgId, period))
+        : Promise.resolve(none<ReturnCounts>()),
+      this.read(orgId, userId, async (tx) => ({
+        members: await this.team.members(tx, orgId),
+        spans: await this.team.presenceSpans(tx, orgId, period),
+      })),
+    ]);
+    const wrongItemOrders = orders.facts.returns
       .filter((row) => row.reasonCode === 'wrong_item')
       .map((row) => row.orderId);
-    const packers = await this.packing.packersOf(tx, orgId, wrongItemOrders);
-    const phonedOrders = await this.telephony.phonedOrders(
-      tx,
-      orgId,
-      orders.confirmations.map((row) => row.orderId),
-    );
-    return {
-      wrongScans: packing.wrongScans,
-      returns: orders.returns,
+    const [packers, phonedOrders] = await Promise.all([
+      this.read(orgId, userId, (tx) => this.packing.packersOf(tx, orgId, wrongItemOrders)),
+      this.read(orgId, userId, (tx) =>
+        this.telephony.phonedOrders(
+          tx,
+          orgId,
+          orders.facts.confirmations.map((row) => row.orderId),
+        ),
+      ),
+    ]);
+    const facts: MistakeFacts = {
+      wrongScans: packing.facts.wrongScans,
+      returns: orders.facts.returns,
       packers,
-      confirmations: orders.confirmations,
+      confirmations: orders.facts.confirmations,
       phonedOrders,
-      cancelsAfterConfirm: orders.cancelsAfterConfirm,
-      callBacks: orders.callBacks,
+      cancelsAfterConfirm: orders.facts.cancelsAfterConfirm,
+      callBacks: orders.facts.callBacks,
       waits: inbox.waits,
-      missedCalls: calls.missedCalls,
-      unwrappedCalls: calls.unwrappedCalls,
-      expiredOffers: [...orders.expiredOffers, ...inbox.expiredOffers],
-      noVideo: packing.noVideo,
+      missedCalls: calls.facts.missedCalls,
+      unwrappedCalls: calls.facts.unwrappedCalls,
+      expiredOffers: [...orders.facts.expiredOffers, ...inbox.expiredOffers],
+      noVideo: packing.facts.noVideo,
+    };
+    return {
+      orderCounts: orders.counts,
+      inboxCounts: inbox.counts,
+      callCounts: calls.counts,
+      packingCounts: packing.counts,
+      returnCounts: returns,
+      members: team.members,
+      spans: team.spans,
+      facts,
     };
   }
 
-  /** The mistakes of a period that fall inside it, with their reviews. */
-  private async mistakesOf(
-    tx: Tx,
-    orgId: string,
-    period: StaffPeriod,
-    settings: StaffActivitySettings,
-    spans: ReadonlyMap<string, readonly PresenceSpan[]>,
-    now: Date,
-  ): Promise<{ mistakes: Mistake[]; reviews: Map<string, repo.StoredReview> }> {
-    const facts = await this.mistakeFacts(tx, orgId, period, settings);
-    const mistakes = detectMistakes({ facts, settings, spans, now }).filter(
-      (mistake) => mistake.at >= period.from && mistake.at < period.to,
+  /** The period's mistakes (those that fall inside it) and their reviews, with what they rest on. */
+  private async mistakesIn(orgId: string, userId: string, period: StaffPeriod) {
+    const { now, settings } = await this.basics(orgId, userId);
+    const collected = await this.collect(orgId, userId, period, settings, false);
+    const mistakes = detectMistakes({
+      facts: collected.facts,
+      settings,
+      spans: collected.spans,
+      now,
+    }).filter((mistake) => mistake.at >= period.from && mistake.at < period.to);
+    const reviews = await this.read(orgId, userId, (tx) =>
+      repo.reviewsOf(
+        tx,
+        orgId,
+        mistakes.map((mistake) => mistake.key),
+      ),
     );
-    const reviews = await repo.reviewsOf(
-      tx,
-      orgId,
-      mistakes.map((mistake) => mistake.key),
-    );
-    return { mistakes, reviews };
+    return { mistakes, reviews, settings, members: collected.members, now };
   }
 
-  private async gather(tx: Tx, orgId: string, period: StaffPeriod): Promise<Gathered> {
-    const now = await repo.transactionNow(tx);
-    const settings = await repo.settingsOrDefaults(tx, orgId);
-    const members = await this.team.members(tx, orgId);
-    const spans = await this.team.presenceSpans(tx, orgId, period);
-    const orderCounts = await this.orders.staffCounts(tx, orgId, period);
-    const inboxCounts = await this.inbox.staffCounts(tx, orgId, period);
-    const callCounts = await this.telephony.staffCounts(tx, orgId, period);
-    const packingCounts = await this.packing.staffCounts(tx, orgId, period);
-    const returnCounts = await this.courier.staffCounts(tx, orgId, period);
-    const { mistakes, reviews } = await this.mistakesOf(tx, orgId, period, settings, spans, now);
+  private async gather(orgId: string, userId: string, period: StaffPeriod): Promise<Gathered> {
+    const { now, settings } = await this.basics(orgId, userId);
+    const c = await this.collect(orgId, userId, period, settings, true);
+    const mistakes = detectMistakes({ facts: c.facts, settings, spans: c.spans, now }).filter(
+      (mistake) => mistake.at >= period.from && mistake.at < period.to,
+    );
+    const named = [
+      ...c.spans.keys(),
+      ...c.orderCounts.keys(),
+      ...c.inboxCounts.keys(),
+      ...c.callCounts.keys(),
+      ...c.packingCounts.keys(),
+      ...c.returnCounts.keys(),
+      ...mistakes.map((mistake) => mistake.userId),
+    ];
+    const { reviews, people } = await this.read(orgId, userId, async (tx) => ({
+      reviews: await repo.reviewsOf(
+        tx,
+        orgId,
+        mistakes.map((mistake) => mistake.key),
+      ),
+      people: await this.peopleOf(tx, orgId, c.members, named),
+    }));
 
     const counting = new Map<string, number>();
     for (const mistake of mistakes) {
       if (!mistakeCounts(reviews.get(mistake.key))) continue;
       counting.set(mistake.userId, (counting.get(mistake.userId) ?? 0) + 1);
     }
-
-    const named = [
-      ...spans.keys(),
-      ...orderCounts.keys(),
-      ...inboxCounts.keys(),
-      ...callCounts.keys(),
-      ...packingCounts.keys(),
-      ...returnCounts.keys(),
-      ...mistakes.map((mistake) => mistake.userId),
-    ];
-    const people = await this.peopleOf(tx, orgId, members, named);
     // A person who left and did nothing in the period is not listed.
     const anything = new Set(named);
     const listed = people.filter((person) => person.active || anything.has(person.userId));
 
     const figures = listed.map((person) => {
-      const orders = orderCounts.get(person.userId);
-      const inbox = inboxCounts.get(person.userId);
-      const calls = callCounts.get(person.userId);
-      const packing = packingCounts.get(person.userId);
-      const returns = returnCounts.get(person.userId);
+      const orders = c.orderCounts.get(person.userId);
+      const inbox = c.inboxCounts.get(person.userId);
+      const calls = c.callCounts.get(person.userId);
+      const packing = c.packingCounts.get(person.userId);
+      const returns = c.returnCounts.get(person.userId);
       return personFigures({
         userId: person.userId,
-        presence: presenceTotals(spans.get(person.userId) ?? [], period.from, period.to),
+        presence: presenceTotals(c.spans.get(person.userId) ?? [], period.from, period.to),
         ...(orders === undefined ? {} : { orders }),
         ...(inbox === undefined ? {} : { inbox }),
         ...(calls === undefined ? {} : { calls }),
@@ -253,7 +307,16 @@ export class StaffActivityService {
         mistakes: counting.get(person.userId) ?? 0,
       });
     });
-    return { people: listed, figures, mistakes, reviews, spans, settings };
+    return {
+      people: listed,
+      figures,
+      mistakes,
+      reviews,
+      spans: c.spans,
+      settings,
+      members: c.members,
+      now,
+    };
   }
 
   private seesEveryone(request: object): boolean {
@@ -278,8 +341,8 @@ export class StaffActivityService {
       );
     }
     const period = periodOf(query.from, query.to);
-    return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-      const gathered = await this.gather(tx, context.orgId, period);
+    {
+      const gathered = await this.gather(context.orgId, context.userId, period);
       const desk = query.desk ?? null;
       const byId = new Map(gathered.people.map((person) => [person.userId, person]));
       const rows = gathered.figures.filter(
@@ -305,7 +368,7 @@ export class StaffActivityService {
           ),
         ),
       };
-    });
+    }
   }
 
   async teamCsv(context: ActiveContext, request: object, query: StaffTeamQuery) {
@@ -372,98 +435,108 @@ export class StaffActivityService {
     this.assertMayRead(context, request, userId);
     const period = periodOf(query.from, query.to);
     const previous = previousRange(query.from, query.to);
-    return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-      const now = await repo.transactionNow(tx);
-      const gathered = await this.gather(tx, context.orgId, period);
-      const person = gathered.people.find((p) => p.userId === userId);
-      const figures = gathered.figures.find((f) => f.userId === userId);
-      if (person === undefined || figures === undefined) {
-        throw new StaffActivityError('STAFF_ACTIVITY_NOT_FOUND', 'No such person in this brand.');
-      }
-      const before = await this.gather(tx, context.orgId, periodOf(previous.from, previous.to));
-      const beforeFigures = before.figures.find((f) => f.userId === userId) ?? null;
+    const gathered = await this.gather(context.orgId, context.userId, period);
+    const person = gathered.people.find((p) => p.userId === userId);
+    const figures = gathered.figures.find((f) => f.userId === userId);
+    if (person === undefined || figures === undefined) {
+      throw new StaffActivityError('STAFF_ACTIVITY_NOT_FOUND', 'No such person in this brand.');
+    }
+    // One after the other, not at once: each gather already holds six connections.
+    const before = await this.gather(
+      context.orgId,
+      context.userId,
+      periodOf(previous.from, previous.to),
+    );
+    const beforeFigures = before.figures.find((f) => f.userId === userId) ?? null;
 
-      const spans = gathered.spans.get(userId) ?? [];
-      const items = await this.timelineItems(
-        tx,
-        context.orgId,
-        userId,
-        period,
-        BY_DAY_LIMIT_PER_MODULE,
-      );
-      const days = presenceByDay(spans, toIsoDate(query.from), toIsoDate(query.to)).map((day) => ({
-        date: day.date,
-        onlineMs: day.totals.onlineMs,
-        activeMs: day.totals.activeMs,
-        idleMs: day.totals.idleMs,
-        firstSeenAt: day.totals.firstSeenAt?.toISOString() ?? null,
-        lastSeenAt: day.totals.lastSeenAt?.toISOString() ?? null,
-        actions: countActionsByDesk(items.filter((item) => businessDate(item.at) === day.date)),
-        mistakes: gathered.mistakes.filter(
-          (m) =>
-            m.userId === userId &&
-            businessDate(m.at) === day.date &&
-            mistakeCounts(gathered.reviews.get(m.key)),
-        ).length,
-      }));
+    const spans = gathered.spans.get(userId) ?? [];
+    const items = await this.timelineItems(
+      context.orgId,
+      context.userId,
+      userId,
+      period,
+      BY_DAY_LIMIT_PER_MODULE,
+    );
+    const days = presenceByDay(spans, toIsoDate(query.from), toIsoDate(query.to)).map((day) => ({
+      date: day.date,
+      onlineMs: day.totals.onlineMs,
+      activeMs: day.totals.activeMs,
+      idleMs: day.totals.idleMs,
+      firstSeenAt: day.totals.firstSeenAt?.toISOString() ?? null,
+      lastSeenAt: day.totals.lastSeenAt?.toISOString() ?? null,
+      actions: countActionsByDesk(items.filter((item) => businessDate(item.at) === day.date)),
+      mistakes: gathered.mistakes.filter(
+        (m) =>
+          m.userId === userId &&
+          businessDate(m.at) === day.date &&
+          mistakeCounts(gathered.reviews.get(m.key)),
+      ).length,
+    }));
 
-      const members = await this.team.members(tx, context.orgId);
-      const member = members.find((m) => m.userId === userId);
-      const live = member === undefined ? null : presenceState(member.presence, now);
+    const member = gathered.members.find((m) => m.userId === userId);
+    const live = member === undefined ? null : presenceState(member.presence, gathered.now);
 
-      const names = new Map(gathered.people.map((p) => [p.userId, p.name]));
-      const everyone = this.seesEveryone(request);
-      const compared = comparison({
-        people: gathered.figures,
-        names,
-        viewerId: userId,
-        // A supervisor reading someone's page sees the names; staff by the brand's setting.
-        showNames: everyone || gathered.settings.showColleagueNames,
-        revealIds: everyone,
-        desk: (query.desk ?? null),
-        fallbackDesk: roleDesk(person.roles),
-      });
-
-      const mine = gathered.mistakes.filter((m) => m.userId === userId);
-      return {
-        from: query.from,
-        to: query.to,
-        person,
-        figures: figuresView(figures),
-        previous: beforeFigures === null ? null : figuresView(beforeFigures),
-        medians: teamMedians(gathered.figures),
-        days,
-        heatmap: activeHeatmap(spans),
-        live:
-          live === null
-            ? null
-            : { state: live.state, paused: live.paused, available: live.available },
-        // Only a supervisor learns whose a row is; staff only their own (D-976).
-        comparison: compared,
-        mistakes: {
-          total: mine.filter((m) => mistakeCounts(gathered.reviews.get(m.key))).length,
-          byKind: countByKind(mine.filter((m) => mistakeCounts(gathered.reviews.get(m.key)))),
-        },
-      };
+    const names = new Map(gathered.people.map((p) => [p.userId, p.name]));
+    const everyone = this.seesEveryone(request);
+    const compared = comparison({
+      people: gathered.figures,
+      names,
+      viewerId: userId,
+      // A supervisor reading someone's page sees the names; staff by the brand's setting.
+      showNames: everyone || gathered.settings.showColleagueNames,
+      revealIds: everyone,
+      desk: query.desk ?? null,
+      fallbackDesk: roleDesk(person.roles),
     });
+
+    const mine = gathered.mistakes.filter(
+      (m) => m.userId === userId && mistakeCounts(gathered.reviews.get(m.key)),
+    );
+    return {
+      from: query.from,
+      to: query.to,
+      person,
+      figures: figuresView(figures),
+      previous: beforeFigures === null ? null : figuresView(beforeFigures),
+      medians: teamMedians(gathered.figures),
+      days,
+      heatmap: activeHeatmap(spans),
+      live:
+        live === null
+          ? null
+          : { state: live.state, paused: live.paused, available: live.available },
+      // Only a supervisor learns whose a row is; staff only their own (D-976).
+      comparison: compared,
+      mistakes: { total: mine.length, byKind: countByKind(mine) },
+    };
   }
 
   // --- the timeline ----------------------------------------------------------------------
 
   private async timelineItems(
-    tx: Tx,
     orgId: string,
+    viewerId: string,
     userId: string,
     period: StaffPeriod,
     limit: number,
   ): Promise<TimelineItem[]> {
-    const parts = [
-      await this.orders.staffTimeline(tx, orgId, userId, period, limit),
-      await this.inbox.staffTimeline(tx, orgId, userId, period, limit),
-      await this.telephony.staffTimeline(tx, orgId, userId, period, limit),
-      await this.packing.staffTimeline(tx, orgId, userId, period, limit),
-      await this.courier.staffTimeline(tx, orgId, userId, period, limit),
-    ];
+    const parts = await Promise.all([
+      this.read(orgId, viewerId, (tx) =>
+        this.orders.staffTimeline(tx, orgId, userId, period, limit),
+      ),
+      this.read(orgId, viewerId, (tx) =>
+        this.inbox.staffTimeline(tx, orgId, userId, period, limit),
+      ),
+      this.read(orgId, viewerId, (tx) =>
+        this.telephony.staffTimeline(tx, orgId, userId, period, limit),
+      ),
+      this.read(orgId, viewerId, (tx) =>
+        this.packing.staffTimeline(tx, orgId, userId, period, limit),
+      ),
+      this.read(orgId, viewerId, (tx) =>
+        this.courier.staffTimeline(tx, orgId, userId, period, limit),
+      ),
+    ]);
     return parts.flat();
   }
 
@@ -475,28 +548,22 @@ export class StaffActivityService {
   ) {
     this.assertMayRead(context, request, userId);
     const period = periodOf(query.from, query.to);
-    return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-      const spans = (await this.team.presenceSpans(tx, context.orgId, { ...period, userId })).get(
-        userId,
-      );
-      const items = await this.timelineItems(
-        tx,
-        context.orgId,
-        userId,
-        period,
-        TIMELINE_LIMIT_PER_MODULE,
-      );
-      const presence = presenceItems(spans ?? []).filter(
-        (item) => item.at >= period.from && item.at < period.to,
-      );
-      const merged = mergeTimeline([items, presence], STAFF_TIMELINE_LIMIT);
-      return {
-        from: query.from,
-        to: query.to,
-        truncated: merged.truncated,
-        items: merged.items.map((item) => ({ ...item, at: item.at.toISOString() })),
-      };
-    });
+    const [spans, items] = await Promise.all([
+      this.read(context.orgId, context.userId, (tx) =>
+        this.team.presenceSpans(tx, context.orgId, { ...period, userId }),
+      ),
+      this.timelineItems(context.orgId, context.userId, userId, period, TIMELINE_LIMIT_PER_MODULE),
+    ]);
+    const presence = presenceItems(spans.get(userId) ?? []).filter(
+      (item) => item.at >= period.from && item.at < period.to,
+    );
+    const merged = mergeTimeline([items, presence], STAFF_TIMELINE_LIMIT);
+    return {
+      from: query.from,
+      to: query.to,
+      truncated: merged.truncated,
+      items: merged.items.map((item) => ({ ...item, at: item.at.toISOString() })),
+    };
   }
 
   // --- mistakes --------------------------------------------------------------------------
@@ -509,18 +576,12 @@ export class StaffActivityService {
       return { from: query.from, to: query.to, items: [] };
     }
     const period = periodOf(query.from, query.to);
+    const { mistakes, reviews, members } = await this.mistakesIn(
+      context.orgId,
+      context.userId,
+      period,
+    );
     return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-      const now = await repo.transactionNow(tx);
-      const settings = await repo.settingsOrDefaults(tx, context.orgId);
-      const spans = await this.team.presenceSpans(tx, context.orgId, period);
-      const { mistakes, reviews } = await this.mistakesOf(
-        tx,
-        context.orgId,
-        period,
-        settings,
-        spans,
-        now,
-      );
       const chosen = mistakes.filter((mistake) => {
         if (userId !== null && mistake.userId !== userId) return false;
         if (query.kind !== undefined && mistake.kind !== query.kind) return false;
@@ -532,7 +593,7 @@ export class StaffActivityService {
       const people = await this.peopleOf(
         tx,
         context.orgId,
-        await this.team.members(tx, context.orgId),
+        members,
         chosen.map((m) => m.userId),
       );
       const nameOf = new Map(people.map((p) => [p.userId, p.name]));
@@ -579,18 +640,15 @@ export class StaffActivityService {
     },
   ) {
     const period = periodOf(input.from, input.to);
+    const { mistakes, now } = await this.mistakesIn(context.orgId, context.userId, period);
+    const mistake = mistakes.find((m) => m.key === input.key);
+    if (mistake === undefined) {
+      throw new StaffActivityError(
+        'STAFF_ACTIVITY_NOT_FOUND',
+        'That mistake is not in this period any more.',
+      );
+    }
     return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-      const now = await repo.transactionNow(tx);
-      const settings = await repo.settingsOrDefaults(tx, context.orgId);
-      const spans = await this.team.presenceSpans(tx, context.orgId, period);
-      const { mistakes } = await this.mistakesOf(tx, context.orgId, period, settings, spans, now);
-      const mistake = mistakes.find((m) => m.key === input.key);
-      if (mistake === undefined) {
-        throw new StaffActivityError(
-          'STAFF_ACTIVITY_NOT_FOUND',
-          'That mistake is not in this period any more.',
-        );
-      }
       const before = await repo.reviewFor(tx, context.orgId, mistake.key);
       const note =
         input.note === undefined || input.note === null || input.note === '' ? null : input.note;
@@ -689,10 +747,14 @@ export class StaffActivityService {
   }> {
     const settings = await repo.settingsOrDefaults(tx, orgId);
     if (!settings.mistakesReduceBonuses) return { enabled: false, byUser: new Map() };
+    // The facts in transactions of their own; the reviews, which decide pay, in the caller's.
     const period = periodOf(range.from, range.to);
-    const now = await repo.transactionNow(tx);
-    const spans = await this.team.presenceSpans(tx, orgId, period);
-    const { mistakes, reviews } = await this.mistakesOf(tx, orgId, period, settings, spans, now);
+    const { mistakes } = await this.mistakesIn(orgId, 'system:staff-activity', period);
+    const reviews = await repo.reviewsOf(
+      tx,
+      orgId,
+      mistakes.map((mistake) => mistake.key),
+    );
     const byUser = new Map<string, { key: string; kind: string }[]>();
     for (const mistake of mistakes) {
       if (!mistakeCountsForPay(reviews.get(mistake.key))) continue;

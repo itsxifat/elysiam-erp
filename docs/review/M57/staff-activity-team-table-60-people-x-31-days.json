@@ -1,0 +1,22 @@
+{
+  "name": "staff activity: team table, 60 people x 31 days",
+  "warmup": 2,
+  "samples": 20,
+  "min": 1086.7597499999974,
+  "p50": 1116.9961669999975,
+  "p95": 1201.856624999993,
+  "p99": 1209.0244579999999,
+  "max": 1209.0244579999999,
+  "mean": 1136.3020249499982,
+  "budgetMs": 1500,
+  "withinBudget": true,
+  "environment": {
+    "commit": "f7e36176",
+    "node": "v24.22.1",
+    "platform": "darwin arm64",
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memoryGb": 16,
+    "at": "2026-11-10T06:49:41.571Z"
+  }
+}
