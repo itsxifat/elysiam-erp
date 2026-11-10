@@ -265,49 +265,6 @@ async function seed(): Promise<void> {
   });
 }
 
-/** Each port's share of a team table, when ELYSIUM_BENCH_PROFILE=1 (for tuning). */
-async function profile(): Promise<void> {
-  const { ORDERS_API } = await import('../orders/orders.api.js');
-  const { INBOX_API } = await import('../inbox/inbox.api.js');
-  const { TELEPHONY_API } = await import('../telephony/telephony.api.js');
-  const { PACKING_API } = await import('../packing/packing.api.js');
-  const { COURIER_API } = await import('../courier/courier.api.js');
-  const { TEAM_API } = await import('../team/team.api.js');
-  const period = { from: dhakaDayStart(from), to: dhakaDayStart(addDays(to, 1)) };
-  /* eslint-disable @typescript-eslint/no-explicit-any -- a tuning aid */
-  const ports: [string, any][] = [
-    ['orders', harness.app.get(ORDERS_API)],
-    ['inbox', harness.app.get(INBOX_API)],
-    ['telephony', harness.app.get(TELEPHONY_API)],
-    ['packing', harness.app.get(PACKING_API)],
-    ['courier', harness.app.get(COURIER_API)],
-  ];
-  await withOrg({ orgId: ORG_A, userId: 'bench' }, async (tx) => {
-    const time = async (label: string, work: () => Promise<unknown>) => {
-      const started = performance.now();
-      await work();
-      process.stdout.write(`  ${label}: ${(performance.now() - started).toFixed(0)} ms\n`);
-    };
-    for (const [name, api] of ports) {
-      if (name === 'inbox') {
-        await time('inbox.staffFacts', () => api.staffFacts(tx, ORG_A, period, 15));
-        continue;
-      }
-      await time(`${name}.staffCounts`, () => api.staffCounts(tx, ORG_A, period));
-      if (name === 'inbox')
-        await time('inbox.mistakes', () => api.staffFacts(tx, ORG_A, period, 15));
-      else if (name === 'telephony')
-        await time('telephony.mistakes', () => api.staffMistakeFacts(tx, ORG_A, period, 10));
-      else if (name !== 'courier')
-        await time(`${name}.mistakes`, () => api.staffMistakeFacts(tx, ORG_A, period));
-    }
-    await time('team.presenceSpans', () =>
-      harness.app.get(TEAM_API).presenceSpans(tx, ORG_A, period),
-    );
-  });
-  /* eslint-enable @typescript-eslint/no-explicit-any */
-}
-
 describe.skipIf(!RUN)('M57 check 5: staff activity at a busy brand’s month', () => {
   beforeAll(async () => {
     process.env.LOG_LEVEL = 'fatal';
@@ -340,7 +297,6 @@ describe.skipIf(!RUN)('M57 check 5: staff activity at a busy brand’s month', (
     );
     expect(counts?.orders).toBe(ORDERS);
 
-    if (process.env.ELYSIUM_BENCH_PROFILE === '1') await profile();
     const q = `from=${from}&to=${to}`;
     const get = async (url: string) => {
       const response = await admin.client.request('GET', url);
