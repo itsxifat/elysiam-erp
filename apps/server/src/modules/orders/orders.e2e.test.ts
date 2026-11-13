@@ -706,11 +706,7 @@ describe('§22’s invoice and packing slip', () => {
     }
 
     const order = await takeOrder(admin);
-    for (const query of [
-      'kind=invoice',
-      'kind=packing_slip',
-      'kind=packing_slip&paper=a5',
-    ]) {
+    for (const query of ['kind=invoice', 'kind=packing_slip', 'kind=packing_slip&paper=a5']) {
       const response = await admin.client.request(
         'GET',
         `/v1/orders/${order.id}/document?${query}`,
