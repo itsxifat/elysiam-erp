@@ -2,14 +2,14 @@ import type { MistakeFacts, StaffDesk, StaffRef } from './facts.js';
 import type { PresenceSpan } from './presence.js';
 
 /**
- * The mistake rules (M57, D-978 to D-980).
+ * The mistake rules (M57, D-1002 to D-1004).
  *
  * Each rule reads the candidate facts the modules gathered and says which are mistakes, whose,
  * and how bad. A mistake is never stored: it is this function's answer, so a rule fixed later
  * applies to the past too. Its key (`kind:source id`) is stable, which is what an org admin's
  * review is stored against.
  *
- * The attribution (D-979) puts a mistake on the person who could have prevented it, and only
+ * The attribution (D-1003) puts a mistake on the person who could have prevented it, and only
  * when they could have:
  *
  * - a scan the station refused is the scanner's (caught, so low);
@@ -94,7 +94,7 @@ export interface StaffActivitySettings {
   readonly mistakesReduceBonuses: boolean;
 }
 
-/** D-980's defaults, and D-976's and D-977's switches. */
+/** D-1004's defaults, and D-1000's and D-1001's switches. */
 export const DEFAULT_STAFF_ACTIVITY_SETTINGS: StaffActivitySettings = {
   callBackGraceMinutes: 30,
   firstReplyMinutes: 15,
@@ -210,17 +210,22 @@ export function detectMistakes(input: MistakeInput): Mistake[] {
     );
   }
 
-  const packerOf = new Map<string, string>();
-  for (const packer of [...facts.packers].sort(
-    (a, b) => a.completedAt.getTime() - b.completedAt.getTime(),
-  )) {
-    packerOf.set(packer.orderId, packer.completedBy);
-  }
+  /** Who completed the order's last packing before `at` (a re-pack after the return is not it). */
+  const packerBefore = (orderId: string, at: Date): string | undefined => {
+    let found: { by: string; at: number } | undefined;
+    for (const packer of facts.packers) {
+      if (packer.orderId !== orderId) continue;
+      const done = packer.completedAt.getTime();
+      if (done > at.getTime()) continue;
+      if (found === undefined || done > found.at) found = { by: packer.completedBy, at: done };
+    }
+    return found?.by;
+  };
 
   for (const ret of facts.returns) {
     const ref = orderRef(ret.orderId, ret.orderNo);
     if (ret.reasonCode === 'wrong_item') {
-      const packer = packerOf.get(ret.orderId);
+      const packer = packerBefore(ret.orderId, ret.at);
       if (packer !== undefined) {
         add(
           make('wrong_item_shipped', ret.returnId, packer, ret.at, ref, { reason: ret.reasonCode }),
@@ -371,12 +376,30 @@ export interface MistakeReview {
   readonly reviewedAt: Date;
 }
 
-/** Whether a mistake counts in a person's figures: unreviewed and confirmed do (D-978). */
+/**
+ * The reviews that still apply (D-1017): a review is of a mistake **on the person it was
+ * reviewed against**. A rule may put the same key on someone else later (a conversation handed
+ * over, an extension given to another person); the old review then answers for nobody, and the
+ * mistake reads as not reviewed, never as the new person's confirmed one.
+ */
+export function applicableReviews<R extends { readonly userId: string }>(
+  mistakes: readonly Pick<Mistake, 'key' | 'userId'>[],
+  reviews: ReadonlyMap<string, R>,
+): Map<string, R> {
+  const out = new Map<string, R>();
+  for (const mistake of mistakes) {
+    const review = reviews.get(mistake.key);
+    if (review?.userId === mistake.userId && review !== undefined) out.set(mistake.key, review);
+  }
+  return out;
+}
+
+/** Whether a mistake counts in a person's figures: unreviewed and confirmed do (D-1002). */
 export function mistakeCounts(review: MistakeReview | undefined): boolean {
   return review?.status !== 'dismissed';
 }
 
-/** Whether a mistake may cost a bonus: only an org admin's confirmed one (D-977). */
+/** Whether a mistake may cost a bonus: only an org admin's confirmed one (D-1001). */
 export function mistakeCountsForPay(review: MistakeReview | undefined): boolean {
   return review?.status === 'confirmed';
 }

@@ -16,10 +16,10 @@ import { users } from '../iam/index.js';
 import { organizations } from '../org/index.js';
 
 /**
- * Staff activity (M57, D-976 to D-982): each person's figures, timeline and mistakes.
+ * Staff activity (M57, D-1000 to D-1006): each person's figures, timeline and mistakes.
  *
  * Almost nothing is stored here. The figures and the mistakes are computed on read from what the
- * owning modules already record, through their `*.api.ts` ports (D-978, D-982); presence history
+ * owning modules already record, through their `*.api.ts` ports (D-1002, D-1006); presence history
  * is the team module's (`team.presence_spans`). What is this module's own is a brand's settings
  * and an org admin's review of a mistake.
  *
@@ -28,7 +28,7 @@ import { organizations } from '../org/index.js';
  */
 export const staffActivity = pgSchema('staff_activity');
 
-/** A brand's thresholds and switches (D-976, D-977, D-980); no row reads as the defaults. */
+/** A brand's thresholds and switches (D-1000, D-1001, D-1004); no row reads as the defaults. */
 export const staffActivitySettings = staffActivity.table(
   'settings',
   {
@@ -50,7 +50,7 @@ export const staffActivitySettings = staffActivity.table(
     requireVerificationCall: boolean('require_verification_call').notNull().default(true),
     /** Staff see their colleagues' names in the comparison table, or "Colleague n". */
     showColleagueNames: boolean('show_colleague_names').notNull().default(true),
-    /** A bonus rule's `mistakes` block applies (D-977). Off: review only. */
+    /** A bonus rule's `mistakes` block applies (D-1001). Off: review only. */
     mistakesReduceBonuses: boolean('mistakes_reduce_bonuses').notNull().default(false),
     updatedBy: text('updated_by').notNull(),
     ...timestamps,
@@ -73,7 +73,7 @@ export const staffActivitySettings = staffActivity.table(
 );
 
 /**
- * An org admin's word on one detected mistake (D-978): it was one, or it was not. The mistake
+ * An org admin's word on one detected mistake (D-1002): it was one, or it was not. The mistake
  * itself is computed on read and named by its stable key (`kind:source id`); a review whose
  * mistake no longer comes up (a rule fixed, a source corrected) is kept and simply matches
  * nothing. Changed by a later review, never deleted; each change audited.

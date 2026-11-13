@@ -1,5 +1,5 @@
 /**
- * What each module hands the staff-activity module (M57, D-982): per-person counts for a period,
+ * What each module hands the staff-activity module (M57, D-1006): per-person counts for a period,
  * the narrow candidate rows the mistake rules decide on, and one person's timeline items.
  *
  * The owning module's SQL only gathers; every decision (is this a mistake, whose, how bad) is a

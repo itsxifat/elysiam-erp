@@ -121,7 +121,7 @@ export function RunTargetBonuses({
                   <Money poisha={award.amountPoisha} />
                   {award.mistakeDeductionPoisha === '0' ? null : (
                     <span className="block text-xs text-muted-foreground">
-                      −<Money poisha={award.mistakeDeductionPoisha} /> · {award.mistakeKeys.length}{' '}
+                      −<Money poisha={award.mistakeDeductionPoisha} /> · {award.mistakesCounted}{' '}
                       {t('perf.lessMistakes')}
                     </span>
                   )}

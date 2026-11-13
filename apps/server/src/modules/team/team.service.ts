@@ -64,7 +64,7 @@ export interface DeskProfileView {
 }
 
 /**
- * The presence history (M57, D-981): this report folded into the person's latest span. Called
+ * The presence history (M57, D-1005): this report folded into the person's latest span. Called
  * with the person's `team.presence` row already locked by `presenceForUpdate`.
  */
 async function recordSpan(

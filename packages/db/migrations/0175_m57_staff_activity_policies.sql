@@ -1,4 +1,4 @@
--- Tenant isolation and integrity for M57: staff activity (invariant 4; D-976 to D-982).
+-- Tenant isolation and integrity for M57: staff activity (invariant 4; D-1000 to D-1006).
 --
 -- The policies are `tenantTableSql()`'s, pasted verbatim as every tenant policy in this repo is
 -- (D-048). The grants and the trigger are where the decisions are:
@@ -7,7 +7,7 @@
 -- * `staff_activity.mistake_reviews`: one per reviewed mistake, changed by a later review, never
 --   deleted (each change is audited).
 -- * `team.presence_spans`: inserted by the heartbeat, then only its end moves forward; deleted
---   past 400 days by the team module's purge (D-981).
+--   past 400 days by the team module's purge (D-1005).
 --
 -- No analytics read on any of them.
 

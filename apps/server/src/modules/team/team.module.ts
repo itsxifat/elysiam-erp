@@ -22,7 +22,7 @@ import { PresenceHistoryService } from './presence-history.service.js';
     { provide: TEAM_API, useClass: TeamApiService },
     // M41: a hub location named on a desk profile is in use (D-621).
     TeamReferencesBinding,
-    // M57 (D-981): the presence history's nightly purge.
+    // M57 (D-1005): the presence history's nightly purge.
     PresenceHistoryService,
   ],
   exports: [TEAM_API, PresenceHistoryService],

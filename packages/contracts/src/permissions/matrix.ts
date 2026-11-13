@@ -318,7 +318,7 @@ export const MATRIX: Readonly<Record<MembershipRole, readonly Rule[]>> = {
     { action: ['read', 'create', 'update'], subject: 'Telephony', scope: 'org' },
     { action: ['read', 'update'], subject: 'PhoneExtension', scope: 'org' },
     { action: ['read', 'create', 'update'], subject: 'PhoneCall', scope: 'org' },
-    // M57 (D-976): every person's activity and mistakes; the reviews and the thresholds.
+    // M57 (D-1000): every person's activity and mistakes; the reviews and the thresholds.
     { action: ['read', 'update'], subject: 'StaffActivity', scope: 'org' },
     /*
      * §22's files. The grant is coarse and the row check is not (D-115).
@@ -407,7 +407,7 @@ export const MATRIX: Readonly<Record<MembershipRole, readonly Rule[]>> = {
     { action: 'read', subject: 'SavedReply', scope: 'org' },
     // M41 (D-713): their own presence at the desk, and "Not taking orders".
     { action: ['read', 'update'], subject: 'Presence', scope: 'own' },
-    // M57 (D-976): their own activity page, and their desk's comparison table.
+    // M57 (D-1000): their own activity page, and their desk's comparison table.
     { action: 'read', subject: 'StaffActivity', scope: 'own' },
     // M47 (D-831, D-841): calling customers from their own extension, and hearing their calls.
     { action: ['read', 'create'], subject: 'PhoneCall', scope: 'own' },
@@ -452,7 +452,7 @@ export const MATRIX: Readonly<Record<MembershipRole, readonly Rule[]>> = {
     { action: ['read', 'update'], subject: 'Tracking', scope: 'org' },
     // M41 (D-713): their own presence, for the inbox's messages (M42).
     { action: ['read', 'update'], subject: 'Presence', scope: 'own' },
-    // M57 (D-976): their own activity page, and their desk's comparison table.
+    // M57 (D-1000): their own activity page, and their desk's comparison table.
     { action: 'read', subject: 'StaffActivity', scope: 'own' },
     { action: 'read', subject: 'Employee', scope: 'own' },
     { action: 'read', subject: 'Target', scope: 'own' },
@@ -474,7 +474,7 @@ export const MATRIX: Readonly<Record<MembershipRole, readonly Rule[]>> = {
     { action: ['read', 'create', 'update'], subject: 'Employee', scope: 'org' },
     { action: ['read', 'create', 'update'], subject: 'Payroll', scope: 'org' },
     { action: ['read', 'create', 'update'], subject: 'Target', scope: 'org' },
-    // M57 (D-976): every person's activity and mistakes, read only (reviews are org_admin's).
+    // M57 (D-1000): every person's activity and mistakes, read only (reviews are org_admin's).
     { action: 'read', subject: 'StaffActivity', scope: 'org' },
     // §6 makes hr the checker for payroll. CHECKER_TYPES is what narrows this
     // to payroll and bonuses; without the ability hr could check nothing at all,
@@ -508,7 +508,7 @@ export const MATRIX: Readonly<Record<MembershipRole, readonly Rule[]>> = {
     { action: ['read', 'create', 'update'], subject: 'Order', scope: 'branch' },
     // M41 (D-713, D-720): their own presence, and the team board they supervise from.
     { action: ['read', 'update'], subject: 'Presence', scope: 'own' },
-    // M57 (D-976): their own activity page, and their desk's comparison table.
+    // M57 (D-1000): their own activity page, and their desk's comparison table.
     { action: 'read', subject: 'StaffActivity', scope: 'own' },
     // D-726: the team board lists the people of their own branches; the settings have no rows.
     { action: 'read', subject: 'OrderWorkflow', scope: 'branch' },
@@ -556,7 +556,7 @@ export const MATRIX: Readonly<Record<MembershipRole, readonly Rule[]>> = {
     { action: 'read', subject: 'PackingVideo', scope: 'org' },
     // M41 (D-713): their own presence at the hub.
     { action: ['read', 'update'], subject: 'Presence', scope: 'own' },
-    // M57 (D-976): their own activity page, and their desk's comparison table.
+    // M57 (D-1000): their own activity page, and their desk's comparison table.
     { action: 'read', subject: 'StaffActivity', scope: 'own' },
     // M46 (D-820): the terminals they work at.
     { action: 'read', subject: 'PackingTerminal', scope: 'org' },

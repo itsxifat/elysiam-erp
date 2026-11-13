@@ -35,7 +35,7 @@ export interface TargetRow extends Record<string, unknown> {
   readonly created_by: string;
   readonly employee_code: string | null;
   readonly employee_name: string | null;
-  /** The employee's login, for the mistakes a bonus rule may count (M57, D-977). */
+  /** The employee's login, for the mistakes a bonus rule may count (M57, D-1001). */
   readonly employee_user_id: string | null;
 }
 
@@ -692,7 +692,7 @@ export async function insertAward(
     readonly achieved: bigint;
     readonly pctBps: number;
     readonly amountPoisha: bigint;
-    /** M57 (D-977); a bonus applied with the switch off leaves these at their defaults. */
+    /** M57 (D-1001); a bonus applied with the switch off leaves these at their defaults. */
     readonly mistakesApplied?: boolean;
     readonly mistakeDeductionPoisha?: bigint;
     readonly mistakeKeys?: readonly string[];

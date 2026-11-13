@@ -4,10 +4,10 @@ import { sql } from 'drizzle-orm';
 
 import * as repo from './team.repository.js';
 
-/** How long presence history is kept (D-981). */
+/** How long presence history is kept (D-1005). */
 export const PRESENCE_SPAN_RETENTION_DAYS = 400;
 
-/** The presence history's retention (M57, D-981): spans that ended over 400 days ago go. */
+/** The presence history's retention (M57, D-1005): spans that ended over 400 days ago go. */
 @Injectable()
 export class PresenceHistoryService {
   async purgeAll(now: Date = new Date()): Promise<number> {

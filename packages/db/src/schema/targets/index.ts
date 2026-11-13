@@ -314,7 +314,7 @@ export const bonusAwards = hr.table(
     pctBps: integer('pct_bps').notNull(),
     amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
     /**
-     * M57 (D-977): what the brand's mistakes switch was when the bonus was applied, what the
+     * M57 (D-1001): what the brand's mistakes switch was when the bonus was applied, what the
      * person's confirmed mistakes took off it, and which mistakes those were (their keys), fixed
      * with the award: a review changed later never moves a bonus already applied.
      */

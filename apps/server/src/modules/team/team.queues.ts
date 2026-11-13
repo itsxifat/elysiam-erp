@@ -1,6 +1,6 @@
 import type { QueueDefinition } from '../../platform/jobs/queues.js';
 
-/** The team module's jobs (M57): the nightly purge of presence history past 400 days (D-981). */
+/** The team module's jobs (M57): the nightly purge of presence history past 400 days (D-1005). */
 export const TEAM_QUEUES = {
   purgeSpans: {
     name: 'team.purge_spans',

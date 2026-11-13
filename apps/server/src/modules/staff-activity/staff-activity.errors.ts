@@ -14,7 +14,7 @@ export class StaffActivityError extends Error {
 
 function httpError(error: StaffActivityError): HttpException {
   const body = { code: error.code, message: error.message };
-  return error.code === 'STAFF_ACTIVITY_TEAM_ONLY'
+  return error.code === 'STAFF_ACTIVITY_TEAM_ONLY' || error.code === 'STAFF_ACTIVITY_OWN_MISTAKE'
     ? new ForbiddenException(body)
     : new NotFoundException(body);
 }

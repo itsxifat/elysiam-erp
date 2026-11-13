@@ -75,7 +75,7 @@ export interface PreviewRow {
   readonly pctBps: number;
   readonly amountPoisha: string;
   readonly capped: boolean;
-  /** M57 (D-977): the brand's switch was on and the rule has a mistakes block. */
+  /** M57 (D-1001): the brand's switch was on and the rule has a mistakes block. */
   readonly mistakesApplied: boolean;
   /** The bonus before mistakes, what they took off, and which mistakes those were. */
   readonly beforeMistakesPoisha: string;
@@ -85,7 +85,7 @@ export interface PreviewRow {
 }
 
 /**
- * The confirmed mistakes of a month, by login (M57, D-977), or null when the brand's switch is off.
+ * The confirmed mistakes of a month, by login (M57, D-1001), or null when the brand's switch is off.
  */
 type MonthMistakes = ReadonlyMap<
   string,
@@ -106,10 +106,10 @@ export interface AwardView {
   readonly achieved: string;
   readonly pctBps: number;
   readonly amountPoisha: string;
-  /** M57 (D-977): fixed with the award when the bonus was applied. */
+  /** M57 (D-1001): fixed with the award when the bonus was applied; how many, not which. */
   readonly mistakesApplied: boolean;
   readonly mistakeDeductionPoisha: string;
-  readonly mistakeKeys: readonly string[];
+  readonly mistakesCounted: number;
 }
 
 /** A payroll input label is at most 60 characters (0053). */
@@ -128,10 +128,14 @@ export class BonusRulesService implements OnModuleInit {
     @Inject(STAFF_ACTIVITY_API) private readonly staff: StaffActivityApi,
   ) {}
 
-  /** The month's confirmed mistakes when the brand's switch is on (D-977), else null. */
-  private async monthMistakes(tx: Tx, orgId: string, month: string): Promise<MonthMistakes> {
+  /** The month's confirmed mistakes when the brand's switch is on (D-1001), else null. */
+  /**
+   * Read **before** opening the transaction that locks a payroll run: the month's recompute runs
+   * in transactions of its own, never under that lock.
+   */
+  private async monthMistakes(orgId: string, month: string): Promise<MonthMistakes> {
     const period = periodForMonth(month);
-    const confirmed = await this.staff.confirmedMistakes(tx, orgId, {
+    const confirmed = await this.staff.confirmedMistakes(orgId, {
       from: period.startsOn,
       to: period.endsOn,
     });
@@ -250,9 +254,10 @@ export class BonusRulesService implements OnModuleInit {
     context: ActiveContext,
     versionId: string,
     month: string,
-  ): Promise<{ month: string; items: PreviewRow[]; totalPoisha: string }> {
-    return mapHrErrors(() =>
-      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+  ): Promise<{ month: string; items: Omit<PreviewRow, 'mistakeKeys'>[]; totalPoisha: string }> {
+    return mapHrErrors(async () => {
+      const mistakes = await this.monthMistakes(context.orgId, month);
+      return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
         const version = await repo.versionById(tx, context.orgId, versionId);
         if (version === undefined) {
           throw new HrError('HR_NOT_FOUND', 'No such bonus rule version.');
@@ -262,12 +267,18 @@ export class BonusRulesService implements OnModuleInit {
           context.orgId,
           month,
           parseBonusRule(version.definition),
-          await this.monthMistakes(tx, context.orgId, month),
+          mistakes,
         );
         const total = items.reduce((sum, item) => sum + BigInt(item.amountPoisha), 0n);
-        return { month, items, totalPoisha: total.toString() };
-      }),
-    );
+        // Which mistakes is for the award; the screen (and accounts, who read payroll) gets the
+        // count only.
+        return {
+          month,
+          items: items.map(({ mistakeKeys: _keys, ...item }) => item),
+          totalPoisha: total.toString(),
+        };
+      });
+    });
   }
 
   /** Every active employee target of the month on the rule's metric, evaluated. */
@@ -508,8 +519,15 @@ export class BonusRulesService implements OnModuleInit {
     skipped: { employeeId: string; employeeCode: string | null; amountPoisha: string }[];
     zeroedByMistakes: { employeeId: string; employeeCode: string | null; mistakes: number }[];
   }> {
-    return mapHrErrors(() =>
-      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+    return mapHrErrors(async () => {
+      // The month's confirmed mistakes first, outside the run's lock (a run's month never changes).
+      const month = await withOrg(
+        { orgId: context.orgId, userId: context.userId },
+        async (tx) => (await hrRepo.runById(tx, context.orgId, runId))?.month,
+      );
+      if (month === undefined) throw new HrError('PAYROLL_NOT_FOUND', 'No such payroll run.');
+      const mistakes = await this.monthMistakes(context.orgId, month);
+      return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
         const run = await hrRepo.runForUpdate(tx, context.orgId, runId);
         if (run === undefined) throw new HrError('PAYROLL_NOT_FOUND', 'No such payroll run.');
         if (run.status !== 'draft') {
@@ -524,7 +542,6 @@ export class BonusRulesService implements OnModuleInit {
         const skipped: { employeeId: string; employeeCode: string | null; amountPoisha: string }[] =
           [];
         let total = 0n;
-        const mistakes = await this.monthMistakes(tx, context.orgId, run.month);
         // A bonus its mistakes took to nothing: nothing to pay, but HR is told who and why.
         const zeroed: { employeeId: string; employeeCode: string | null; mistakes: number }[] = [];
         for (const version of await repo.approvedVersions(tx, context.orgId)) {
@@ -603,8 +620,8 @@ export class BonusRulesService implements OnModuleInit {
           request,
         });
         return { items: awards, totalPoisha: total.toString(), skipped, zeroedByMistakes: zeroed };
-      }),
-    );
+      });
+    });
   }
 
   // --- views ---------------------------------------------------------------------------
@@ -660,6 +677,6 @@ function awardView(row: repo.AwardRow): AwardView {
     amountPoisha: row.amount_poisha,
     mistakesApplied: row.mistakes_applied,
     mistakeDeductionPoisha: row.mistake_deduction_poisha,
-    mistakeKeys: row.mistake_keys,
+    mistakesCounted: row.mistake_keys.length,
   };
 }

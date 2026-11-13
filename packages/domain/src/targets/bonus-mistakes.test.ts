@@ -4,7 +4,7 @@ import { TargetError } from './errors.js';
 import { bonusRuleToJson, evaluateBonus, parseBonusRule } from './index.js';
 
 /**
- * M57 check 6's arithmetic (D-977): a bonus rule's `mistakes` block. Table-driven, as M20's
+ * M57 check 6's arithmetic (D-1001): a bonus rule's `mistakes` block. Table-driven, as M20's
  * evaluator tests are. A target of 100 orders, 120 achieved: tier one pays ৳2,000 flat, tier two
  * ৳50 for each of the 20 above target, ৳3,000 in all before mistakes.
  */

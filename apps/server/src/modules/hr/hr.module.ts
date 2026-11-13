@@ -60,7 +60,7 @@ import { StaffActivityModule } from '../staff-activity/staff-activity.module.js'
     FilesModule,
     OrdersModule,
     IamDirectoryModule,
-    // M57 (D-977): the confirmed mistakes a bonus rule's mistakes block may count.
+    // M57 (D-1001): the confirmed mistakes a bonus rule's mistakes block may count.
     StaffActivityModule,
   ],
   controllers: [HrController, PerformanceController],

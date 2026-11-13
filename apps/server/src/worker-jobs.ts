@@ -237,7 +237,7 @@ export async function registerWorkerJobs(deps: WorkerJobDependencies): Promise<v
     report,
   });
 
-  // M57: presence history past 400 days (D-981).
+  // M57: presence history past 400 days (D-1005).
   await registerTeamJobs({ jobs, history: context.get(PresenceHistoryService), report });
 
   // Every registered queue gets its dead-letter watcher, whether or not this

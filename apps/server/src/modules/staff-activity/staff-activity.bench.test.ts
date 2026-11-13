@@ -23,7 +23,7 @@ import { seedPendingOrder } from './staff-activity.testing.js';
  * the catalog bench: the routes need Nest's dependency injection, which needs the decorator
  * metadata only the test build emits.
  *
- * The month (D-983): 40 sales agents and 20 at the hub; 1,500 orders a day (45,000), each created
+ * The month (D-1007): 40 sales agents and 20 at the hub; 1,500 orders a day (45,000), each created
  * and confirmed with one or two call attempts, 5 % with a call-back and 4 % cancelled; 3,000
  * conversations with 60 messages each (180,000); 1,500 Envo calls a day (45,000); 1,200 packings
  * a day (36,000) with three scans each, a lot closed and a handover scan; and each person's

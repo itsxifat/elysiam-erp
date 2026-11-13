@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { NO_MISTAKE_FACTS, type MistakeFacts } from './facts.js';
 import {
   DEFAULT_STAFF_ACTIVITY_SETTINGS,
+  applicableReviews,
   detectMistakes,
   mistakeCounts,
   mistakeCountsForPay,
@@ -211,6 +212,36 @@ describe('detectMistakes: one table per rule (check 3)', () => {
     if (count === 1) expect(mistakes[0]?.userId).toBe('agent');
   });
 
+  it('a reassigned order: the call-back is still whoever promised it, confirmed by another', () => {
+    // Agent A promised a call at 14:00; the order was handed to B, who called at 15:00 and
+    // confirmed with no further attempt of their own: the missed call-back is A's, and B's
+    // confirmation (after A's attempt) is no "confirmed without a call".
+    const mistakes = run({
+      callBacks: [
+        {
+          attemptId: 'a1',
+          orderId: 'o1',
+          orderNo: 'ELY-1',
+          setBy: 'agent-a',
+          callBackAt: dhaka('14:00'),
+          nextAttemptAt: dhaka('15:00'),
+          settledAt: dhaka('15:05'),
+        },
+      ],
+      confirmations: [
+        {
+          orderId: 'o1',
+          orderNo: 'ELY-1',
+          confirmedBy: 'agent-b',
+          confirmedAt: dhaka('15:05'),
+          attemptsBeforeConfirm: 2,
+          channel: 'facebook',
+        },
+      ],
+    });
+    expect(summary(mistakes)).toEqual([['call_back_missed', 'agent-a', 'call_back_missed:a1']]);
+  });
+
   it('a call-back not yet due is no mistake', () => {
     const mistakes = run(
       {
@@ -376,5 +407,50 @@ describe('reviews', () => {
     expect(mistakeCountsForPay(undefined)).toBe(false);
     expect(mistakeCountsForPay(review('confirmed'))).toBe(true);
     expect(mistakeCountsForPay(review('dismissed'))).toBe(false);
+  });
+});
+
+describe('the ledger audit’s cases', () => {
+  it('a review answers only for the person it was made against (D-1017)', () => {
+    const review = (userId: string) => ({ userId, status: 'confirmed' as const });
+    const reviews = new Map([
+      ['k1', review('agent-a')],
+      ['k2', review('agent-a')],
+    ]);
+    const applied = applicableReviews(
+      [
+        { key: 'k1', userId: 'agent-a' },
+        // The conversation was handed to B: the same key is now B's, the review is not.
+        { key: 'k2', userId: 'agent-b' },
+      ],
+      reviews,
+    );
+    expect([...applied.keys()]).toEqual(['k1']);
+  });
+
+  it('a wrong_item return is the packer’s before it came back, not a re-pack after', () => {
+    const [mistake] = run({
+      returns: [
+        {
+          returnId: 'r1',
+          orderId: 'o1',
+          orderNo: 'ELY-1',
+          reasonCode: 'wrong_item',
+          at: dhaka('12:00'),
+          confirmedBy: 'agent',
+          reachedBeforeConfirm: 1,
+        },
+      ],
+      packers: [
+        {
+          orderId: 'o1',
+          sessionId: 'p1',
+          completedBy: 'first-packer',
+          completedAt: dhaka('09:30'),
+        },
+        { orderId: 'o1', sessionId: 'p2', completedBy: 're-packer', completedAt: dhaka('15:00') },
+      ],
+    });
+    expect(mistake).toMatchObject({ kind: 'wrong_item_shipped', userId: 'first-packer' });
   });
 });

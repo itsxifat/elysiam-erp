@@ -13,11 +13,11 @@ import { StaffActivityController } from './staff-activity.controller.js';
 import { StaffActivityService } from './staff-activity.service.js';
 
 /**
- * Staff activity (M57, D-976 to D-982): what each person did, how long, and their mistakes.
+ * Staff activity (M57, D-1000 to D-1006): what each person did, how long, and their mistakes.
  *
  * It reads orders, the inbox, telephony, packing, the courier's returns, presence and people
- * only through their APIs (invariant 12, D-982), and none of them imports it. HR imports it for
- * `STAFF_ACTIVITY_API`, the confirmed mistakes a bonus rule may count (D-977).
+ * only through their APIs (invariant 12, D-1006), and none of them imports it. HR imports it for
+ * `STAFF_ACTIVITY_API`, the confirmed mistakes a bonus rule may count (D-1001).
  */
 @Module({
   imports: [

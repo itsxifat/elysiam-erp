@@ -1542,7 +1542,7 @@ The owner's request of 2026-11-09 and 2026-11-10 (plan: `docs/plans/M54.md`; D-9
 
 ## M57: Staff activity and mistakes
 
-The owner's request of 2026-11-10 (plan: `docs/plans/M57.md`; D-976 to D-990). Built ahead of M54b, M55 and M56. Depends on: M20, M41, M42, M46, M47, M51.
+The owner's request of 2026-11-10 (plan: `docs/plans/M57.md`; D-1000 to D-1022). Built ahead of M54b, M55 and M56. Depends on: M20, M41, M42, M46, M47, M51.
 
 **Build**
 
@@ -1555,7 +1555,7 @@ The owner's request of 2026-11-10 (plan: `docs/plans/M57.md`; D-976 to D-990). B
 **Acceptance checks**
 
 1. On seeded activity across every desk, each team-table figure equals a direct SQL query on the source tables.
-2. Presence property tests: spans never overlap; active + idle + paused + offline equals the period; a heartbeat gap beyond the away threshold ends a span. A heartbeat stream with idle, a pause and a gap gives the expected hours on real Postgres.
+2. Presence property tests: spans never overlap; active + idle + offline equals the period, and paused time is part of online (D-1005); a heartbeat gap beyond the away threshold ends a span. A heartbeat stream with idle, a pause and a gap gives the expected hours on real Postgres.
 3. Every mistake rule passes table-driven tests, including reassigned orders and handed-over conversations; each detected mistake links to its evidence; a dismissed mistake leaves the counts and keeps its review and audit row.
 4. A staff member reading another person's page, timeline or mistakes is refused (404, the scope's answer, no oracle) and the team table with 403; the route matrix covers every route; a response sweep finds no full phone number, message body or cost field; another brand sees nothing (RLS on every new table).
 5. `pnpm bench staff-activity` p95 ≤ 1.5 s for 60 people × 31 days at §29's sizes.

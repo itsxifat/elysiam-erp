@@ -776,7 +776,7 @@ export interface OrdersApi {
     range: { readonly from: string; readonly to: string },
   ): Promise<readonly AgentDayResult[]>;
 
-  // --- M57: staff activity (D-982) -------------------------------------------------------
+  // --- M57: staff activity (D-1006) -------------------------------------------------------
 
   /** Each person's order-desk counts for `[from, to)`, by user id (people with none absent). */
   staffCounts(

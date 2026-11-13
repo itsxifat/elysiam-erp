@@ -54,7 +54,7 @@ const auditable = (request: FastifyRequest): AuditableRequest =>
   request as unknown as AuditableRequest;
 
 /**
- * Staff activity over HTTP (M57, D-976 to D-982). `read StaffActivity`: org_admin and hr across
+ * Staff activity over HTTP (M57, D-1000 to D-1006). `read StaffActivity`: org_admin and hr across
  * the brand (the team table, anyone's page, timeline and mistakes), everyone else at a desk
  * `own` (their page with its comparison table, their timeline and mistakes). `update
  * StaffActivity` (org_admin): a mistake's review and the brand's thresholds and switches.
@@ -81,7 +81,7 @@ export class StaffActivityController {
   ) {
     const input = parse(staffTeamQuerySchema, query ?? {});
     const file = await mapStaffActivityErrors(() =>
-      this.staff.teamCsv(requireContext(request), request, input),
+      this.staff.teamCsv(requireContext(request), auditable(request), input),
     );
     await reply
       .header('content-type', 'text/csv; charset=utf-8')

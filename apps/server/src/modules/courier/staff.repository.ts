@@ -2,7 +2,7 @@ import type { Tx } from '@elysium/db';
 import { sql } from 'drizzle-orm';
 
 /**
- * The courier module's half of staff activity (M57, D-982): returned parcels each person
+ * The courier module's half of staff activity (M57, D-1006): returned parcels each person
  * received (at the return station, M51, or the counter), with their pieces. Only gathering.
  */
 

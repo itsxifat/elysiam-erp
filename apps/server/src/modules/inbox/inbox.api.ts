@@ -57,7 +57,7 @@ export interface InboxApi {
     acknowledged: boolean,
   ): Promise<ConversationCallTarget>;
 
-  // --- M57: staff activity (D-982) -------------------------------------------------------
+  // --- M57: staff activity (D-1006) -------------------------------------------------------
 
   /**
    * The inbox's part of staff activity for `[from, to)`, read in one pass (M57's budget): each

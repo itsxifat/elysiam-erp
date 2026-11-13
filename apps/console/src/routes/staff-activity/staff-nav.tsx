@@ -12,7 +12,7 @@ export const DESKS: readonly Desk[] = ['orders', 'inbox', 'calls', 'packing', 'r
 import { useStaffT } from './messages.js';
 import type { StaffSearch } from './routes.js';
 
-/** The tabs of a supervisor's section (D-976): the team, the mistakes, and org_admin's settings. */
+/** The tabs of a supervisor's section (D-1000): the team, the mistakes, and org_admin's settings. */
 export function StaffNav() {
   const t = useStaffT();
   const ability = useAbility();

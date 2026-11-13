@@ -2,7 +2,7 @@ import type { Tx } from '@elysium/db';
 import { sql } from 'drizzle-orm';
 
 /**
- * Packing's half of staff activity (M57, D-982): the packing and return stations, lots, the
+ * Packing's half of staff activity (M57, D-1006): the packing and return stations, lots, the
  * courier handover and the label printers, by the person on each row; the scans and sessions a
  * mistake rule may read; one person's hub timeline. Only gathering.
  *

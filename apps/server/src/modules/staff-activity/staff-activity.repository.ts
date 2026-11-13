@@ -8,7 +8,7 @@ import { sql } from 'drizzle-orm';
 
 /**
  * The staff-activity module's own SQL (M57): a brand's settings and the reviews of mistakes.
- * Everything else it shows arrives through the other modules' APIs (D-982).
+ * Everything else it shows arrives through the other modules' APIs (D-1006).
  */
 
 interface SettingsRow extends Record<string, unknown> {

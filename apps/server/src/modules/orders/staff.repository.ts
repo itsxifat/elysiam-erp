@@ -2,7 +2,7 @@ import type { Tx } from '@elysium/db';
 import { sql } from 'drizzle-orm';
 
 /**
- * The orders module's half of staff activity (M57, D-982): who did what at the order desk in a
+ * The orders module's half of staff activity (M57, D-1006): who did what at the order desk in a
  * period, the candidate rows the mistake rules decide on, and one person's desk timeline.
  *
  * Only gathering. Every count is by the person on the row (`order_events.actor_user_id`,
@@ -222,6 +222,8 @@ export async function uncalledConfirmations(
         select 1 from sales.call_attempts a
         where a.org_id = o.org_id and a.order_id = o.id and a.called_at <= o.confirmed_at
       )
+      -- A replacement or an exchange (M50) carries the verification of the order it replaces.
+      and o.replaces_order_id is null
   `);
   return [...rows];
 }
@@ -251,6 +253,11 @@ export async function cancelsAfterConfirm(
       and e.occurred_at >= ${iso(period.from)}::timestamptz
       and e.occurred_at < ${iso(period.to)}::timestamptz
       and o.confirmed_by is not null
+      -- Replaced (M50): the customer changed the order, nobody let a bad one through.
+      and not exists (
+        select 1 from sales.orders r
+        where r.org_id = o.org_id and r.replaces_order_id = o.id
+      )
   `);
   return [...rows];
 }

@@ -318,7 +318,7 @@ export const NAVIGATION: readonly NavSection[] = [
         required: { action: 'read', subject: 'Target' },
       },
       /*
-       * M57 (D-976). `read StaffActivity`, which every desk role holds for their own: a
+       * M57 (D-1000). `read StaffActivity`, which every desk role holds for their own: a
        * supervisor's entry opens the team table, everyone else's their own page with their
        * desk's comparison.
        */

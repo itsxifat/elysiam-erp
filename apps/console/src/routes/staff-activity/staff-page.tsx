@@ -9,7 +9,7 @@ import { periodOf, PeriodBar, StaffNav } from './staff-nav.js';
 import { TeamTable } from './team-table.js';
 
 /**
- * `/staff-activity` (M57, D-976): a supervisor's team table, or for everyone else at a desk their
+ * `/staff-activity` (M57, D-1000): a supervisor's team table, or for everyone else at a desk their
  * own page with their desk's comparison.
  */
 export function StaffActivityPage() {

@@ -60,7 +60,7 @@ const gatewayProvider: Provider = {
     CallerPanelService,
     TelephonyWebhookService,
     TelephonySyncService,
-    // M57 (D-982): staff activity reads calls through it.
+    // M57 (D-1006): staff activity reads calls through it.
     { provide: TELEPHONY_API, useClass: TelephonyApiService },
   ],
   exports: [TelephonyWebhookService, TelephonySyncService, ENVO_GATEWAY, TELEPHONY_API],

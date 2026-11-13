@@ -45,7 +45,7 @@ export interface CourierApi {
     input: ReceiveReturnInput,
   ): Promise<{ readonly receiptId: string; readonly orderStatus: string }>;
 
-  /** M57 (D-982): returned parcels each person received in `[from, to)`, by user id. */
+  /** M57 (D-1006): returned parcels each person received in `[from, to)`, by user id. */
   staffCounts(
     tx: Tx,
     orgId: string,

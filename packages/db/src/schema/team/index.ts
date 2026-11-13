@@ -106,7 +106,7 @@ export const deskProfiles = team.table(
 );
 
 /**
- * Presence history (M57, D-981): the heartbeat folded into spans by `spanStep` in
+ * Presence history (M57, D-1005): the heartbeat folded into spans by `spanStep` in
  * `@elysium/domain/staff-activity`, so a person's hours in the ERP can be told for any past day.
  *
  * Written only by the team module's heartbeat and pause, in the transaction that locks the

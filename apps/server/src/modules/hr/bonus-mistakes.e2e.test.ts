@@ -15,7 +15,7 @@ import { seedEmployee, seedStructure } from './hr.testing.js';
 import { TargetsService } from './targets.service.js';
 
 /**
- * M57 check 6 on real PostgreSQL (D-977): a bonus rule's `mistakes` block in a payroll run.
+ * M57 check 6 on real PostgreSQL (D-1001): a bonus rule's `mistakes` block in a payroll run.
  *
  * Asha confirms 12 orders in August 2026 against a target of 10 (120%): the rule pays ৳2,000 at
  * 100% and ৳50 for each order above target from 120%, ৳2,100. She also let three promised
@@ -45,7 +45,22 @@ interface Award {
   amountPoisha: string;
   mistakesApplied: boolean;
   mistakeDeductionPoisha: string;
-  mistakeKeys: string[];
+  /** How many; which ones stay with the award in the database (accounts reads payroll too). */
+  mistakesCounted: number;
+}
+
+/** The mistakes kept with the run's award of this amount, as the database holds them. */
+async function frozenKeys(amountPoisha: string): Promise<string[]> {
+  return withSystem(
+    async (tx) => {
+      const rows = await tx.execute<{ keys: string[] }>(sql`
+        select mistake_keys as keys from hr.bonus_awards
+        where org_id = ${ORG_A} and run_id = ${runId} and amount_poisha = ${amountPoisha}::bigint
+      `);
+      return rows[0]?.keys ?? [];
+    },
+    { orgId: ORG_A },
+  );
 }
 
 async function setSwitch(on: boolean): Promise<void> {
@@ -217,7 +232,7 @@ describe('check 6: confirmed mistakes in a payroll run', () => {
         amountPoisha: '210000',
         mistakesApplied: false,
         mistakeDeductionPoisha: '0',
-        mistakeKeys: [],
+        mistakesCounted: 0,
       }),
     ]);
   });
@@ -227,7 +242,12 @@ describe('check 6: confirmed mistakes in a payroll run', () => {
     // Unreviewed: nothing comes off yet.
     expect((await apply()).items[0]?.amountPoisha).toBe('210000');
 
+    // One confirmed: exactly ৳500 off, under the cap.
     await review(callBacks[0] ?? '', 'confirmed');
+    expect((await apply()).items[0]).toMatchObject({
+      amountPoisha: '160000',
+      mistakeDeductionPoisha: '50000',
+    });
     await review(callBacks[1] ?? '', 'confirmed');
     await review(callBacks[2] ?? '', 'dismissed');
     const applied = await apply();
@@ -237,7 +257,8 @@ describe('check 6: confirmed mistakes in a payroll run', () => {
       mistakesApplied: true,
       mistakeDeductionPoisha: '100000',
     });
-    expect([...(award?.mistakeKeys ?? [])].sort()).toEqual([callBacks[0], callBacks[1]].sort());
+    expect(award?.mistakesCounted).toBe(2);
+    expect([...(await frozenKeys('110000'))].sort()).toEqual([callBacks[0], callBacks[1]].sort());
 
     // The payslip carries the reduced bonus.
     const preview = body<{ payslips: { employeeId: string; bonusPoisha: string }[] }>(
@@ -290,5 +311,42 @@ describe('check 6: confirmed mistakes in a payroll run', () => {
     expect(applied.items.map((item) => item.amountPoisha).sort()).toEqual(['210000', '210000']);
     expect(applied.items.every((item) => !item.mistakesApplied)).toBe(true);
     expect(applied.zeroedByMistakes).toEqual([]);
+  });
+
+  it('once the run is approved, a review changed afterwards moves nothing', async () => {
+    await setSwitch(true);
+    const applied = await apply();
+    const before = applied.items.find((item) => item.amountPoisha !== '210000');
+    expect(before).toMatchObject({ amountPoisha: '110000', mistakeDeductionPoisha: '100000' });
+    expect(before?.mistakesCounted).toBe(3);
+    const keysBefore = await frozenKeys('110000');
+    expect(keysBefore).toHaveLength(3);
+
+    const submitted = await hr.client.request('POST', `/v1/hr/payroll/runs/${runId}/submit`, {
+      body: { reason: 'August 2026 payroll' },
+    });
+    expect(submitted.statusCode, submitted.body).toBe(201);
+    const approvalId = body<{ approvalId: string }>(submitted).approvalId;
+    const decided = await secondHr.client.request('POST', `/v1/approvals/${approvalId}/decide`, {
+      body: { decision: 'approved' },
+    });
+    expect(decided.statusCode, decided.body).toBe(201);
+
+    // An org admin changes their mind about two of the three mistakes after approval.
+    await review(callBacks[0] ?? '', 'dismissed');
+    await review(callBacks[1] ?? '', 'dismissed');
+
+    const awards = body<{ items: Award[] }>(
+      await hr.client.request('GET', `/v1/hr/payroll/runs/${runId}/bonuses`),
+    ).items;
+    const after = awards.find((item) => item.mistakesApplied && item.amountPoisha !== '0');
+    expect(after).toMatchObject({ amountPoisha: '110000', mistakeDeductionPoisha: '100000' });
+    expect(after?.mistakesCounted).toBe(3);
+    expect([...(await frozenKeys('110000'))].sort()).toEqual([...keysBefore].sort());
+
+    // And the run can no longer have its bonuses applied again.
+    const again = await hr.client.request('POST', `/v1/hr/payroll/runs/${runId}/bonuses`);
+    expect(again.statusCode).toBe(409);
+    expect(again.body).toContain('PAYROLL_RUN_FROZEN');
   });
 });

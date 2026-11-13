@@ -209,6 +209,21 @@ async function create(): Promise<void> {
             values (${orgId}, ${order.id}, null, 'pending', 'create', ${agentId}, current_date,
                     now() - interval '2 hours')
           `);
+          // Most of them confirmed after the call.
+          if (index < orders - 1) {
+            await tx.execute(sql`
+              update sales.orders set confirmed_by = ${agentId},
+                     confirmed_at = now() - interval '90 minutes'
+              where org_id = ${orgId} and id = ${order.id}
+            `);
+            await tx.execute(sql`
+              insert into sales.order_events
+                (org_id, order_id, from_status, to_status, trigger, actor_user_id,
+                 business_date, occurred_at)
+              values (${orgId}, ${order.id}, 'pending', 'confirmed', 'confirm', ${agentId},
+                      current_date, now() - interval '90 minutes')
+            `);
+          }
         },
         { orgId },
       );

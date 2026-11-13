@@ -175,7 +175,7 @@ export interface PresenceSpanRow extends Record<string, unknown> {
 }
 
 /**
- * A person's latest presence span (M57, D-981). Read inside the transaction that holds the
+ * A person's latest presence span (M57, D-1005). Read inside the transaction that holds the
  * person's `team.presence` row locked, so no other report of theirs runs between this read and
  * the write that follows it.
  */
@@ -247,7 +247,7 @@ export async function spansBetween(
   return [...rows];
 }
 
-/** The purge (D-981): spans that ended more than 400 days ago. Returns how many went. */
+/** The purge (D-1005): spans that ended more than 400 days ago. Returns how many went. */
 export async function purgeSpans(tx: Tx, orgId: string, before: Date): Promise<number> {
   const rows = await tx.execute<{ id: string }>(sql`
     delete from team.presence_spans

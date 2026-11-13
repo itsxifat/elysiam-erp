@@ -18,7 +18,7 @@ import type { PresenceSpan, PresenceTotals } from './presence.js';
 
 /**
  * Each person's figures for a period, the team's medians, and the comparison table staff see
- * (M57, D-976). Counts arrive from the modules; this only adds them up and compares.
+ * (M57, D-1000). Counts arrive from the modules; this only adds them up and compares.
  */
 
 export interface PersonFigures {
@@ -31,7 +31,7 @@ export interface PersonFigures {
   readonly returns: ReturnCounts;
   /** The actions a mistake rate is measured against (see `actionsOf`). */
   readonly actions: number;
-  /** Mistakes that count (unreviewed and confirmed, D-978). */
+  /** Mistakes that count (unreviewed and confirmed, D-1002). */
   readonly mistakes: number;
   /** Mistakes per 100 actions, in tenths (12 is 1.2 per 100); null with no actions. */
   readonly mistakeRateTenths: number | null;
@@ -230,7 +230,7 @@ export interface ComparisonRow {
 }
 
 /**
- * The comparison table (D-976): the people who share the viewer's main desk, headline figures
+ * The comparison table (D-1000): the people who share the viewer's main desk, headline figures
  * and ranks only. With names hidden, colleagues are numbered by their place in active time (so
  * the numbering follows the table, not the alphabet) and carry no id.
  */
@@ -248,10 +248,11 @@ export function comparison(input: {
 }): { readonly desk: StaffDesk | null; readonly rows: ComparisonRow[] } {
   const viewer = input.people.find((person) => person.userId === input.viewerId);
   const desk = input.desk ?? viewer?.desks[0] ?? input.fallbackDesk;
+  // No desk (a role with none, nothing done yet): the viewer alone, never the whole brand.
   const peers = input.people.filter(
     (person) =>
       person.userId === input.viewerId ||
-      (worked(person) && (desk === null || person.desks.includes(desk))),
+      (desk !== null && worked(person) && person.desks.includes(desk)),
   );
   const rankOf = ranks(peers);
   const ordered = [...peers].sort(

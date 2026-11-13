@@ -106,7 +106,7 @@ export interface BonusPreview {
     readonly pctBps: number;
     readonly amountPoisha: string;
     readonly capped: boolean;
-    /** M57 (D-977): what confirmed mistakes took off, and how many. */
+    /** M57 (D-1001): what confirmed mistakes took off, and how many. */
     readonly mistakeDeductionPoisha: string;
     readonly mistakesCounted: number;
   }[];
@@ -123,9 +123,9 @@ export interface BonusAward {
   readonly achieved: string;
   readonly pctBps: number;
   readonly amountPoisha: string;
-  /** M57 (D-977): fixed with the award when it was applied. */
+  /** M57 (D-1001): fixed with the award when it was applied. */
   readonly mistakeDeductionPoisha: string;
-  readonly mistakeKeys: readonly string[];
+  readonly mistakesCounted: number;
 }
 
 function query(params: Record<string, string | undefined>): string {

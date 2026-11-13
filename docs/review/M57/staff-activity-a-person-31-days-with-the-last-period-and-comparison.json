@@ -2,21 +2,21 @@
   "name": "staff activity: a person, 31 days, with the last period and comparison",
   "warmup": 2,
   "samples": 10,
-  "min": 1883.5935830000017,
-  "p50": 1923.8498749999999,
-  "p95": 1984.4539170000062,
-  "p99": 1984.4539170000062,
-  "max": 1984.4539170000062,
-  "mean": 1919.7713207999993,
+  "min": 1921.1316660000011,
+  "p50": 1991.843249999998,
+  "p95": 2045.5973340000055,
+  "p99": 2045.5973340000055,
+  "max": 2045.5973340000055,
+  "mean": 1994.0248167999991,
   "budgetMs": null,
   "withinBudget": null,
   "environment": {
-    "commit": "f7e36176",
+    "commit": "2f6d6bfe",
     "node": "v24.22.1",
     "platform": "darwin arm64",
     "cpu": "Apple M4",
     "cores": 10,
     "memoryGb": 16,
-    "at": "2026-11-10T06:50:04.628Z"
+    "at": "2026-11-13T05:45:23.155Z"
   }
 }

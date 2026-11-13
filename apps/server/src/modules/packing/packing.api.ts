@@ -16,7 +16,7 @@ import * as staff from './staff.repository.js';
 /**
  * What another module may ask packing (invariant 12; M35b, D-554): the identity module, having
  * checked a person's password and second factor, asks for a scanner device for them. M57
- * (D-982): the staff-activity module reads the hub's work, by person, through it.
+ * (D-1006): the staff-activity module reads the hub's work, by person, through it.
  */
 export interface PackingApi {
   /** A new scanner device for this person in this brand; the token, shown once. */
@@ -151,12 +151,12 @@ export class PackingApiService implements PackingApi {
       at: new Date(row.at),
       desk: row.kind === 'packing.return_closed' ? ('returns' as const) : ('packing' as const),
       kind: row.kind,
+      // The order's page, where its packing video and its scans are (M38b): a session has no
+      // page of its own.
       ref:
-        row.session_id !== null && row.kind !== 'packing.lot_closed'
-          ? { type: 'packing_session' as const, id: row.session_id, label: row.order_no }
-          : row.order_id !== null
-            ? { type: 'order' as const, id: row.order_id, label: row.order_no }
-            : null,
+        row.order_id === null
+          ? null
+          : { type: 'order' as const, id: row.order_id, label: row.order_no },
       detail: {
         ...(row.pieces === null ? {} : { pieces: row.pieces }),
         ...(row.lot_no === null ? {} : { lot: row.lot_no }),

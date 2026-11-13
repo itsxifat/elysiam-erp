@@ -39,7 +39,7 @@ import { isCountMetric, isTargetMetric, pctBps, type TargetMetric } from './prog
  * Amounts are integer poisha (invariant 1), as JSON integers or digit strings; the one
  * share is rounded by `percentOf`, the money module's single rounding rule.
  *
- * ## Mistakes (M57, D-977)
+ * ## Mistakes (M57, D-1001)
  *
  * An optional `mistakes` block takes an amount off the bonus for each of the person's
  * **confirmed** mistakes of the named kinds in the month:
@@ -64,7 +64,7 @@ export interface BonusRule {
   readonly metric: TargetMetric;
   readonly tiers: readonly BonusTier[];
   readonly capPoisha: Poisha | null;
-  /** M57 (D-977): what each confirmed mistake takes off, or null for a rule without the block. */
+  /** M57 (D-1001): what each confirmed mistake takes off, or null for a rule without the block. */
   readonly mistakes: BonusMistakes | null;
 }
 
@@ -252,7 +252,7 @@ export interface BonusEvaluation {
   readonly capped: boolean;
   /** The bonus before mistakes (after the cap). */
   readonly beforeMistakesPoisha: Poisha;
-  /** What the confirmed mistakes took off (D-977); zero with no block or the switch off. */
+  /** What the confirmed mistakes took off (D-1001); zero with no block or the switch off. */
   readonly mistakeDeductionPoisha: Poisha;
   /** The mistakes counted against this rule: those of its kinds. */
   readonly mistakesCounted: number;
@@ -268,7 +268,7 @@ export function evaluateBonus(
   rule: BonusRule,
   result: { readonly targetValue: bigint; readonly achieved: bigint },
   /**
-   * The person's confirmed mistakes in the month, by kind (D-977), when the brand's switch is on;
+   * The person's confirmed mistakes in the month, by kind (D-1001), when the brand's switch is on;
    * undefined when it is off, and the rule's block is then ignored.
    */
   mistakes?: Readonly<Partial<Record<MistakeKind, number>>>,

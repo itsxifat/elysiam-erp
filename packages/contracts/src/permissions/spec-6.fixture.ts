@@ -472,7 +472,7 @@ export const SPEC_6_GRANTS: readonly string[] = [
   'branch_manager|update|PhoneCall|org',
   'sales|read|PhoneCall|own',
   'sales|create|PhoneCall|own',
-  // M57 (D-976): staff activity: every person for org_admin (who reviews and sets) and hr; their
+  // M57 (D-1000): staff activity: every person for org_admin (who reviews and sets) and hr; their
   // own page and their desk's comparison table for everyone else at a desk.
   'org_admin|read|StaffActivity|org',
   'org_admin|update|StaffActivity|org',

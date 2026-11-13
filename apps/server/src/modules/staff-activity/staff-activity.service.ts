@@ -13,6 +13,7 @@ import { presenceState } from '@elysium/domain/assignment';
 import { addDays, businessDate, daysBetween, toIsoDate, type IsoDate } from '@elysium/domain';
 import {
   activeHeatmap,
+  applicableReviews,
   comparison,
   detectMistakes,
   dhakaDayStart,
@@ -55,14 +56,14 @@ import { StaffActivityError } from './staff-activity.errors.js';
 import * as repo from './staff-activity.repository.js';
 
 /**
- * Staff activity (M57, D-976 to D-982): the team table, a person's page with their comparison
+ * Staff activity (M57, D-1000 to D-1006): the team table, a person's page with their comparison
  * table, their timeline, the mistakes and their reviews, and a brand's settings.
  *
- * Every figure is read from the owning module through its API at the moment of asking (D-978,
- * D-982); nothing here is a second copy. A period is Asia/Dhaka calendar dates `from` to `to`,
+ * Every figure is read from the owning module through its API at the moment of asking (D-1002,
+ * D-1006); nothing here is a second copy. A period is Asia/Dhaka calendar dates `from` to `to`,
  * both included: `[start of from, start of the day after to)` on the instant.
  *
- * ## Who sees what (D-976)
+ * ## Who sees what (D-1000)
  *
  * `read StaffActivity` at `org` (org_admin, hr) sees everyone. Everyone else holds it at `own`:
  * their own page and timeline and mistakes, and the comparison table, which is built from an
@@ -247,13 +248,15 @@ export class StaffActivityService {
       spans: collected.spans,
       now,
     }).filter((mistake) => mistake.at >= period.from && mistake.at < period.to);
-    const reviews = await this.read(orgId, userId, (tx) =>
+    const stored = await this.read(orgId, userId, (tx) =>
       repo.reviewsOf(
         tx,
         orgId,
         mistakes.map((mistake) => mistake.key),
       ),
     );
+    // A review answers only for the person it was made against (D-1017).
+    const reviews = applicableReviews(mistakes, stored);
     return { mistakes, reviews, settings, members: collected.members, now };
   }
 
@@ -272,14 +275,16 @@ export class StaffActivityService {
       ...c.returnCounts.keys(),
       ...mistakes.map((mistake) => mistake.userId),
     ];
-    const { reviews, people } = await this.read(orgId, userId, async (tx) => ({
-      reviews: await repo.reviewsOf(
+    const { stored, people } = await this.read(orgId, userId, async (tx) => ({
+      stored: await repo.reviewsOf(
         tx,
         orgId,
         mistakes.map((mistake) => mistake.key),
       ),
       people: await this.peopleOf(tx, orgId, c.members, named),
     }));
+    // A review answers only for the person it was made against (D-1017).
+    const reviews = applicableReviews(mistakes, stored);
 
     const counting = new Map<string, number>();
     for (const mistake of mistakes) {
@@ -371,8 +376,27 @@ export class StaffActivityService {
     }
   }
 
-  async teamCsv(context: ActiveContext, request: object, query: StaffTeamQuery) {
+  async teamCsv(context: ActiveContext, request: AuditableRequest, query: StaffTeamQuery) {
     const table = await this.teamTable(context, request, query);
+    // Every person's hours and mistakes by name leave the ERP: audited, as other exports are.
+    await withOrg({ orgId: context.orgId, userId: context.userId }, (tx) =>
+      this.audit.record(tx, {
+        orgId: context.orgId,
+        actorUserId: context.userId,
+        operation: 'create',
+        action: 'staff_activity.exported',
+        entityType: 'staff_activity_export',
+        entityId: `${query.from}:${query.to}:${query.desk ?? 'all'}`,
+        after: {
+          from: query.from,
+          to: query.to,
+          desk: query.desk ?? null,
+          rows: table.people.length,
+        },
+        requestId: context.requestId,
+        request,
+      }),
+    );
     const columns: TabularColumn[] = [
       { header: 'Name', kind: 'text' },
       { header: 'Online (h)', kind: 'number' },
@@ -485,7 +509,8 @@ export class StaffActivityService {
       // A supervisor reading someone's page sees the names; staff by the brand's setting.
       showNames: everyone || gathered.settings.showColleagueNames,
       revealIds: everyone,
-      desk: query.desk ?? null,
+      // Staff compare on their own desk, whatever the address asks for (D-1000).
+      desk: everyone ? (query.desk ?? null) : null,
       fallbackDesk: roleDesk(person.roles),
     });
 
@@ -505,7 +530,7 @@ export class StaffActivityService {
         live === null
           ? null
           : { state: live.state, paused: live.paused, available: live.available },
-      // Only a supervisor learns whose a row is; staff only their own (D-976).
+      // Only a supervisor learns whose a row is; staff only their own (D-1000).
       comparison: compared,
       mistakes: { total: mine.length, byKind: countByKind(mine) },
     };
@@ -648,6 +673,12 @@ export class StaffActivityService {
         'That mistake is not in this period any more.',
       );
     }
+    if (mistake.userId === context.userId) {
+      throw new StaffActivityError(
+        'STAFF_ACTIVITY_OWN_MISTAKE',
+        'Another org admin reviews your own mistakes.',
+      );
+    }
     return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
       const before = await repo.reviewFor(tx, context.orgId, mistake.key);
       const note =
@@ -727,15 +758,14 @@ export class StaffActivityService {
     });
   }
 
-  // --- for HR (D-977) --------------------------------------------------------------------
+  // --- for HR (D-1001) --------------------------------------------------------------------
 
   /**
    * The mistakes an org admin confirmed in a period, per person, by kind: what a bonus rule's
-   * `mistakes` block may take off (D-977). Unreviewed and dismissed ones never count for pay.
+   * `mistakes` block may take off (D-1001). Unreviewed and dismissed ones never count for pay.
    * Also says whether the brand's switch is on.
    */
   async confirmedMistakes(
-    tx: Tx,
     orgId: string,
     range: { readonly from: string; readonly to: string },
   ): Promise<{
@@ -745,15 +775,13 @@ export class StaffActivityService {
       readonly { readonly key: string; readonly kind: string }[]
     >;
   }> {
-    const settings = await repo.settingsOrDefaults(tx, orgId);
+    const actor = 'system:staff-activity';
+    const settings = await this.read(orgId, actor, (tx) => repo.settingsOrDefaults(tx, orgId));
     if (!settings.mistakesReduceBonuses) return { enabled: false, byUser: new Map() };
-    // The facts in transactions of their own; the reviews, which decide pay, in the caller's.
-    const period = periodOf(range.from, range.to);
-    const { mistakes } = await this.mistakesIn(orgId, 'system:staff-activity', period);
-    const reviews = await repo.reviewsOf(
-      tx,
+    const { mistakes, reviews } = await this.mistakesIn(
       orgId,
-      mistakes.map((mistake) => mistake.key),
+      actor,
+      periodOf(range.from, range.to),
     );
     const byUser = new Map<string, { key: string; kind: string }[]>();
     for (const mistake of mistakes) {

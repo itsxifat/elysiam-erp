@@ -2,7 +2,7 @@ import type { Tx } from '@elysium/db';
 import { sql } from 'drizzle-orm';
 
 /**
- * Telephony's half of staff activity (M57, D-982): each person's Envo calls, talk time and
+ * Telephony's half of staff activity (M57, D-1006): each person's Envo calls, talk time and
  * wrap-ups, the missed calls and late wrap-ups a rule may count, and one person's calls for the
  * timeline. Only gathering. No phone number leaves this file.
  *

@@ -160,6 +160,20 @@ describe('the comparison table (check 7)', () => {
     expect(rows).toHaveLength(3);
   });
 
+  it('with no desk at all, the viewer sees only their own row, never the brand', () => {
+    const fresh = personFigures({ userId: 'new', presence: online(0), mistakes: 0 });
+    const { desk, rows } = comparison({
+      people: [...people, fresh],
+      names,
+      viewerId: 'new',
+      showNames: true,
+      desk: null,
+      fallbackDesk: roleDesk(['marketing']),
+    });
+    expect(desk).toBeNull();
+    expect(rows.map((row) => row.userId)).toEqual(['new']);
+  });
+
   it('a viewer with nothing yet is compared on their role’s desk', () => {
     const fresh = personFigures({ userId: 'new', presence: online(0), mistakes: 0 });
     const { desk, rows } = comparison({

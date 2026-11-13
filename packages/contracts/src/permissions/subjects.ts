@@ -175,7 +175,7 @@ export const SUBJECTS = [
    */
   'TrackingCredentials',
   /**
-   * Staff activity (M57, D-976): each person's figures, hours, timeline and mistakes, the
+   * Staff activity (M57, D-1000): each person's figures, hours, timeline and mistakes, the
    * comparison table, the reviews of mistakes and the brand's thresholds. org_admin reads every
    * person and reviews and sets; hr reads every person; every other desk role reads `own` (their
    * own page, and the comparison table's headline figures of their colleagues). Not a row in §6's

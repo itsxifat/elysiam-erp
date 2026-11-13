@@ -12,6 +12,7 @@ import {
   type InjectedResponse,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { STAFF_ACTIVITY_API, type StaffActivityApi } from './staff-activity.api.js';
 import { seedMissedCallBack, seedPendingOrder } from './staff-activity.testing.js';
 
 /**
@@ -52,6 +53,10 @@ const ids = {
   unwrappedCall: '',
   wrongScan: '',
   packingSession: '',
+  slowReplyMessage: '',
+  expiredOffer: '',
+  wrongItemReturn: '',
+  wrongAddressReturn: '',
 };
 
 function body<T>(response: InjectedResponse): T {
@@ -171,6 +176,9 @@ async function seedInbox(): Promise<void> {
   await message('outbound', '4 hours 50 minutes', rahim.userId, 'Hello!');
   ids.slowMessage = (await message('inbound', '3 hours', null, SECRET_BODY)).id;
   await message('outbound', '1 hour', rahim.userId, 'Sorry for the wait');
+  // A third wait, answered in 20 minutes: slow (over 15), not unanswered (under 60).
+  ids.slowReplyMessage = (await message('inbound', '40 minutes', null, SECRET_BODY)).id;
+  await message('outbound', '20 minutes', rahim.userId, 'Here it is');
 }
 
 async function seedCalls(): Promise<void> {
@@ -291,6 +299,38 @@ async function seedPacking(): Promise<void> {
   await complete(returned.id, '1 hour');
 }
 
+/**
+ * The rest of the rules through their real SQL: the order Rahim confirmed without a call is
+ * cancelled later and comes back for a wrong address; the order Parvin packed comes back as the
+ * wrong item; Rahim accepts an offer and Karim lets one run out.
+ */
+async function seedAfterwards(): Promise<void> {
+  await event(ids.confirmedUncalled, admin.userId, 'cancel', 'confirmed', 'cancelled', '2 hours');
+  const recordReturn = (orderId: string, reason: string) =>
+    one<{ id: string }>(sql`
+      insert into sales.order_returns (org_id, order_id, kind, reason_code, business_date, recorded_by)
+      values (${ORG_A}, ${orderId}, 'return', ${reason}, current_date, ${parvin.userId})
+      returning id
+    `);
+  ids.wrongAddressReturn = (await recordReturn(ids.confirmedUncalled, 'wrong_address')).id;
+  ids.wrongItemReturn = (await recordReturn(ids.packed, 'wrong_item')).id;
+  await system((tx) =>
+    tx.execute(sql`
+      insert into sales.order_offers (org_id, order_id, user_id, status, offered_at, expires_at, responded_at)
+      values (${ORG_A}, ${ids.cancelled}, ${rahim.userId}, 'accepted', now() - interval '5 hours',
+              now() - interval '4 hours 58 minutes', now() - interval '4 hours 59 minutes')
+    `),
+  );
+  ids.expiredOffer = (
+    await one<{ id: string }>(sql`
+      insert into sales.order_offers (org_id, order_id, user_id, status, offered_at, expires_at, responded_at)
+      values (${ORG_A}, ${ids.confirmedCalled}, ${karim.userId}, 'expired', now() - interval '5 hours',
+              now() - interval '4 hours 58 minutes', now() - interval '4 hours 58 minutes')
+      returning id
+    `)
+  ).id;
+}
+
 async function seedPresence(): Promise<void> {
   await system((tx) =>
     tx.execute(sql`
@@ -344,6 +384,7 @@ beforeAll(async () => {
   await seedCalls();
   await seedPacking();
   await seedPresence();
+  await seedAfterwards();
   ids.missedCallBack = (await seedMissedCallBack(ORG_A, karim.userId)).key;
 }, 420_000);
 
@@ -434,7 +475,30 @@ async function direct(userId: string) {
          as received,
       (select coalesce(sum(extract(epoch from (least(ended_at, ${to}) - greatest(started_at, ${from})))
          * 1000), 0) from team.presence_spans where org_id = ${ORG_A} and user_id = ${userId}
-         and state = 'active' and ended_at > ${from} and started_at < ${to})::bigint as active_ms
+         and state = 'active' and ended_at > ${from} and started_at < ${to})::bigint as active_ms,
+      (select coalesce(sum(extract(epoch from (least(ended_at, ${to}) - greatest(started_at, ${from})))
+         * 1000), 0) from team.presence_spans where org_id = ${ORG_A} and user_id = ${userId}
+         and state = 'idle' and ended_at > ${from} and started_at < ${to})::bigint as idle_ms,
+      (select coalesce(sum(extract(epoch from (least(ended_at, ${to}) - greatest(started_at, ${from})))
+         * 1000), 0) from team.presence_spans where org_id = ${ORG_A} and user_id = ${userId}
+         and paused and ended_at > ${from} and started_at < ${to})::bigint as paused_ms,
+      (select count(distinct conversation_id) from inbox.messages where org_id = ${ORG_A}
+         and sent_by = ${userId} and direction = 'outbound'
+         and occurred_at >= ${from} and occurred_at < ${to})::int as conversations,
+      (select count(*) from telephony.calls where org_id = ${ORG_A} and user_id = ${userId}
+         and answered and occurred_at >= ${from} and occurred_at < ${to})::int as answered,
+      (select count(*) filter (where status = 'accepted') from sales.order_offers
+         where org_id = ${ORG_A} and user_id = ${userId}
+           and offered_at >= ${from} and offered_at < ${to})::int as offers_accepted,
+      (select count(*) filter (where status = 'expired') from sales.order_offers
+         where org_id = ${ORG_A} and user_id = ${userId}
+           and offered_at >= ${from} and offered_at < ${to})::int as offers_expired,
+      (select count(*) from sales.order_returns where org_id = ${ORG_A}
+         and recorded_by = ${userId} and created_at >= ${from} and created_at < ${to})::int
+         as returns_recorded,
+      (select percentile_disc(0.5) within group (order by extract(epoch from (completed_at - started_at))::int)
+         from packing.sessions where org_id = ${ORG_A} and completed_by = ${userId} and kind = 'pack'
+           and completed_at >= ${from} and completed_at < ${to}) as median_pack_seconds
   `);
 }
 
@@ -465,6 +529,15 @@ describe('check 1: every figure equals the source tables', () => {
         handoverScans: mine?.packing.handoverScans,
         received: mine?.returns.received,
         activeMs: mine?.presence.activeMs,
+        idleMs: mine?.presence.idleMs,
+        pausedMs: mine?.presence.pausedMs,
+        onlineMs: mine?.presence.onlineMs,
+        conversations: mine?.inbox.conversations,
+        answered: mine?.calls.answered,
+        offersAccepted: mine?.orders.offersAccepted,
+        offersExpired: mine?.orders.offersExpired,
+        returnsRecorded: mine?.orders.returnsRecorded,
+        medianPackSeconds: mine?.packing.medianPackSeconds,
       }).toEqual({
         created: want.created,
         confirmed: want.confirmed,
@@ -485,15 +558,31 @@ describe('check 1: every figure equals the source tables', () => {
         handoverScans: want.handover_scans,
         received: want.received,
         activeMs: Number(want.active_ms),
+        idleMs: Number(want.idle_ms),
+        pausedMs: Number(want.paused_ms),
+        onlineMs: Number(want.active_ms) + Number(want.idle_ms),
+        conversations: want.conversations,
+        answered: want.answered,
+        offersAccepted: want.offers_accepted,
+        offersExpired: want.offers_expired,
+        returnsRecorded: want.returns_recorded,
+        medianPackSeconds:
+          want.median_pack_seconds === null ? null : Number(want.median_pack_seconds),
       });
+      // The mistakes column is the count of that person's mistakes the list shows, none reviewed.
+      const listed = (await mistakesOf(admin)).filter((m) => m.userId === person.userId);
+      expect(mine?.mistakes).toBe(listed.length);
     }
     // Not vacuous: the morning is really there.
     const r = figures.get(rahim.userId);
     expect(r?.orders.taken).toBe(1);
     expect(r?.orders.confirmed).toBe(2);
     expect(r?.orders.piecesConfirmed).toBe(4);
-    expect(r?.inbox.messagesSent).toBe(2);
-    expect(r?.inbox.firstReplies).toBe(2);
+    expect(r?.inbox.messagesSent).toBe(3);
+    expect(r?.inbox.firstReplies).toBe(3);
+    expect(r?.orders.offersAccepted).toBe(1);
+    expect(figures.get(karim.userId)?.orders.offersExpired).toBe(1);
+    expect(figures.get(parvin.userId)?.orders.returnsRecorded).toBe(3);
     expect(figures.get(karim.userId)?.calls.talkSeconds).toBe(120);
     expect(figures.get(parvin.userId)?.packing.piecesPacked).toBe(2);
     expect(figures.get(parvin.userId)?.packing.returnsClosed).toBe(1);
@@ -556,6 +645,29 @@ describe('check 3: mistakes, their evidence and their reviews', () => {
     expect(found(`packed_without_video:${ids.packingSession}`)).toMatchObject({
       userId: parvin.userId,
     });
+    // The other five rules, each through its own module's SQL.
+    expect(found(`cancelled_after_confirm:${ids.confirmedUncalled}`)).toMatchObject({
+      userId: rahim.userId,
+      ref: { type: 'order', id: ids.confirmedUncalled },
+    });
+    expect(found(`address_not_verified:${ids.wrongAddressReturn}`)).toMatchObject({
+      userId: rahim.userId,
+      ref: { type: 'order', id: ids.confirmedUncalled },
+    });
+    expect(found(`wrong_item_shipped:${ids.wrongItemReturn}`)).toMatchObject({
+      userId: parvin.userId,
+      ref: { type: 'order', id: ids.packed },
+    });
+    expect(found(`slow_first_reply:${ids.slowReplyMessage}`)).toMatchObject({
+      userId: rahim.userId,
+      ref: { type: 'conversation', id: ids.conversation },
+    });
+    expect(found(`offer_timed_out:${ids.expiredOffer}`)).toMatchObject({
+      userId: karim.userId,
+      ref: { type: 'order', id: ids.confirmedCalled },
+    });
+    // Every one of the twelve kinds came up at least once.
+    expect(new Set(items.map((item) => item.kind)).size).toBe(12);
   }, 60_000);
 
   it('a dismissed mistake leaves the counts and keeps its review and audit row', async () => {
@@ -742,5 +854,95 @@ describe('check 7: the comparison table', () => {
     expect(
       supervisor.comparison.rows.every((row) => row.name !== null && row.userId !== null),
     ).toBe(true);
+  });
+});
+
+describe('the ledger audit’s cases', () => {
+  it('a review answers only for the person it was made against (D-1017)', async () => {
+    const key = `slow_first_reply:${ids.slowReplyMessage}`;
+    const confirmed = await admin.client.request('PUT', '/v1/staff-activity/mistakes/review', {
+      body: { key, ...PERIOD, status: 'confirmed', note: 'Rahim’s' },
+    });
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    // The conversation is handed to Karim, as if he had held it all along: the rule now puts
+    // the same wait on him, and Rahim's confirmed review must not come with it.
+    const handOver = (to: string) =>
+      system((tx) =>
+        tx.execute(sql`
+          update inbox.conversations set assigned_to = ${to}, assigned_at = now() - interval '6 hours'
+          where org_id = ${ORG_A} and id = ${ids.conversation}
+        `),
+      );
+    await handOver(karim.userId);
+    try {
+      const moved = (await mistakesOf(admin)).find((m) => m.key === key);
+      expect(moved?.userId).toBe(karim.userId);
+      expect(moved?.review).toBeNull();
+      const forPay = await harness.app
+        .get<{ confirmedMistakes: StaffActivityApi['confirmedMistakes'] }>(STAFF_ACTIVITY_API)
+        .confirmedMistakes(ORG_A, PERIOD);
+      // The switch is off here, so nothing counts for pay at all; with it on (bonus-mistakes),
+      // only a review against the same person does. The list above is what matters.
+      expect(forPay.enabled).toBe(false);
+    } finally {
+      await handOver(rahim.userId);
+    }
+    const back = (await mistakesOf(admin)).find((m) => m.key === key);
+    expect(back).toMatchObject({ userId: rahim.userId, review: { status: 'confirmed' } });
+  });
+
+  it('staff compare on their own desk, whatever the address asks for', async () => {
+    const page = body<PersonResponse>(
+      await karim.client.request('GET', `/v1/staff-activity/me?${Q}&desk=packing`),
+    );
+    expect(page.comparison.desk).not.toBe('packing');
+    const parvinName = await one<{ name: string }>(
+      sql`select name from iam.users where id = ${parvin.userId}`,
+    );
+    expect(JSON.stringify(page.comparison)).not.toContain(parvinName.name);
+  });
+
+  it('a Replace (M50) is neither a cancel after confirming nor a confirmation without a call', async () => {
+    const original = await seedPendingOrder(ORG_A, rahim.userId);
+    const replacement = await seedPendingOrder(ORG_A, rahim.userId);
+    await system(async (tx) => {
+      await tx.execute(sql`
+        update sales.orders set confirmed_by = ${rahim.userId}, confirmed_at = now() - interval '2 hours'
+        where org_id = ${ORG_A} and id = ${original.id}
+      `);
+      await tx.execute(sql`
+        update sales.orders set replaces_order_id = ${original.id}, confirmed_by = ${rahim.userId},
+               confirmed_at = now() - interval '30 minutes'
+        where org_id = ${ORG_A} and id = ${replacement.id}
+      `);
+      await tx.execute(sql`
+        insert into sales.call_attempts (org_id, order_id, outcome, called_by, called_at)
+        values (${ORG_A}, ${original.id}, 'reached', ${rahim.userId}, now() - interval '3 hours')
+      `);
+    });
+    await event(original.id, rahim.userId, 'cancel', 'packed', 'cancelled', '30 minutes');
+    const keys = (await mistakesOf(admin)).map((m) => m.key);
+    expect(keys).not.toContain(`cancelled_after_confirm:${original.id}`);
+    expect(keys).not.toContain(`confirmed_without_call:${replacement.id}`);
+  });
+
+  it('an org admin does not review their own mistake', async () => {
+    const own = await seedMissedCallBack(ORG_A, admin.userId);
+    const response = await admin.client.request('PUT', '/v1/staff-activity/mistakes/review', {
+      body: { key: own.key, ...PERIOD, status: 'dismissed' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.body).toContain('STAFF_ACTIVITY_OWN_MISTAKE');
+  });
+
+  it('the team’s CSV is audited', async () => {
+    const response = await admin.client.request('GET', `/v1/staff-activity/team/export?${Q}`);
+    expect(response.statusCode).toBe(200);
+    const audit = await one<{ n: number }>(sql`
+      select count(*)::int as n from audit.audit_log
+      where org_id = ${ORG_A} and actor_user_id = ${admin.userId}
+        and action = 'staff_activity.exported'
+    `);
+    expect(audit.n).toBeGreaterThanOrEqual(2);
   });
 });

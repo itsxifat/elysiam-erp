@@ -8,7 +8,7 @@ export interface TeamWorkerDependencies {
   readonly report: JobFailureReporter;
 }
 
-/** The team module's worker (M57): the nightly presence-history purge (D-981). */
+/** The team module's worker (M57): the nightly presence-history purge (D-1005). */
 export async function registerTeamJobs(deps: TeamWorkerDependencies): Promise<void> {
   await deps.jobs.work(
     TEAM_QUEUES.purgeSpans.name,

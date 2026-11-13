@@ -2,7 +2,7 @@ import type { Tx } from '@elysium/db';
 import { sql } from 'drizzle-orm';
 
 /**
- * The inbox's half of staff activity (M57, D-982): messages each person sent, conversations,
+ * The inbox's half of staff activity (M57, D-1006): messages each person sent, conversations,
  * notes, how fast they answered, the customers' waits a rule may call too long, and one
  * person's inbox timeline. Only gathering; `detectMistakes` decides.
  *

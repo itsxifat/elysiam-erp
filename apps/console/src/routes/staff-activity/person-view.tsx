@@ -10,7 +10,7 @@ import { isStaffKey, useStaffT, type StaffT } from './messages.js';
 /**
  * A person's page, the overview tab (M57): the figures against the last period and the team, the
  * days, the week's heatmap, their desk's comparison table and their mistakes by kind. The same
- * view serves a supervisor reading anyone's page and a person reading their own (D-976): what it
+ * view serves a supervisor reading anyone's page and a person reading their own (D-1000): what it
  * shows of colleagues is only what the server put in the comparison table.
  */
 

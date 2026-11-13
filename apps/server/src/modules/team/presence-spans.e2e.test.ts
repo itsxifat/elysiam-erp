@@ -118,6 +118,27 @@ describe('presence history (M57 check 2)', () => {
     ]);
     expect(spans[1]?.started_at.getTime()).toBe(spans[0]?.ended_at.getTime());
     expect(spans[2]?.started_at.getTime()).toBe(spans[1]?.ended_at.getTime());
+
+    // Two more reports while paused extend the paused span; then the hours, read the way the
+    // staff-activity module reads them, add up to exactly what the rows say.
+    await beat(actor, { visible: true, idleSeconds: 0 });
+    await beat(actor, { visible: true, idleSeconds: 0 });
+    spans = await spansOf(actor.userId);
+    expect(spans).toHaveLength(3);
+    const from = new Date((spans[0]?.started_at.getTime() ?? 0) - 60_000);
+    const to = new Date((spans[2]?.ended_at.getTime() ?? 0) + 60_000);
+    const read = await withOrg({ orgId: ORG_A, userId: actor.userId }, (tx) =>
+      team.presenceSpans(tx, ORG_A, { from, to, userId: actor.userId }),
+    );
+    const totals = presenceTotals(read.get(actor.userId) ?? [], from, to);
+    const length = (span: Span | undefined) =>
+      (span?.ended_at.getTime() ?? 0) - (span?.started_at.getTime() ?? 0);
+    expect(totals.activeMs).toBe(length(spans[0]) + length(spans[2]));
+    expect(totals.idleMs).toBe(length(spans[1]));
+    expect(totals.pausedMs).toBe(length(spans[2]));
+    expect(totals.pausedMs).toBeGreaterThan(0);
+    expect(totals.activeMs + totals.idleMs + totals.offlineMs).toBe(to.getTime() - from.getTime());
+    expect(totals.offlineMs).toBe(120_000);
   }, 60_000);
 
   it('starts a separate span after a gap longer than the away threshold', async () => {
@@ -203,7 +224,7 @@ describe('presence history (M57 check 2)', () => {
   }, 60_000);
 });
 
-describe('presence history retention (D-981)', () => {
+describe('presence history retention (D-1005)', () => {
   it('purges spans that ended over 400 days ago, and keeps the rest', async () => {
     const actor = await harness.asRole('sales', ORG_A);
     await withSystem(

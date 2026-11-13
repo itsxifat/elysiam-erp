@@ -8,7 +8,7 @@ import { api } from '../../api.js';
 import { env } from '../../env.js';
 
 /**
- * Staff activity (M57, D-976 to D-982): the endpoints the console calls, typed to what the
+ * Staff activity (M57, D-1000 to D-1006): the endpoints the console calls, typed to what the
  * server returns. No shape here carries a phone number, a message's words or a cost.
  */
 

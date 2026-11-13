@@ -13,7 +13,7 @@ import * as staff from './staff.repository.js';
 
 /**
  * Telephony's service interface for other modules (invariant 12; M57). The staff-activity module
- * reads each person's calls, talk time and wrap-ups through it (D-982). No phone number, name or
+ * reads each person's calls, talk time and wrap-ups through it (D-1006). No phone number, name or
  * recording crosses it: the timeline links to the call, which the Calls page shows under its own
  * permissions.
  */

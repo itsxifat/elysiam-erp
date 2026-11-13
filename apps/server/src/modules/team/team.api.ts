@@ -46,7 +46,7 @@ export interface TeamApi {
   /** The stock location of the hub this person works at, from their desk profile; null if none. */
   hubLocationOf(tx: Tx, orgId: string, userId: string): Promise<string | null>;
   /**
-   * Presence history (M57, D-981): each person's spans that touch `[from, to)`, by user id,
+   * Presence history (M57, D-1005): each person's spans that touch `[from, to)`, by user id,
    * oldest first; for one person when `userId` is given. Not clipped: the caller clips.
    */
   presenceSpans(

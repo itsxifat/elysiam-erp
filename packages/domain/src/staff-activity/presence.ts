@@ -2,7 +2,7 @@ import { PRESENCE_AWAY_AFTER_MS } from '../assignment/presence.js';
 import { businessDate, type IsoDate } from '../dates/index.js';
 
 /**
- * Presence history (M57, D-981): the console's heartbeat (M41) folded into spans.
+ * Presence history (M57, D-1005): the console's heartbeat (M41) folded into spans.
  *
  * `team.presence` keeps only the last report, so it can say who is here now but not how long
  * anybody was here yesterday. Each report now also extends the person's latest span, or opens

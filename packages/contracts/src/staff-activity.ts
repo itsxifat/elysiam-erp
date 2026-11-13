@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Staff activity (M57, D-976 to D-982): the periods, filters, a mistake's review and a brand's
+ * Staff activity (M57, D-1000 to D-1006): the periods, filters, a mistake's review and a brand's
  * settings, as the console sends them. Dates are Asia/Dhaka calendar dates (invariant 8); a
  * period is `from` to `to`, both included.
  */

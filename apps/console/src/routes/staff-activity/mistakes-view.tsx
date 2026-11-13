@@ -20,7 +20,7 @@ import type { StaffSearch } from './routes.js';
 import { RefLink } from './timeline-view.js';
 
 /**
- * The mistakes (M57, D-978, D-979): each with whose, when, what and its evidence, and an org
+ * The mistakes (M57, D-1002, D-1003): each with whose, when, what and its evidence, and an org
  * admin's review. Staff see their own; the server says whose they may see.
  */
 
