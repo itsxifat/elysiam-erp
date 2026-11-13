@@ -4651,4 +4651,6 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   `orders.e2e` render slips and invoices where they rendered an unbooked order's label. Typecheck,
   lint, format, bundle, migrations, schema drift, i18n, API client, route matrix, white-label:
   PASS.
+- **Deployed 2026-11-13** to both brands (`deploy.sh … all 03b17f44`): 0179 applied, the trigger
+  allows the one move, `delivery.rebook_sweep` scheduled every 15 minutes, APIs healthy.
 - **New dependencies:** none.
