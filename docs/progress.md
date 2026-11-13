@@ -4621,3 +4621,28 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   build: the generated client imports `RemoveStaff` from the barrel, now re-exported as a type.
 - **Delivery:** migration 0178 runs on rollout (its repair step releases assignments still held
   by people deactivated earlier). New dependencies: none.
+
+## 2026-11-13 · Bookings before labels, failed bookings retried, prints checked (D-1024, D-1025)
+
+- **Cause, from production:** two Elysiam orders (ELY-2611-00242, -00249, 2026-11-11) failed
+  booking on "Steadfast did not answer (TimeoutError)", five retries in 4.5 minutes, and the
+  order page offered no way to book again (its Book button showed only with no parcel row at
+  all). Every printed label job on both brands carried a consignment, so the leaks were
+  elsewhere: a packing slip's print moved an unbooked order to Packaging's "To pack", and the
+  Orders page's own label PDF printed "Not booked". None of the brands' current orders needed
+  repair (no confirmed order in "To pack" without a booked label).
+- **Booking:** `delivery.rebook_sweep` (quarter-hourly) books timed-out bookings again for a day,
+  alerting once; Book again on the order page (with the failure's reason) and on Stuck parcels.
+- **Labels:** only a printed label with its consignment moves an order to "To pack"; the Orders
+  page refuses an unbooked label (409).
+- **Prints:** `POST /v1/labels/jobs/not-printed` and migration 0179; Check the last print on
+  Ready for label; Didn't print in the Print log.
+- **Tests:** new `packing/print-check.e2e.test.ts` 5/5 on real Postgres (slip vs label and "To
+  pack", the Orders page's refusal, the sweep's candidates, its single alert, put back and printed
+  again without a reason, the trigger still holding every other change). The courier, packing,
+  orders desk/e2e, auth and console labels/orders/courier suites: the same 71 failures as main
+  (stale pre-D-928 `labels.e2e`, `handover.e2e`, `camera.e2e`), none new. `desk.e2e` and
+  `orders.e2e` render slips and invoices where they rendered an unbooked order's label. Typecheck,
+  lint, format, bundle, migrations, schema drift, i18n, API client, route matrix, white-label:
+  PASS.
+- **New dependencies:** none.
