@@ -21,7 +21,7 @@ import { useStaffT } from './messages.js';
 import { StaffNav } from './staff-nav.js';
 
 /**
- * `/staff-activity/settings` (M57, D-1000, D-1001, D-1004): the thresholds that make a delay a
+ * `/staff-activity?view=settings` (M57, D-1000, D-1001, D-1004): the thresholds that make a delay a
  * mistake, the working day, whether staff see colleagues' names, and whether confirmed mistakes
  * reduce bonuses. org_admin only (`update StaffActivity`).
  */
@@ -75,7 +75,7 @@ export function StaffSettingsPage() {
         <PageHeader
           title={t('staff.settings.title')}
           description={t('staff.settings.subtitle')}
-          tabs={<StaffNav />}
+          tabs={<StaffNav view="settings" />}
         />
         <SettingsForm />
       </div>

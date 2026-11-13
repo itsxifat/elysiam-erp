@@ -48,7 +48,7 @@ const CONSOLE_KEYS = [
   'nav.website',
   'nav.inbox',
   'nav.calls',
-  'nav.staffActivity',
+  'nav.activity',
   'nav.tables',
   'nav.sectionWork',
   'nav.sectionMoney',

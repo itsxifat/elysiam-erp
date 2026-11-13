@@ -173,9 +173,13 @@ export function PersonOverview({
           footer={
             page.mistakes.total === 0 ? undefined : (
               <Link
-                to={own ? '/staff-activity' : '/staff-activity/people/$userId'}
-                params={own ? {} : { userId: page.person.userId }}
-                search={{ from: period.from, to: period.to, tab: 'mistakes' }}
+                to="/staff-activity"
+                search={{
+                  from: period.from,
+                  to: period.to,
+                  tab: 'mistakes',
+                  ...(own ? {} : { who: page.person.userId }),
+                }}
                 className="text-sm hover:underline"
               >
                 {t('staff.mistakesSummary', { count: page.mistakes.total })}

@@ -8,16 +8,17 @@ import { useStaffT } from './messages.js';
 import { MistakesView } from './mistakes-view.js';
 import type { StaffSearch } from './routes.js';
 import { periodOf, PeriodBar, StaffNav } from './staff-nav.js';
+import { staffSearch } from './search.js';
 
-/** `/staff-activity/mistakes` (M57): every person's mistakes for a supervisor, with the reviews. */
+/** `/staff-activity?view=mistakes` (M57): every person's mistakes for a supervisor, with the reviews. */
 export function StaffMistakesPage() {
   const t = useStaffT();
   const orgWide = useOrgWide();
-  const search = useSearch({ from: '/staff-activity/mistakes' });
+  const search = staffSearch(useSearch({ from: '/staff-activity' }));
   const navigate = useNavigate();
   const go = (next: Partial<StaffSearch>) => {
     void navigate({
-      to: '/staff-activity/mistakes',
+      to: '/staff-activity',
       search: { ...search, ...next },
       replace: true,
     });
@@ -47,7 +48,7 @@ export function StaffMistakesPage() {
         <PageHeader
           title={t('staff.title')}
           description={t('staff.subtitle')}
-          tabs={<StaffNav />}
+          tabs={<StaffNav view="mistakes" />}
           actions={<PeriodBar period={period} desk={undefined} withDesk={false} onChange={go} />}
         />
         <MistakesView

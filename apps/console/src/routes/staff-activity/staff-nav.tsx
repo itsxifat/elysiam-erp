@@ -1,4 +1,4 @@
-import { Select, TabList, tabActiveClassName, tabClassName } from '@elysium/ui';
+import { Select, TabList, cn, tabActiveClassName, tabClassName } from '@elysium/ui';
 import { Link } from '@tanstack/react-router';
 
 import { useAbility, useOrgWide } from '../../auth/session.js';
@@ -13,30 +13,26 @@ import { useStaffT } from './messages.js';
 import type { StaffSearch } from './routes.js';
 
 /** The tabs of a supervisor's section (D-1000): the team, the mistakes, and org_admin's settings. */
-export function StaffNav() {
+export function StaffNav({ view }: { readonly view: StaffSearch['view'] }) {
   const t = useStaffT();
   const ability = useAbility();
   const orgWide = useOrgWide();
   if (!orgWide('read', 'StaffActivity')) return null;
-  const active = { className: tabActiveClassName };
+  const tab = (to: StaffSearch['view'], label: string) => (
+    <Link
+      to="/staff-activity"
+      search={to === undefined ? {} : { view: to }}
+      className={cn(tabClassName, view === to ? tabActiveClassName : '')}
+      aria-current={view === to ? 'page' : undefined}
+    >
+      {label}
+    </Link>
+  );
   return (
     <TabList label={t('staff.title')}>
-      <Link
-        to="/staff-activity"
-        className={tabClassName}
-        activeProps={active}
-        activeOptions={{ exact: true, includeSearch: false }}
-      >
-        {t('staff.tab.team')}
-      </Link>
-      <Link to="/staff-activity/mistakes" className={tabClassName} activeProps={active}>
-        {t('staff.tab.mistakes')}
-      </Link>
-      {ability.can('update', 'StaffActivity') ? (
-        <Link to="/staff-activity/settings" className={tabClassName} activeProps={active}>
-          {t('staff.tab.settings')}
-        </Link>
-      ) : null}
+      {tab(undefined, t('staff.tab.team'))}
+      {tab('mistakes', t('staff.tab.mistakes'))}
+      {ability.can('update', 'StaffActivity') ? tab('settings', t('staff.tab.settings')) : null}
     </TabList>
   );
 }

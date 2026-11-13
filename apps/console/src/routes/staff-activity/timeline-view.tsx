@@ -144,7 +144,7 @@ export function TimelineView({
               {t('staff.timeline.truncated', { count: lines.data.items.length })}
             </p>
           ) : null}
-          <ol className="divide-y divide-border/60 rounded-lg border border-border">
+          <ol className="divide-y divide-border rounded-lg border border-border">
             {lines.data.items.map((item) => {
               const Icon = DESK_ICON[item.desk];
               const detail = detailText(item, t);
@@ -153,7 +153,7 @@ export function TimelineView({
                 <li
                   key={item.id}
                   className={cn(
-                    'flex min-h-9 items-center gap-3 px-3 py-1.5',
+                    'flex min-h-8 items-center gap-3 px-3 py-1.5',
                     item.desk === 'presence' ? 'text-muted-foreground' : '',
                   )}
                 >

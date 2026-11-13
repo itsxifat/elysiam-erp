@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { bpsText, deltaOf, hoursText, secondsText, tenthsText } from './format.js';
 import type { StaffT } from './messages.js';
-import { staffSearch } from './routes.js';
+import { staffSearch } from './search.js';
 import { periodOf } from './format.js';
 
 /** The formatters and the search params of staff activity's screens (M57). */

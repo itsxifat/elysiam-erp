@@ -65,7 +65,7 @@ export function DaysChart({ days }: { readonly days: PersonPage['days'] }) {
                 role="listitem"
                 tabIndex={0}
                 aria-label={label}
-                className="focus-visible:outline-none [&:focus-visible>rect:first-child]:stroke-ring"
+
                 onPointerEnter={() => {
                   setActive(index);
                 }}
@@ -85,15 +85,14 @@ export function DaysChart({ days }: { readonly days: PersonPage['days'] }) {
                   y={0}
                   width={slot}
                   height={HEIGHT}
-                  className="fill-transparent"
-                  strokeWidth={2}
+                  className="fill-primary opacity-0"
                 />
                 <title>{label}</title>
                 {h <= 0 ? null : (
                   <path
                     d={column(x, barWidth, h)}
                     className={cn(
-                      'fill-primary transition-opacity duration-150 motion-reduce:transition-none',
+                      'fill-primary',
                       active !== null && active !== index ? 'opacity-50' : 'opacity-100',
                     )}
                   />
@@ -157,7 +156,14 @@ export function DaysChart({ days }: { readonly days: PersonPage['days'] }) {
 }
 
 /** Five steps of the accent, light to dark: none, then quartiles of the busiest hour. */
-const STEPS = ['bg-muted', 'bg-primary/20', 'bg-primary/45', 'bg-primary/70', 'bg-primary'];
+// Classes the console already ships (the first download's budget): no new utility for this.
+const STEPS = [
+  'bg-muted',
+  'bg-primary/10',
+  'bg-primary opacity-40',
+  'bg-primary opacity-70',
+  'bg-primary',
+];
 
 export function Heatmap({ cells }: { readonly cells: PersonPage['heatmap'] }) {
   const t = useStaffT();
@@ -175,16 +181,21 @@ export function Heatmap({ cells }: { readonly cells: PersonPage['heatmap'] }) {
         aria-label={t('staff.heat.title')}
         tabIndex={0}
       >
-        <div className="grid min-w-[560px] grid-cols-[2.5rem_repeat(24,minmax(0,1fr))] gap-0.5">
-          <span />
-          {Array.from({ length: 24 }, (_, hour) => (
-            <span key={hour} className="text-center text-[10px] text-muted-foreground tabular-nums">
-              {hour % 3 === 0 ? String(hour).padStart(2, '0') : ''}
-            </span>
-          ))}
+        <div className="space-y-0.5">
+          <div className="flex gap-0.5">
+            <span className="w-10 shrink-0" />
+            {Array.from({ length: 24 }, (_, hour) => (
+              <span
+                key={hour}
+                className="flex-1 text-center text-2xs text-muted-foreground tabular-nums"
+              >
+                {hour % 3 === 0 ? String(hour).padStart(2, '0') : ''}
+              </span>
+            ))}
+          </div>
           {order.map((day) => (
-            <div key={day} className="contents">
-              <span className="text-xs text-muted-foreground">
+            <div key={day} className="flex gap-0.5">
+              <span className="w-10 shrink-0 text-xs text-muted-foreground">
                 {t(`staff.day.${String(day) as '0'}`)}
               </span>
               {(cells[day] ?? []).map((minutes, hour) => {
@@ -199,7 +210,7 @@ export function Heatmap({ cells }: { readonly cells: PersonPage['heatmap'] }) {
                     role="img"
                     aria-label={label}
                     title={label}
-                    className={cn('h-4 rounded-[3px]', STEPS[step(minutes)])}
+                    className={cn('h-4 flex-1 rounded-sm', STEPS[step(minutes)])}
                   />
                 );
               })}
@@ -210,11 +221,7 @@ export function Heatmap({ cells }: { readonly cells: PersonPage['heatmap'] }) {
       <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
         <span>{t('staff.heat.less')}</span>
         {STEPS.map((className) => (
-          <span
-            key={className}
-            aria-hidden="true"
-            className={cn('size-3 rounded-[3px]', className)}
-          />
+          <span key={className} aria-hidden="true" className={cn('size-3 rounded-sm', className)} />
         ))}
         <span>{t('staff.heat.more')}</span>
       </div>

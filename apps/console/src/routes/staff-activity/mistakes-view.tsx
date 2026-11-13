@@ -93,7 +93,7 @@ export function MistakesView({
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
         {userId === undefined && people !== undefined ? (
-          <div className="w-52">
+          <div className="w-48">
             <Select
               aria-label={t('staff.col.person')}
               value={search.person ?? 'all'}

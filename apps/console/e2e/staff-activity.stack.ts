@@ -119,7 +119,7 @@ test('a person’s page, their timeline, and a mistake confirmed', async ({ brow
 
 test('the mistakes of everyone, filtered by person', async ({ browser }) => {
   const admin = await as(browser, 'activityadmin');
-  await admin.goto('/staff-activity/mistakes');
+  await admin.goto('/staff-activity?view=mistakes');
   await expect(admin.getByRole('table', { name: 'Mistakes' })).toBeVisible();
   await expect(admin.getByRole('row', { name: new RegExp(AGENT) }).first()).toBeVisible();
   await bothThemes(admin, 'e-mistakes');
@@ -142,7 +142,7 @@ test('an agent sees their own page and the desk’s comparison, names by default
 
 test('with names hidden, colleagues are “Colleague n”', async ({ browser }) => {
   const admin = await as(browser, 'activityadmin');
-  await admin.goto('/staff-activity/settings');
+  await admin.goto('/staff-activity?view=settings');
   const names = admin.getByRole('checkbox', {
     name: 'Show colleagues’ names in the comparison table',
   });
@@ -161,7 +161,7 @@ test('with names hidden, colleagues are “Colleague n”', async ({ browser }) 
   await shot(agent, 'h-mine-hidden');
 
   // Put it back for the next run on the same stack.
-  await admin.goto('/staff-activity/settings');
+  await admin.goto('/staff-activity?view=settings');
   await names.check();
   await admin.getByRole('button', { name: 'Save' }).click();
   await expect(admin.getByRole('status')).toHaveText('Saved');

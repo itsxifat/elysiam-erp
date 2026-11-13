@@ -1,5 +1,5 @@
 import { PageHeader, PermissionGate } from '@elysium/ui';
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 
 import { useAbility } from '../../auth/session.js';
@@ -7,20 +7,19 @@ import { useStaffT } from './messages.js';
 import { PersonScreen } from './person-screen.js';
 import type { StaffSearch } from './routes.js';
 
-/** `/staff-activity/people/$userId` (M57): a supervisor reading one person's page. */
-export function StaffPersonPage() {
+/** `/staff-activity?who=<user id>` (M57): a supervisor reading one person's page. */
+export function StaffPersonPage({
+  userId,
+  search,
+}: {
+  readonly userId: string;
+  readonly search: StaffSearch;
+}) {
   const t = useStaffT();
   const ability = useAbility();
-  const { userId } = useParams({ from: '/staff-activity/people/$userId' });
-  const search = useSearch({ from: '/staff-activity/people/$userId' });
   const navigate = useNavigate();
   const go = (next: Partial<StaffSearch>) => {
-    void navigate({
-      to: '/staff-activity/people/$userId',
-      params: { userId },
-      search: { ...search, ...next },
-      replace: true,
-    });
+    void navigate({ to: '/staff-activity', search: { ...search, ...next }, replace: true });
   };
   return (
     <PermissionGate

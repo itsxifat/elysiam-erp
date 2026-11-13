@@ -1,7 +1,6 @@
 import type { Action, AppAbility, Subject } from '@elysium/contracts';
 import type { MessageKey } from '@elysium/i18n';
 import {
-  Activity,
   ArrowLeftRight,
   BadgeCheck,
   Banknote,
@@ -324,8 +323,9 @@ export const NAVIGATION: readonly NavSection[] = [
        */
       {
         to: '/staff-activity',
-        labelKey: 'nav.staffActivity',
-        icon: Activity,
+        labelKey: 'nav.activity',
+        // An icon the sidebar already loads (the first download's budget, M05 check 5).
+        icon: UserSearch,
         required: { action: 'read', subject: 'StaffActivity' },
       },
       {

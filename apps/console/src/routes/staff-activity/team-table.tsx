@@ -318,7 +318,7 @@ export function TeamTable({
         aria-label={t('staff.tab.team')}
         tabIndex={0}
       >
-        <table className="w-full min-w-[1400px] text-sm">
+        <table className="w-full text-sm whitespace-nowrap">
           <caption className="sr-only">{t('staff.tab.team')}</caption>
           <thead>
             <tr className="border-b border-border text-xs text-muted-foreground">
@@ -381,9 +381,8 @@ export function TeamTable({
                   className="sticky left-0 bg-card px-3 py-1.5 text-left font-normal whitespace-nowrap"
                 >
                   <Link
-                    to="/staff-activity/people/$userId"
-                    params={{ userId: figures.userId }}
-                    search={{ from: period.from, to: period.to }}
+                    to="/staff-activity"
+                    search={{ from: period.from, to: period.to, who: figures.userId }}
                     className="rounded-sm font-medium hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {person?.name === undefined || person.name === ''

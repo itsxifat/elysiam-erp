@@ -173,7 +173,7 @@ const en = {
   'nav.courierPortal': 'Courier handover',
   // M47 (D-845): the Calls page, after the inbox in Sell.
   'nav.calls': 'Calls',
-  'nav.staffActivity': 'Staff activity',
+  'nav.activity': 'Staff activity',
   'nav.customers': 'Customers',
   'nav.catalog': 'Catalog',
   'nav.stock': 'Stock',
