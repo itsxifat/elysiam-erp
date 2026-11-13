@@ -4615,5 +4615,9 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   lock the person and re-check access (`lockSelfForAssignment`); W3 `assigned_at` is cleared
   with `assigned_to`, and moving the release into each module's API is a follow-up (D-1023);
   N5 the function's EXECUTE is revoked from public and granted to `erp_app`.
+- **Deployed 2026-11-13** to both brands (`erp.elysiam.bd`, `erp.beownz.com`) with
+  `infra/brand/deploy.sh enfinito@… all c6eef105e3b0`: 0178 applied on both (`iam.users.deleted_at`
+  and both triggers present), APIs healthy. The first attempt (5221fb46) stopped at Beownz's SPA
+  build: the generated client imports `RemoveStaff` from the barrel, now re-exported as a type.
 - **Delivery:** migration 0178 runs on rollout (its repair step releases assignments still held
   by people deactivated earlier). New dependencies: none.
