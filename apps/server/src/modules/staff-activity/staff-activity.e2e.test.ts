@@ -13,6 +13,8 @@ import {
   type RoleClient,
 } from '../../testing/http-harness.js';
 import { STAFF_ACTIVITY_API, type StaffActivityApi } from './staff-activity.api.js';
+import { warehouseId } from '../inventory/inventory.testing.js';
+import { ownRiderCourier } from '../orders/orders.testing.js';
 import { seedMissedCallBack, seedPendingOrder } from './staff-activity.testing.js';
 
 /**
@@ -331,6 +333,51 @@ async function seedAfterwards(): Promise<void> {
   ).id;
 }
 
+/**
+ * A returned parcel Parvin received (a consignment with a fake courier's account, its receipt and
+ * one line of two sellable pieces), and an order Rahim confirmed that was delivered.
+ */
+async function seedReceiptAndDelivery(): Promise<void> {
+  const courierId = await ownRiderCourier(ORG_A);
+  const location = await warehouseId(ORG_A);
+  const back = await seedPendingOrder(ORG_A, rahim.userId);
+  const sku = await one<{ sku_id: string }>(sql`
+    select sku_id from sales.order_lines where org_id = ${ORG_A} and order_id = ${back.id} limit 1
+  `);
+  await system(async (tx) => {
+    const account = await tx.execute<{ id: string }>(sql`
+      insert into courier.courier_accounts (org_id, courier_id, provider_code, label, is_active)
+      values (${ORG_A}, ${courierId}, 'fake', 'Staff activity courier', true) returning id
+    `);
+    const consignment = await tx.execute<{ id: string }>(sql`
+      insert into courier.consignments
+        (org_id, order_id, courier_account_id, courier_id, reference, cod_amount_poisha, created_by)
+      values (${ORG_A}, ${back.id}, ${account[0]?.id ?? ''}, ${courierId}, ${back.orderNo},
+              106000, ${rahim.userId})
+      returning id
+    `);
+    const receipt = await tx.execute<{ id: string }>(sql`
+      insert into courier.return_receipts
+        (org_id, consignment_id, order_id, location_id, received_at, business_date, received_by, reason)
+      values (${ORG_A}, ${consignment[0]?.id ?? ''}, ${back.id}, ${location},
+              now() - interval '50 minutes', current_date, ${parvin.userId}, 'customer_refused')
+      returning id
+    `);
+    await tx.execute(sql`
+      insert into courier.return_receipt_lines (org_id, receipt_id, sku_id, sellable_qty, damaged_qty)
+      values (${ORG_A}, ${receipt[0]?.id ?? ''}, ${sku.sku_id}, 2, 0)
+    `);
+  });
+  const delivered = await seedPendingOrder(ORG_A, rahim.userId, 'delivered');
+  await system((tx) =>
+    tx.execute(sql`
+      update sales.orders set confirmed_by = ${rahim.userId},
+             confirmed_at = now() - interval '4 hours 40 minutes'
+      where org_id = ${ORG_A} and id = ${delivered.id}
+    `),
+  );
+}
+
 async function seedPresence(): Promise<void> {
   await system((tx) =>
     tx.execute(sql`
@@ -385,6 +432,7 @@ beforeAll(async () => {
   await seedPacking();
   await seedPresence();
   await seedAfterwards();
+  await seedReceiptAndDelivery();
   ids.missedCallBack = (await seedMissedCallBack(ORG_A, karim.userId)).key;
 }, 420_000);
 
@@ -401,6 +449,8 @@ interface Figures {
   returns: Record<string, number>;
   actions: number;
   mistakes: number;
+  mistakeRateTenths: number | null;
+  deliveryRateBps: number | null;
 }
 
 interface TeamResponse {
@@ -473,6 +523,16 @@ async function direct(userId: string) {
       (select count(*) from courier.return_receipts where org_id = ${ORG_A}
          and received_by = ${userId} and received_at >= ${from} and received_at < ${to})::int
          as received,
+      (select coalesce(sum(l.sellable_qty + l.damaged_qty), 0) from courier.return_receipts r
+         join courier.return_receipt_lines l on l.org_id = r.org_id and l.receipt_id = r.id
+         where r.org_id = ${ORG_A} and r.received_by = ${userId}
+           and r.received_at >= ${from} and r.received_at < ${to})::int as pieces_received,
+      (select count(*) from sales.orders where org_id = ${ORG_A} and confirmed_by = ${userId}
+         and confirmed_at >= ${from} and confirmed_at < ${to}
+         and status in ('delivered', 'partially_delivered'))::int as confirmed_delivered,
+      (select count(*) from sales.orders where org_id = ${ORG_A} and confirmed_by = ${userId}
+         and confirmed_at >= ${from} and confirmed_at < ${to}
+         and status in ('returned', 'return_in_transit'))::int as confirmed_returned,
       (select coalesce(sum(extract(epoch from (least(ended_at, ${to}) - greatest(started_at, ${from})))
          * 1000), 0) from team.presence_spans where org_id = ${ORG_A} and user_id = ${userId}
          and state = 'active' and ended_at > ${from} and started_at < ${to})::bigint as active_ms,
@@ -538,6 +598,9 @@ describe('check 1: every figure equals the source tables', () => {
         offersExpired: mine?.orders.offersExpired,
         returnsRecorded: mine?.orders.returnsRecorded,
         medianPackSeconds: mine?.packing.medianPackSeconds,
+        piecesReceived: mine?.returns.piecesReceived,
+        deliveryRateBps: mine?.deliveryRateBps,
+        actions: mine?.actions,
       }).toEqual({
         created: want.created,
         confirmed: want.confirmed,
@@ -568,16 +631,58 @@ describe('check 1: every figure equals the source tables', () => {
         returnsRecorded: want.returns_recorded,
         medianPackSeconds:
           want.median_pack_seconds === null ? null : Number(want.median_pack_seconds),
+        piecesReceived: want.pieces_received,
+        deliveryRateBps:
+          want.confirmed_delivered + want.confirmed_returned === 0
+            ? null
+            : Math.round(
+                (want.confirmed_delivered * 10_000) /
+                  (want.confirmed_delivered + want.confirmed_returned),
+              ),
+        // The actions D-1006 counts, each from its own source row above.
+        actions:
+          want.created +
+          want.confirmed +
+          want.cancelled +
+          want.call_attempts +
+          want.returns_recorded +
+          want.messages_sent +
+          want.outbound +
+          want.answered +
+          want.packed +
+          want.received,
       });
       // The mistakes column is the count of that person's mistakes the list shows, none reviewed.
       const listed = (await mistakesOf(admin)).filter((m) => m.userId === person.userId);
       expect(mine?.mistakes).toBe(listed.length);
+      // And the rate is that count per 100 of the actions above, in tenths.
+      const actions = mine?.actions ?? 0;
+      expect(mine?.mistakeRateTenths).toBe(
+        actions === 0 ? null : Math.round((listed.length * 1000) / actions),
+      );
     }
+    // The team median row: nearest rank over the people who did anything, from the rows.
+    const table = body<TeamResponse>(
+      await admin.client.request('GET', `/v1/staff-activity/team?${Q}`),
+    );
+    const workers = table.people.filter(
+      (row) => row.figures.actions > 0 || row.figures.presence.onlineMs > 0,
+    );
+    const confirmedSorted = workers
+      .map((row) => Number(row.figures.orders.confirmed))
+      .sort((a, b) => a - b);
+    expect(table.medians.ordersConfirmed).toBe(
+      confirmedSorted[Math.max(1, Math.ceil(confirmedSorted.length / 2)) - 1],
+    );
     // Not vacuous: the morning is really there.
+    expect(figures.get(parvin.userId)?.returns.received).toBe(1);
+    expect(figures.get(parvin.userId)?.returns.piecesReceived).toBe(2);
+    expect(figures.get(rahim.userId)?.deliveryRateBps).toBe(10_000);
     const r = figures.get(rahim.userId);
     expect(r?.orders.taken).toBe(1);
     expect(r?.orders.confirmed).toBe(2);
-    expect(r?.orders.piecesConfirmed).toBe(4);
+    // Two pieces on each of the two confirmed this morning and on the one delivered since.
+    expect(r?.orders.piecesConfirmed).toBe(6);
     expect(r?.inbox.messagesSent).toBe(3);
     expect(r?.inbox.firstReplies).toBe(3);
     expect(r?.orders.offersAccepted).toBe(1);

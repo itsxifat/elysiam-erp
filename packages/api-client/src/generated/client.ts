@@ -1058,6 +1058,41 @@ export const OPERATIONS = {
   getV1ScannerDevices: { method: 'GET', path: '/v1/scanner/devices', ability: 'read:Order' },
   getV1ScannerLookup: { method: 'GET', path: '/v1/scanner/lookup', ability: 'read:Order' },
   getV1ScannerShipment: { method: 'GET', path: '/v1/scanner/shipment', ability: 'public' },
+  getV1StaffActivityMe: {
+    method: 'GET',
+    path: '/v1/staff-activity/me',
+    ability: 'read:StaffActivity',
+  },
+  getV1StaffActivityMistakes: {
+    method: 'GET',
+    path: '/v1/staff-activity/mistakes',
+    ability: 'read:StaffActivity',
+  },
+  getV1StaffActivityPeopleByUserId: {
+    method: 'GET',
+    path: '/v1/staff-activity/people/{userId}',
+    ability: 'read:StaffActivity',
+  },
+  getV1StaffActivityPeopleByUserIdTimeline: {
+    method: 'GET',
+    path: '/v1/staff-activity/people/{userId}/timeline',
+    ability: 'read:StaffActivity',
+  },
+  getV1StaffActivitySettings: {
+    method: 'GET',
+    path: '/v1/staff-activity/settings',
+    ability: 'update:StaffActivity',
+  },
+  getV1StaffActivityTeam: {
+    method: 'GET',
+    path: '/v1/staff-activity/team',
+    ability: 'read:StaffActivity',
+  },
+  getV1StaffActivityTeamExport: {
+    method: 'GET',
+    path: '/v1/staff-activity/team/export',
+    ability: 'read:StaffActivity',
+  },
   getV1StorefrontAccounts: {
     method: 'GET',
     path: '/v1/storefront/accounts',
@@ -1134,16 +1169,6 @@ export const OPERATIONS = {
     path: '/v1/storefront/size-charts/{id}/usage',
     ability: 'update:Storefront',
   },
-  getV1StorefrontTracking: {
-    method: 'GET',
-    path: '/v1/storefront/tracking',
-    ability: 'read:Storefront',
-  },
-  getV1StorefrontTrackingEvents: {
-    method: 'GET',
-    path: '/v1/storefront/tracking/events',
-    ability: 'read:Storefront',
-  },
   getV1SupplyEntries: { method: 'GET', path: '/v1/supply/entries', ability: 'read:Supply' },
   getV1SupplyEntriesById: {
     method: 'GET',
@@ -1217,6 +1242,14 @@ export const OPERATIONS = {
     ability: 'create:PhoneCall',
   },
   getV1Terminals: { method: 'GET', path: '/v1/terminals', ability: 'read:PackingTerminal' },
+  getV1Tracking: { method: 'GET', path: '/v1/tracking', ability: 'read:Tracking' },
+  getV1TrackingEvents: { method: 'GET', path: '/v1/tracking/events', ability: 'read:Tracking' },
+  getV1TrackingOrdersByOrderId: {
+    method: 'GET',
+    path: '/v1/tracking/orders/{orderId}',
+    ability: 'read:Tracking',
+  },
+  getV1TrackingSummary: { method: 'GET', path: '/v1/tracking/summary', ability: 'read:Tracking' },
   getWebhooksMetaByOrgId: { method: 'GET', path: '/webhooks/meta/{orgId}', ability: 'public' },
   getWorkflowSettings: {
     method: 'GET',
@@ -2292,6 +2325,16 @@ export const OPERATIONS = {
     ability: 'update:PackingTerminal',
   },
   postV1Track: { method: 'POST', path: '/v1/track', ability: 'public' },
+  postV1TrackingDeliveriesByIdRetry: {
+    method: 'POST',
+    path: '/v1/tracking/deliveries/{id}/retry',
+    ability: 'update:Tracking',
+  },
+  postV1TrackingDestinationsByKindTest: {
+    method: 'POST',
+    path: '/v1/tracking/destinations/{kind}/test',
+    ability: 'update:Tracking',
+  },
   postWebhooksEnvoByOrgIdByConnectionId: {
     method: 'POST',
     path: '/webhooks/envo/{orgId}/{connectionId}',
@@ -2383,6 +2426,16 @@ export const OPERATIONS = {
     path: '/v1/promo/flash-sales/{id}',
     ability: 'update:LandingPage',
   },
+  putV1StaffActivityMistakesReview: {
+    method: 'PUT',
+    path: '/v1/staff-activity/mistakes/review',
+    ability: 'update:StaffActivity',
+  },
+  putV1StaffActivitySettings: {
+    method: 'PUT',
+    path: '/v1/staff-activity/settings',
+    ability: 'update:StaffActivity',
+  },
   putV1StorefrontCampaignLinksById: {
     method: 'PUT',
     path: '/v1/storefront/campaign-links/{id}',
@@ -2438,11 +2491,6 @@ export const OPERATIONS = {
     path: '/v1/storefront/size-charts/{id}',
     ability: 'update:Storefront',
   },
-  putV1StorefrontTracking: {
-    method: 'PUT',
-    path: '/v1/storefront/tracking',
-    ability: 'update:Storefront',
-  },
   putV1SupplySkuCosts: { method: 'PUT', path: '/v1/supply/sku-costs', ability: 'read:Cost' },
   putV1TerminalsById: {
     method: 'PUT',
@@ -2458,6 +2506,16 @@ export const OPERATIONS = {
     method: 'PUT',
     path: '/v1/terminals/{id}/members',
     ability: 'update:PackingTerminal',
+  },
+  putV1TrackingDestinationsByKind: {
+    method: 'PUT',
+    path: '/v1/tracking/destinations/{kind}',
+    ability: 'update:Tracking',
+  },
+  putV1TrackingSettings: {
+    method: 'PUT',
+    path: '/v1/tracking/settings',
+    ability: 'update:Tracking',
   },
   readInboxConversation: {
     method: 'POST',
@@ -3829,6 +3887,33 @@ export function createApiClient(runtime: ApiRuntime) {
     /** GET /v1/scanner/shipment */
     getV1ScannerShipment: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1ScannerShipment, undefined, options),
+    /** GET /v1/staff-activity/me */
+    getV1StaffActivityMe: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1StaffActivityMe, undefined, options),
+    /** GET /v1/staff-activity/mistakes */
+    getV1StaffActivityMistakes: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1StaffActivityMistakes, undefined, options),
+    /** GET /v1/staff-activity/people/:userId */
+    getV1StaffActivityPeopleByUserId: (
+      input: { readonly path: { readonly userId: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1StaffActivityPeopleByUserId, input, options),
+    /** GET /v1/staff-activity/people/:userId/timeline */
+    getV1StaffActivityPeopleByUserIdTimeline: (
+      input: { readonly path: { readonly userId: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1StaffActivityPeopleByUserIdTimeline, input, options),
+    /** GET /v1/staff-activity/settings */
+    getV1StaffActivitySettings: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1StaffActivitySettings, undefined, options),
+    /** GET /v1/staff-activity/team */
+    getV1StaffActivityTeam: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1StaffActivityTeam, undefined, options),
+    /** GET /v1/staff-activity/team/export */
+    getV1StaffActivityTeamExport: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1StaffActivityTeamExport, undefined, options),
     /** GET /v1/storefront/accounts */
     getV1StorefrontAccounts: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1StorefrontAccounts, undefined, options),
@@ -3889,12 +3974,6 @@ export function createApiClient(runtime: ApiRuntime) {
       options?: RequestOptions,
     ): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1StorefrontSizeChartsByIdUsage, input, options),
-    /** GET /v1/storefront/tracking */
-    getV1StorefrontTracking: (options?: RequestOptions): Promise<unknown> =>
-      request(runtime, OPERATIONS.getV1StorefrontTracking, undefined, options),
-    /** GET /v1/storefront/tracking/events */
-    getV1StorefrontTrackingEvents: (options?: RequestOptions): Promise<unknown> =>
-      request(runtime, OPERATIONS.getV1StorefrontTrackingEvents, undefined, options),
     /** GET /v1/supply/entries */
     getV1SupplyEntries: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1SupplyEntries, undefined, options),
@@ -3979,6 +4058,21 @@ export function createApiClient(runtime: ApiRuntime) {
     /** GET /v1/terminals */
     getV1Terminals: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1Terminals, undefined, options),
+    /** GET /v1/tracking */
+    getV1Tracking: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1Tracking, undefined, options),
+    /** GET /v1/tracking/events */
+    getV1TrackingEvents: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1TrackingEvents, undefined, options),
+    /** GET /v1/tracking/orders/:orderId */
+    getV1TrackingOrdersByOrderId: (
+      input: { readonly path: { readonly orderId: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1TrackingOrdersByOrderId, input, options),
+    /** GET /v1/tracking/summary */
+    getV1TrackingSummary: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1TrackingSummary, undefined, options),
     /** GET /webhooks/meta/:orgId */
     getWebhooksMetaByOrgId: (
       input: { readonly path: { readonly orgId: string } },
@@ -5242,6 +5336,18 @@ export function createApiClient(runtime: ApiRuntime) {
     /** POST /v1/track */
     postV1Track: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1Track, undefined, options),
+    /** POST /v1/tracking/deliveries/:id/retry */
+    postV1TrackingDeliveriesByIdRetry: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1TrackingDeliveriesByIdRetry, input, options),
+    /** POST /v1/tracking/destinations/:kind/test */
+    postV1TrackingDestinationsByKindTest: (
+      input: { readonly path: { readonly kind: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1TrackingDestinationsByKindTest, input, options),
     /** POST /webhooks/envo/:orgId/:connectionId */
     postWebhooksEnvoByOrgIdByConnectionId: (
       input: { readonly path: { readonly connectionId: string; readonly orgId: string } },
@@ -5339,6 +5445,12 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.putV1PromoFlashSalesById, input, options),
+    /** PUT /v1/staff-activity/mistakes/review */
+    putV1StaffActivityMistakesReview: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.putV1StaffActivityMistakesReview, undefined, options),
+    /** PUT /v1/staff-activity/settings */
+    putV1StaffActivitySettings: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.putV1StaffActivitySettings, undefined, options),
     /** PUT /v1/storefront/campaign-links/:id */
     putV1StorefrontCampaignLinksById: (
       input: { readonly path: { readonly id: string } },
@@ -5388,9 +5500,6 @@ export function createApiClient(runtime: ApiRuntime) {
       options?: RequestOptions,
     ): Promise<unknown> =>
       request(runtime, OPERATIONS.putV1StorefrontSizeChartsById, input, options),
-    /** PUT /v1/storefront/tracking */
-    putV1StorefrontTracking: (options?: RequestOptions): Promise<unknown> =>
-      request(runtime, OPERATIONS.putV1StorefrontTracking, undefined, options),
     /** PUT /v1/supply/sku-costs */
     putV1SupplySkuCosts: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.putV1SupplySkuCosts, undefined, options),
@@ -5409,6 +5518,15 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.putV1TerminalsByIdMembers, input, options),
+    /** PUT /v1/tracking/destinations/:kind */
+    putV1TrackingDestinationsByKind: (
+      input: { readonly path: { readonly kind: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.putV1TrackingDestinationsByKind, input, options),
+    /** PUT /v1/tracking/settings */
+    putV1TrackingSettings: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.putV1TrackingSettings, undefined, options),
     /** The owner has read it: the unread count goes to zero. */
     readInboxConversation: (
       input: { readonly path: { readonly id: string } },
