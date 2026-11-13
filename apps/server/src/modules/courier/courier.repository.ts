@@ -198,6 +198,8 @@ export async function upsertAccount(tx: Tx, input: NewCourierAccount): Promise<s
 
 export interface ConsignmentRow extends Record<string, unknown> {
   readonly id: string;
+  /** Who queued it: a person, or `system:…` (D-1024's `REBOOK_BY`). */
+  readonly created_by: string;
   readonly org_id: string;
   readonly order_id: string;
   readonly courier_account_id: string;
@@ -235,7 +237,7 @@ const CONSIGNMENT_COLUMNS = sql`
   booking_failure_message, status, raw_status, cod_amount_poisha, collected_poisha,
   booked_at, handover_confirmed_at, handover_confirmed_by, delivered_at, returned_at,
   last_status_at, last_polled_at, settlement_id, settled_at, delivery_zone_id,
-  status_changed_at
+  status_changed_at, created_by
 `;
 
 export async function consignmentById(
@@ -1751,6 +1753,8 @@ export interface ParcelListRow extends Record<string, unknown> {
   readonly booked_at: string | null;
   readonly status_changed_at: string | null;
   readonly has_return_receipt: boolean;
+  /** The adapter's own sentence (never the courier's body, invariant 10), for a failed booking. */
+  readonly booking_failure_message: string | null;
 }
 
 export async function listParcels(
@@ -1785,7 +1789,7 @@ export async function listParcels(
            c.branch_id, c.consignment_no, c.tracking_code,
            c.booking_state::text as booking_state, c.status::text as status, c.raw_status,
            c.cod_amount_poisha::text, c.collected_poisha::text, c.booked_at,
-           c.status_changed_at,
+           c.status_changed_at, c.booking_failure_message,
            exists (
              select 1 from courier.return_receipts r
              where r.org_id = c.org_id and r.consignment_id = c.id
@@ -2002,4 +2006,44 @@ export async function latestFetchedStatementDate(
     where org_id = ${orgId} and courier_account_id = ${courierAccountId} and source = 'api'
   `);
   return rows[0]?.latest ?? null;
+}
+
+// --- automatic re-booking (D-1024) ---------------------------------------------------------------
+
+/** The actor of a booking the sweep queued again: its failure does not alert again. */
+export const REBOOK_BY = 'system:courier_rebook';
+/** How long after an order's first booking the sweep keeps trying. */
+export const REBOOK_WINDOW_HOURS = 24;
+/** How long a failed booking rests before the sweep tries it again. */
+export const REBOOK_AFTER_MINUTES = 10;
+
+/**
+ * Orders whose latest booking spent every retry on the courier not answering (the dead letter's
+ * `COURIER_BOOKING_FAILED`; a courier's refusal keeps its own code and needs a person), the first
+ * booking less than `REBOOK_WINDOW_HOURS` ago. Oldest first.
+ */
+export async function rebookCandidates(
+  tx: Tx,
+  orgId: string,
+  limit: number,
+): Promise<{ order_id: string }[]> {
+  const rows = await tx.execute<{ order_id: string }>(sql`
+    select c.order_id from courier.consignments c
+    where c.org_id = ${orgId}
+      and c.booking_state = 'failed'
+      and c.booking_failure_code = 'COURIER_BOOKING_FAILED'
+      and c.updated_at < now() - make_interval(mins => ${REBOOK_AFTER_MINUTES})
+      and not exists (
+        select 1 from courier.consignments later
+        where later.org_id = c.org_id and later.order_id = c.order_id
+          and later.created_at > c.created_at
+      )
+      and (
+        select min(first.created_at) from courier.consignments first
+        where first.org_id = c.org_id and first.order_id = c.order_id
+      ) > now() - make_interval(hours => ${REBOOK_WINDOW_HOURS})
+    order by c.updated_at
+    limit ${limit}
+  `);
+  return [...rows];
 }

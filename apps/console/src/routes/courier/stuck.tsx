@@ -16,6 +16,7 @@ import { useState } from 'react';
 
 import { useAbility } from '../../auth/session.js';
 import {
+  bookParcels,
   escalate,
   fileUrl,
   listAccounts,
@@ -81,6 +82,16 @@ export function StuckParcelsPage() {
     },
   });
 
+  // D-1024: every failed booking listed, booked again with the order's courier.
+  const rebookMutation = useMutation({
+    mutationFn: (orderIds: readonly string[]) => bookParcels(orderIds),
+    onSuccess: (result) => {
+      const queued = result.results.filter((one) => one.enqueued).length;
+      setNotice(`${String(queued)} ${t('courier.booking.retried')}`);
+      invalidate();
+    },
+  });
+
   const noteMutation = useMutation({
     mutationFn: (input: { consignmentId: string; note: string }) =>
       escalate(input.consignmentId, input.note),
@@ -110,6 +121,9 @@ export function StuckParcelsPage() {
   const items = queue.data?.items ?? [];
   // A parcel that never reached a courier cannot be asked about.
   const pollable = items.filter((item) => item.bookingState === 'booked');
+  const failedOrders = [
+    ...new Set(items.filter((item) => item.bookingState === 'failed').map((item) => item.orderId)),
+  ].slice(0, 100);
 
   function toggle(id: string) {
     setSelected((current) => {
@@ -143,6 +157,17 @@ export function StuckParcelsPage() {
                   {selected.size > 0 ? (
                     <span className="text-muted-foreground tabular-nums">({selected.size})</span>
                   ) : null}
+                </Button>
+              ) : null}
+              {mayAct && failedOrders.length > 0 ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={rebookMutation.isPending}
+                  onClick={() => rebookMutation.mutate(failedOrders)}
+                >
+                  <RefreshCw aria-hidden="true" className="size-4" />
+                  {`${t('courier.booking.retry')} (${String(failedOrders.length)})`}
                 </Button>
               ) : null}
               <Button size="sm" variant="outline" onClick={() => void exportCsv()}>

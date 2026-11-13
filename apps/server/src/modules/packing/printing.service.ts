@@ -418,6 +418,77 @@ export class PrintingService {
     );
   }
 
+  /**
+   * D-1025: these printed pages did not come out of the printer (a jam, no paper, a printer that
+   * was off while Chrome said its print was over). Each goes back to `failed`, so its order is in
+   * Ready for label again, Print all or Retry prints it without a reason, and the order leaves
+   * "To pack" until its label prints. Only an order still confirmed: a packed order's label went
+   * on the parcel. All or nothing, naming the first page that cannot be put back.
+   */
+  async markNotPrinted(
+    context: ActiveContext,
+    request: AuditableRequest,
+    jobIds: readonly string[],
+  ) {
+    return mapPackingErrors(() =>
+      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        const ids = [...new Set(jobIds)].sort();
+        const seen = [];
+        for (const id of ids) seen.push(await this.jobInScope(tx, context, request, id, false));
+        const orderIds = [
+          ...new Set(seen.flatMap((job) => (job.order_id === null ? [] : [job.order_id]))),
+        ].sort();
+        // The order's row, then its lots, then the jobs: the lock order every print path takes.
+        for (const orderId of orderIds) await this.lockOrder(tx, context.orgId, orderId);
+        const facts = await this.orders.packingFacts(tx, context.orgId, orderIds);
+        const packedOn = facts.find((order) => order.status !== 'confirmed');
+        if (packedOn !== undefined) {
+          throw new PackingError(
+            'PRINT_JOB_STATE',
+            `Order ${packedOn.orderNo} is ${packedOn.status}: its label is already on the parcel.`,
+          );
+        }
+        const by = (await this.names(tx, context.orgId)).get(context.userId) ?? 'a person';
+        const message = `Did not come out of the printer, said ${by}.`.slice(0, 300);
+        const marked: repo.JobRow[] = [];
+        for (const before of seen) {
+          const job = await this.jobInScope(tx, context, request, before.id, true);
+          const failed =
+            job.state === 'printed' && job.document !== 'test'
+              ? await repo.markNotPrinted(tx, context.orgId, job.id, message)
+              : undefined;
+          if (failed === undefined) {
+            throw new PackingError(
+              'PRINT_JOB_STATE',
+              job.document === 'test'
+                ? 'A test page is not put back.'
+                : `Only a printed page can be put back${job.order_no === '' ? '' : ` (order ${job.order_no}'s is ${job.state})`}.`,
+            );
+          }
+          marked.push(failed);
+          await this.changed(tx, context.orgId, failed, null);
+          await this.audit.record(tx, {
+            orgId: context.orgId,
+            actorUserId: context.userId,
+            operation: 'update',
+            action: 'labels.job_not_printed',
+            entityType: 'print_job',
+            entityId: job.id,
+            before: { state: 'printed', printedAt: job.printed_at },
+            after: { state: 'failed' },
+            request,
+          });
+        }
+        // Out of "To pack" until a label prints again (D-1024's rule for moving it there).
+        const labelled = marked.flatMap((job) =>
+          job.document === 'label' && job.order_id !== null ? [job.order_id] : [],
+        );
+        await this.orders.clearSlipsPrinted(tx, context.orgId, labelled);
+        return { jobIds: marked.map((job) => job.id), orderIds };
+      }),
+    );
+  }
+
   async cancel(context: ActiveContext, request: AuditableRequest, jobId: string) {
     return mapPackingErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
@@ -1245,7 +1316,10 @@ export class PrintingService {
     job: repo.JobRow,
     confirmedBy: string | null,
   ): Promise<void> {
-    if (job.order_id !== null && job.document !== 'test') {
+    // D-1024: only its label, carrying the courier's consignment, moves an order to "To pack".
+    // A packing slip printed for an order still waiting for its booking used to move it there,
+    // and the hub then saw an order to pack that the courier had never heard of (D-928).
+    if (job.order_id !== null && job.document === 'label' && job.consignment_no !== null) {
       await this.orders.markSlipsPrinted(tx, orgId, [job.order_id]);
     }
     await this.changed(tx, orgId, job, null);

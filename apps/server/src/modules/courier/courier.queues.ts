@@ -63,6 +63,11 @@ export const COURIER_QUEUES = {
    * locked at that instant (the courier's own status path holds it).
    */
   recordHandover: 'delivery.record_handover',
+  /**
+   * D-1024: every quarter hour, a booking that spent its retries on the courier not answering
+   * is booked again, for a day after the order's first booking. Global: one pass over the brands.
+   */
+  rebookSweep: 'delivery.rebook_sweep',
 } as const;
 
 export const COURIER_QUEUE_DEFINITIONS: readonly QueueDefinition[] = [
@@ -176,6 +181,14 @@ export const COURIER_QUEUE_DEFINITIONS: readonly QueueDefinition[] = [
     // courier questions a brand of at most 15 s each fit well inside 14 minutes.
     retryLimit: 0,
     expireInSeconds: 840,
+  },
+  {
+    name: COURIER_QUEUES.rebookSweep,
+    scope: 'global',
+    cron: '*/15 * * * *',
+    // The next quarter hour tries again; the sweep itself only writes rows and enqueues.
+    retryLimit: 0,
+    expireInSeconds: 600,
   },
   {
     name: COURIER_QUEUES.recordHandover,

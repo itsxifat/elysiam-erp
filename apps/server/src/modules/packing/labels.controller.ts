@@ -22,6 +22,7 @@ import {
   readyForLabelQuerySchema,
   stationResultSchema,
 } from '@elysium/contracts';
+import { notPrintedSchema } from '@elysium/contracts/print-checks';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
@@ -196,6 +197,15 @@ export class LabelsController {
       .header('content-disposition', 'attachment; filename="print-log.csv"')
       .header('cache-control', 'no-store')
       .send(csv);
+  }
+
+  /** D-1025: printed pages that did not come out of the printer, back to Ready for label. */
+  @RequireAbility('update', 'Order')
+  @Post('jobs/not-printed')
+  @HttpCode(200)
+  async notPrinted(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const input = parse(notPrintedSchema, body);
+    return this.printing.markNotPrinted(requireContext(request), auditable(request), input.jobIds);
   }
 
   @RequireAbility('update', 'Order')

@@ -592,6 +592,7 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'POST /v1/labels/print',
   'GET /v1/labels/jobs',
   'GET /v1/labels/jobs/export',
+  'POST /v1/labels/jobs/not-printed',
   'POST /v1/labels/jobs/:id/retry',
   'POST /v1/labels/jobs/:id/cancel',
   'GET /v1/labels/orders/:orderId',

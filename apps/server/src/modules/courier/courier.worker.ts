@@ -69,6 +69,16 @@ export async function registerCourierJobs(deps: CourierWorkerDependencies): Prom
     report,
   );
 
+  // D-1024: bookings the courier never answered, booked again every quarter hour for a day.
+  await jobs.work(
+    COURIER_QUEUES.rebookSweep,
+    async () => {
+      const queued = await booking.rebookFailed();
+      if (queued > 0) logger.info({ queued }, 'failed bookings queued again');
+    },
+    report,
+  );
+
   // D-903: parcels handed over that the courier has not received, flagged once each.
   if (stuck !== undefined) {
     await jobs.work(

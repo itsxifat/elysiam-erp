@@ -732,6 +732,27 @@ export async function requeueFailed(
   return rows[0];
 }
 
+/**
+ * D-1025: a printed job the person says did not come out of the printer goes back to `failed`
+ * (migration 0179 allows this one move): it no longer counts as printed, so its order is back in
+ * Ready for label and printing it again is not a reprint. Retry or Print all prints it again.
+ */
+export async function markNotPrinted(
+  tx: Tx,
+  orgId: string,
+  id: string,
+  message: string,
+): Promise<JobRow | undefined> {
+  const rows = await tx.execute<JobRow>(sql`
+    update packing.print_jobs
+       set state = 'failed', printed_at = null, failed_at = now(), last_error = ${message},
+           updated_at = now()
+     where org_id = ${orgId} and id = ${id} and state = 'printed' and document <> 'test'
+    returning ${JOB_COLUMNS}
+  `);
+  return rows[0];
+}
+
 /** Cancel a waiting or failed job, or one left `sending` for good (ledger audit N3). */
 export async function cancelJob(
   tx: Tx,

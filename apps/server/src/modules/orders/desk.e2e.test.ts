@@ -445,7 +445,7 @@ describe('bulk print', () => {
     const first = await take(sales1, { assignedTo: sales1.userId });
     const second = await take(sales1, { assignedTo: sales1.userId });
 
-    for (const kind of ['label', 'invoice'] as const) {
+    for (const kind of ['packing_slip', 'invoice'] as const) {
       const response = await sales1.client.request(
         'GET',
         `/v1/orders/documents?ids=${first.id},${second.id}&kind=${kind}`,
@@ -454,8 +454,17 @@ describe('bulk print', () => {
       expect(response.headers['content-type']).toBe('application/pdf');
       expect(response.body.slice(0, 4)).toBe('%PDF');
     }
+    // D-1024: a label carries the courier's consignment; these orders are not booked yet.
+    const label = await sales1.client.request(
+      'GET',
+      `/v1/orders/documents?ids=${first.id},${second.id}&kind=label`,
+    );
+    expect(label.statusCode).toBe(409);
 
-    const single = await sales1.client.request('GET', `/v1/orders/${first.id}/document?kind=label`);
+    const single = await sales1.client.request(
+      'GET',
+      `/v1/orders/${first.id}/document?kind=packing_slip`,
+    );
     expect(single.statusCode).toBe(200);
   }, 180_000);
 });

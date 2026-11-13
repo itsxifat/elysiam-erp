@@ -183,6 +183,10 @@ export const PACKING_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call>
   }),
   'GET /v1/labels/jobs': () => ({ url: '/v1/labels/jobs' }),
   'GET /v1/labels/jobs/export': () => ({ url: '/v1/labels/jobs/export' }),
+  'POST /v1/labels/jobs/not-printed': () => ({
+    url: '/v1/labels/jobs/not-printed',
+    body: { jobIds: [randomUUID()] },
+  }),
   'POST /v1/labels/jobs/:id/retry': () => ({ url: `/v1/labels/jobs/${randomUUID()}/retry` }),
   'POST /v1/labels/jobs/:id/cancel': () => ({ url: `/v1/labels/jobs/${randomUUID()}/cancel` }),
   'GET /v1/labels/orders/:orderId': () => ({ url: `/v1/labels/orders/${randomUUID()}` }),

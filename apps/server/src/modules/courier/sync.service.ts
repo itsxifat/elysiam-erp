@@ -1035,6 +1035,8 @@ export class CourierSyncService {
           bookedAt: row.booked_at,
           statusChangedAt: row.status_changed_at,
           hasReturnReceipt: row.has_return_receipt,
+          bookingFailureMessage:
+            row.booking_state === 'failed' ? row.booking_failure_message : null,
         })),
       };
     });

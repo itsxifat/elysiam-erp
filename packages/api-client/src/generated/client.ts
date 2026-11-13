@@ -1970,6 +1970,11 @@ export const OPERATIONS = {
     path: '/v1/labels/jobs/{id}/retry',
     ability: 'update:Order',
   },
+  postV1LabelsJobsNotPrinted: {
+    method: 'POST',
+    path: '/v1/labels/jobs/not-printed',
+    ability: 'update:Order',
+  },
   postV1LabelsPrint: { method: 'POST', path: '/v1/labels/print', ability: 'update:Order' },
   postV1LabelsPrinters: {
     method: 'POST',
@@ -4920,6 +4925,9 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.postV1LabelsJobsByIdRetry, input, options),
+    /** POST /v1/labels/jobs/not-printed */
+    postV1LabelsJobsNotPrinted: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1LabelsJobsNotPrinted, undefined, options),
     /** POST /v1/labels/print */
     postV1LabelsPrint: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1LabelsPrint, undefined, options),

@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
-import { withOrg, type Tx } from '@elysium/db';
+import { withGlobal, withOrg, type Tx } from '@elysium/db';
+import { sql } from 'drizzle-orm';
 import { businessDate, poisha } from '@elysium/domain';
 import { normalizeStatus, statusDedupeKey, type ParcelInput } from '@elysium/domain/courier';
 
@@ -378,6 +379,67 @@ export class BookingService implements OnModuleInit {
     });
 
     return { consignmentId, enqueued: true };
+  }
+
+  /**
+   * D-1024: the bookings that ran out of retries because the courier did not answer (Steadfast's
+   * timeouts on 2026-11-11: five retries in four and a half minutes, then nothing), booked again
+   * every quarter hour for a day after the order's first booking. Only an order still confirmed:
+   * its label waits for the booking. Each is its own transaction, so one refusal leaves the rest;
+   * `reserveConsignment` writes a new consignment and enqueues it (no courier call here).
+   */
+  async rebookFailed(): Promise<number> {
+    const orgIds = await withGlobal(async (tx) =>
+      (
+        await tx.execute<{ id: string }>(
+          sql`select id from org.organizations where is_active order by slug`,
+        )
+      ).map((row) => row.id),
+    );
+    let queued = 0;
+    for (const orgId of orgIds) {
+      const actor = { orgId, userId: repo.REBOOK_BY };
+      let candidates: { order_id: string }[];
+      try {
+        candidates = await withOrg(actor, (tx) => repo.rebookCandidates(tx, orgId, 50));
+      } catch (error) {
+        this.logger.warn(
+          `re-booking sweep of org ${orgId} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        continue;
+      }
+      for (const candidate of candidates) {
+        try {
+          const outcome = await withOrg(actor, async (tx) => {
+            const now = await this.orders.statusOf(tx, orgId, candidate.order_id);
+            if (now?.status !== 'confirmed') return null;
+            const booked = await this.reserveConsignment(tx, actor, {
+              orderId: candidate.order_id,
+              automatic: true,
+            });
+            if (booked?.enqueued === true) {
+              await this.audit.record(tx, {
+                orgId,
+                actorUserId: null,
+                operation: 'create',
+                action: 'courier.booking.retried',
+                entityType: 'Order',
+                entityId: candidate.order_id,
+                before: { bookingState: 'failed' },
+                after: { consignmentId: booked.consignmentId, automatic: true },
+              });
+            }
+            return booked;
+          });
+          if (outcome?.enqueued === true) queued += 1;
+        } catch (error) {
+          this.logger.warn(
+            `re-booking an order of org ${orgId} failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    }
+    return queued;
   }
 
   /** The desk's "book this now" route, for an org whose policy is `manual` (§9). */
@@ -777,6 +839,21 @@ export class BookingService implements OnModuleInit {
         );
       }
 
+      // D-1024: an automatic re-booking that fails again has said so once already (the first
+      // failure's alert): it is recorded, and the sweep tries again, without a fresh alert.
+      if (consignment.created_by === repo.REBOOK_BY) {
+        await this.audit.record(tx, {
+          orgId: input.orgId,
+          actorUserId: null,
+          operation: 'update',
+          action: 'courier.booking.failed',
+          entityType: 'Order',
+          entityId: consignment.order_id,
+          before: { bookingState: consignment.booking_state },
+          after: { bookingState: 'failed', code: input.code, automatic: true },
+        });
+        return;
+      }
       await emit(
         tx,
         'delivery.booking_failed',

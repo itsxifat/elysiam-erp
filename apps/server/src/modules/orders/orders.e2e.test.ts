@@ -710,7 +710,6 @@ describe('§22’s invoice and packing slip', () => {
       'kind=invoice',
       'kind=packing_slip',
       'kind=packing_slip&paper=a5',
-      'kind=label',
     ]) {
       const response = await admin.client.request(
         'GET',
@@ -726,6 +725,10 @@ describe('§22’s invoice and packing slip', () => {
     );
     expect(batch.statusCode, batch.body.slice(0, 200)).toBe(200);
     expect(batch.headers['content-disposition']).toContain('packing-slip-a5');
+    // D-1024: the label waits for the booking (rendered for a booked order in the documents
+    // review suite); this order is not booked.
+    const label = await admin.client.request('GET', `/v1/orders/${order.id}/document?kind=label`);
+    expect(label.statusCode).toBe(409);
   }, 180_000);
 });
 

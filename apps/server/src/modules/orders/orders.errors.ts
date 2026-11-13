@@ -37,6 +37,8 @@ const STATUS: Readonly<Partial<Record<ErrorCode, number>>> = {
   // reloads and tries again; a 400 would tell it to change the body instead.
   ORDER_TRANSITION_INVALID: 409,
   ORDER_ALREADY_CLAIMED: 409,
+  // D-928: a label waits for its booking (the Orders page's own label PDF).
+  LABEL_NOT_BOOKED: 409,
   ORDER_IMMUTABLE: 409,
   ORDER_LINES_FROZEN: 409,
   ORDER_EVENT_IMMUTABLE: 409,

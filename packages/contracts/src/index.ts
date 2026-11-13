@@ -93,3 +93,5 @@ export type * from './customers.js';
 // Removing a deactivated staff sign-in (D-1023): the schema is the `@elysium/contracts/staff-removal`
 // subpath's, out of the console's first download; the types are here too, for the generated client.
 export type * from './staff-removal.js';
+// D-1025: the print check's input; the schema is the `@elysium/contracts/print-checks` subpath's.
+export type * from './print-checks.js';

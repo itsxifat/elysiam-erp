@@ -52,6 +52,8 @@ export interface ParcelRow {
   readonly bookedAt: string | null;
   readonly statusChangedAt: string | null;
   readonly hasReturnReceipt: boolean;
+  /** Why a failed booking failed, in the adapter's words; null otherwise. */
+  readonly bookingFailureMessage: string | null;
 }
 
 export type StuckReason =
@@ -302,6 +304,13 @@ export function bookParcel(
   orderId: string,
 ): Promise<{ consignmentId: string | null; enqueued: boolean }> {
   return api.post('/v1/courier/parcels', { orderId });
+}
+
+/** D-1024: book these orders again after a failed booking (M15's bulk booking, one by one). */
+export function bookParcels(orderIds: readonly string[]): Promise<{
+  results: readonly { orderId: string; enqueued: boolean; code: string | null }[];
+}> {
+  return api.post('/v1/courier/parcels/bulk', { orderIds });
 }
 
 /** A rider signed for the parcel; ships the order if it is still waiting to ship (D-391). */

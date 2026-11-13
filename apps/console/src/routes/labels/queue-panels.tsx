@@ -15,7 +15,7 @@ import {
 } from '@elysium/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Download, Printer, RotateCcw, Tag, X } from 'lucide-react';
+import { Download, Printer, PrinterX, RotateCcw, Tag, X } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 
 import { useArrivals } from '../../alive/motion.js';
@@ -25,6 +25,7 @@ import {
   cancelJob,
   exportJobsUrl,
   listJobs,
+  markNotPrinted,
   readyForLabel,
   retryJob,
   type JobFilters,
@@ -41,6 +42,7 @@ import {
   useHubLocations,
   usePrint,
 } from './parts.js';
+import { PrintCheckPanel } from './print-check.js';
 
 /** Labels' work lists (M46, D-817, D-818): Ready for label, the Queue and the Print log. */
 
@@ -108,6 +110,7 @@ export function ReadyPanel() {
 
   return (
     <div className="space-y-4">
+      <PrintCheckPanel />
       <p className="text-sm text-muted-foreground" data-testid="ready-lead">
         {t('lb.ready.lead')}
       </p>
@@ -409,6 +412,15 @@ export function LogPanel() {
     queryFn: () => listJobs(filters),
   });
   const reprint = usePrint(() => undefined);
+  const queryClient = useQueryClient();
+  const [putBackError, setPutBackError] = useState<string | null>(null);
+  // D-1025: a page that did not come out of the printer, back to Ready for label.
+  const putBack = useMutation({
+    mutationFn: (jobId: string) => markNotPrinted([jobId]),
+    onMutate: () => setPutBackError(null),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['labels'] }),
+    onError: (error) => setPutBackError(error instanceof Error ? error.message : t('lb.failed')),
+  });
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
@@ -482,22 +494,33 @@ export function LogPanel() {
             jobs={log.data.items}
             actions={(job) =>
               job.orderId === null || job.document === 'test' || job.state !== 'printed' ? null : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    const orderId = job.orderId;
-                    if (orderId === null || job.document === 'test') return;
-                    reprint.print({
-                      orderIds: [orderId],
-                      documents: [job.document],
-                      lots: [job.lot],
-                    });
-                  }}
-                >
-                  <RotateCcw aria-hidden />
-                  {t('lb.job.reprint')}
-                </Button>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={putBack.isPending}
+                    onClick={() => putBack.mutate(job.id)}
+                  >
+                    <PrinterX aria-hidden />
+                    {t('lb.check.didNotPrint')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      const orderId = job.orderId;
+                      if (orderId === null || job.document === 'test') return;
+                      reprint.print({
+                        orderIds: [orderId],
+                        documents: [job.document],
+                        lots: [job.lot],
+                      });
+                    }}
+                  >
+                    <RotateCcw aria-hidden />
+                    {t('lb.job.reprint')}
+                  </Button>
+                </div>
               )
             }
           />
@@ -526,9 +549,9 @@ export function LogPanel() {
           </div>
         </>
       )}
-      {reprint.error === null ? null : (
+      {reprint.error === null && putBackError === null ? null : (
         <p role="alert" className="text-sm text-destructive-text">
-          {reprint.error}
+          {reprint.error ?? putBackError}
         </p>
       )}
       {reprint.dialog}

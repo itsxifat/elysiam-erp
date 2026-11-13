@@ -17,6 +17,10 @@
       "types": "./dist/tracking.d.ts",
       "default": "./dist/tracking.js"
     },
+    "./print-checks": {
+      "types": "./dist/print-checks.d.ts",
+      "default": "./dist/print-checks.js"
+    },
     "./staff-removal": {
       "types": "./dist/staff-removal.d.ts",
       "default": "./dist/staff-removal.js"

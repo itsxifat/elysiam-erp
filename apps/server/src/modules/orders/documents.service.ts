@@ -106,6 +106,7 @@ export class DocumentsService {
     paper: DocumentPaper = 'a4',
   ): Promise<{ bytes: Uint8Array; filename: string }> {
     const gathered = await this.gather(context, request, orderId);
+    if (kind === 'label') assertBooked([gathered.data]);
     const [fonts, logo] = await Promise.all([
       loadFonts(),
       this.logo(context.orgId, gathered.logoFileId),
@@ -153,6 +154,7 @@ export class DocumentsService {
       documents.push(gathered.data);
     }
     if (first === undefined) throw new OrdersError('ORDER_NOT_FOUND', 'No orders to print.');
+    if (kind === 'label') assertBooked(documents);
 
     const [fonts, logo] = await Promise.all([
       loadFonts(),
@@ -345,5 +347,20 @@ export class DocumentsService {
       );
       return null;
     }
+  }
+}
+
+/**
+ * D-928 for the Orders page's own label PDF: a label carries the courier's consignment, so it
+ * prints only once the order is booked. Printing one that says "Not booked" put parcels on the
+ * shelf that the courier had never heard of; the whole batch is refused, naming the order.
+ */
+function assertBooked(documents: readonly OrderDocumentData[]): void {
+  const unbooked = documents.find((one) => (one.courier?.consignmentNo?.trim() ?? '') === '');
+  if (unbooked !== undefined) {
+    throw new OrdersError(
+      'LABEL_NOT_BOOKED',
+      `Order ${unbooked.orderNo} is not booked with a courier yet: its label prints once the courier gives it a consignment number.`,
+    );
   }
 }

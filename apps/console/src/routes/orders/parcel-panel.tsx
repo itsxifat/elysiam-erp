@@ -78,7 +78,10 @@ export function ParcelPanel({
   const waiting = BEFORE_SHIPMENT.includes(order.status);
   // An order with no courier is booked with the brand's default (D-952); with none, the server's
   // refusal names the fix and shows below.
-  const mayBook = mayUpdate && waiting && items.length === 0;
+  // D-1024: a booking that failed can be booked again (a new consignment); the system also books
+  // a timed-out one again every quarter hour for a day.
+  const allFailed = items.length > 0 && items.every((parcel) => parcel.bookingState === 'failed');
+  const mayBook = mayUpdate && waiting && (items.length === 0 || allFailed);
 
   return (
     <section
@@ -111,6 +114,9 @@ export function ParcelPanel({
               <p className="text-xs text-muted-foreground tabular-nums">
                 {t('orders.parcel.consignment')}: {parcel.consignmentNo ?? '—'}
               </p>
+              {parcel.bookingState === 'failed' && parcel.bookingFailureMessage !== null ? (
+                <p className="text-xs text-destructive-text">{parcel.bookingFailureMessage}</p>
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 <Link
                   to={courierPath(`/courier/parcels/${parcel.id}`)}
@@ -133,9 +139,12 @@ export function ParcelPanel({
           ))}
         </ul>
       )}
+      {mayBook && allFailed ? (
+        <p className="text-xs text-muted-foreground">{ct('courier.booking.autoRetry')}</p>
+      ) : null}
       {mayBook ? (
         <Button size="sm" variant="outline" disabled={book.isPending} onClick={() => book.mutate()}>
-          {t('orders.parcel.book')}
+          {allFailed ? ct('courier.booking.retry') : t('orders.parcel.book')}
         </Button>
       ) : null}
       {problem === null ? null : (

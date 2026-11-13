@@ -60,6 +60,12 @@ const en = {
   'lb.ready.empty': 'Nothing is waiting for a label',
   'lb.ready.emptyDetail': 'A confirmed order waits here until its label is printed.',
   'lb.ready.notBooked': 'Not booked yet',
+  'lb.check.title': 'Check the last print',
+  'lb.check.lead':
+    'pages printed in the last 30 minutes. Tick any that did not come out of the printer: they go back to Ready for label and print again without a reason.',
+  'lb.check.allGood': 'All came out',
+  'lb.check.didNotPrint': 'Didn’t print',
+  'lb.check.putBack': 'pages back in Ready for label. Print them again.',
   'lb.ready.printAll': 'Print all labels',
   'lb.ready.printSelected': 'Print selected',
   'lb.ready.queued': 'labels queued',

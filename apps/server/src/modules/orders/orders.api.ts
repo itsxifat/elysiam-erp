@@ -1063,6 +1063,12 @@ export interface OrdersApi {
    */
   markSlipsPrinted(tx: Tx, orgId: string, orderIds: readonly string[]): Promise<readonly string[]>;
 
+  /**
+   * D-1025: these confirmed orders' labels did not come out of the printer after all, so they
+   * leave "To pack" until a label prints again. Other statuses change nothing.
+   */
+  clearSlipsPrinted(tx: Tx, orgId: string, orderIds: readonly string[]): Promise<void>;
+
   // --- M47: phone calls through Envo (D-834, D-835, D-838) -------------------------------------
 
   /**
@@ -1590,6 +1596,10 @@ export class OrdersApiService implements OrdersApi {
     const ids = [...new Set(orderIds)].sort();
     const marked = await repo.markSlipsPrinted(tx, orgId, ids, sql`true`);
     return marked.map((row) => row.id);
+  }
+
+  async clearSlipsPrinted(tx: Tx, orgId: string, orderIds: readonly string[]): Promise<void> {
+    await repo.clearSlipsPrinted(tx, orgId, [...new Set(orderIds)].sort());
   }
 
   async phoneCallTarget(

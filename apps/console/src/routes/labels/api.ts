@@ -244,6 +244,9 @@ export const exportJobsUrl = (filters: JobFilters) =>
 
 export const retryJob = (id: string) => api.post(`/v1/labels/jobs/${id}/retry`);
 export const cancelJob = (id: string) => api.post(`/v1/labels/jobs/${id}/cancel`);
+/** D-1025: printed pages that did not come out of the printer, back to Ready for label. */
+export const markNotPrinted = (jobIds: readonly string[]) =>
+  api.post<{ jobIds: string[]; orderIds: string[] }>('/v1/labels/jobs/not-printed', { jobIds });
 
 export interface PrintRequest {
   readonly orderIds: readonly string[];

@@ -58,6 +58,10 @@ const en = {
   'courier.booking.booked': 'Booked',
   'courier.booking.failed': 'Booking failed',
   'courier.booking.cancelled': 'Cancelled',
+  'courier.booking.retry': 'Book again',
+  'courier.booking.autoRetry':
+    'If the courier did not answer, the system books it again every 15 minutes for a day. You can book it again now.',
+  'courier.booking.retried': 'orders queued to book again',
   'courier.parcels.heading': 'Parcels',
   'courier.parcels.caption': 'Every parcel booked with a courier, newest first.',
   'courier.parcels.emptyTitle': 'No parcels yet',

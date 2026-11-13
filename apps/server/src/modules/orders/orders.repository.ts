@@ -1299,6 +1299,21 @@ export async function callAttemptsOf(
  * Mark the slips of these confirmed orders printed (M41, D-719), in the caller's scope. Returns
  * the orders it marked; an order already marked keeps its first time.
  */
+/** D-1025: back out of "To pack": the label did not come out of the printer. Confirmed only. */
+export async function clearSlipsPrinted(
+  tx: Tx,
+  orgId: string,
+  ids: readonly string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  await tx.execute(sql`
+    update sales.orders o set slip_printed_at = null, updated_at = now()
+    where o.org_id = ${orgId}
+      and o.id = any (${sql.param([...ids])}::uuid[])
+      and o.status = 'confirmed' and o.slip_printed_at is not null
+  `);
+}
+
 export async function markSlipsPrinted(
   tx: Tx,
   orgId: string,
