@@ -3114,8 +3114,6 @@ const en = {
   'users.deactivatedNote': 'Deactivated here. Tick a role and save to give them access again.',
   'users.deactivate': 'Deactivate',
   'users.deactivateTitle': 'Deactivate this person?',
-  'users.deactivateDetail':
-    'Their roles here end and they are signed out at once. Everything they recorded stays. You can give them a role again later.',
   'users.fieldReason': 'Reason',
   'users.reasonHint': 'Recorded in the audit log, and shown to the admin who approves.',
   'users.reasonRequired': 'Say why, in a few words.',

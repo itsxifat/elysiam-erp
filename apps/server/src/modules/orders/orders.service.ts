@@ -50,7 +50,7 @@ import { emit } from '../../platform/events/outbox.js';
 import { assertInScope } from '../../platform/auth/scope.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import { CATALOG_API, type CatalogApi, type CatalogSku } from '../catalog/catalog.api.js';
-import { IAM_API, type IamApi } from '../iam/iam.api.js';
+import { IAM_API, lockPeopleForAssignment, type IamApi } from '../iam/iam.api.js';
 import { INVENTORY_API, type InventoryApi } from '../inventory/inventory.api.js';
 import { LEDGER_API, type LedgerApi } from '../ledger/ledger.api.js';
 import { CustomersService } from './customers.service.js';
@@ -2065,6 +2065,7 @@ export class OrdersService {
   ) {
     return mapOrderErrors(async () =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        if (target !== null) await lockPeopleForAssignment(tx, [target]);
         // D-725: a sales agent reaches a colleague's order here too, so a refusal names the owner.
         const order = await this.lockReadable(tx, context, request, id);
         const previous = order.assigned_to;

@@ -20,6 +20,7 @@ import {
   type InjectedResponse,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { seedCustomer, seedOrder } from '../orders/orders.testing.js';
 
 /**
  * The staff screen's API against real Postgres (gaps-users-auth, D-400 to D-409).
@@ -925,5 +926,332 @@ describe('POST /v1/users on someone from another brand (M30 A5, D-412)', () => {
     });
     expect(added.statusCode, added.body).toBe(201);
     expect(json<{ created: boolean }>(added).created).toBe(false);
+  });
+});
+
+// --- lifecycle cleanup and permanent removal ----------------------------------------------
+
+describe('staff lifecycle', () => {
+  async function ageConfirmation(userId: string, actorId = admin.userId, expired = false) {
+    await withGlobal((tx) =>
+      tx.execute(sql`
+      update iam.verifications set created_at = now() - interval '20 seconds',
+        expires_at = ${expired ? sql`now() - interval '1 second'` : sql`expires_at`}
+      where identifier = ${`staff-removal:${ORG_A}:${actorId}:${userId}`}
+    `),
+    );
+  }
+
+  async function preview(person: Member) {
+    const response = await admin.client.request(
+      'POST',
+      `/v1/users/${person.userId}/removal-preview`,
+    );
+    expect(response.statusCode, response.body).toBe(201);
+    return json<{ token: string; warningSeconds: number }>(response);
+  }
+
+  it('releases terminals, scanners, extensions, desk settings and employee links only in this brand', async () => {
+    const person = await member(['warehouse', 'sales'], {
+      alsoIn: { orgId: ORG_B, role: 'warehouse' },
+    });
+    const replacement = await member(['warehouse']);
+    const terminalIds = new Map<string, string>();
+    for (const orgId of [ORG_A, ORG_B]) {
+      await withSystem(
+        async (tx) => {
+          const [terminal] = await tx.execute<{ id: string }>(sql`
+          insert into packing.terminals (org_id, kind, name, created_by, updated_by)
+          values (${orgId}, 'packing', ${`Desk ${randomUUID().slice(0, 8)}`}, ${admin.userId}, ${admin.userId}) returning id
+        `);
+          if (terminal === undefined) throw new Error('no terminal');
+          terminalIds.set(orgId, terminal.id);
+          await tx.execute(sql`insert into packing.terminal_members (org_id, terminal_id, user_id, assigned_by)
+          values (${orgId}, ${terminal.id}, ${person.userId}, ${admin.userId})`);
+          await tx.execute(sql`insert into packing.terminal_devices
+          (org_id, terminal_id, label, token_sha256, bound_by, last_user_id, user_since)
+          values (${orgId}, ${terminal.id}, 'Shared PC', ${randomUUID().replaceAll('-', '').repeat(2)},
+            ${admin.userId}, ${person.userId}, now())`);
+          await tx.execute(sql`insert into packing.scanner_devices
+          (org_id, user_id, label, token_sha256, via, expires_at)
+          values (${orgId}, ${person.userId}, 'Phone', ${randomUUID().replaceAll('-', '').repeat(2)}, 'console', now() + interval '1 day')`);
+          await tx.execute(sql`insert into team.desk_profiles (org_id, user_id, work_types, updated_by)
+          values (${orgId}, ${person.userId}, array['orders', 'messages'], ${admin.userId})`);
+          await tx.execute(sql`insert into team.presence (org_id, user_id, last_seen_at, state)
+          values (${orgId}, ${person.userId}, now(), 'active')`);
+          const [connection] = await tx.execute<{
+            id: string;
+          }>(sql`insert into telephony.connections
+          (org_id, name, base_url, created_by, updated_by) values (${orgId}, 'Test phone', 'https://envo.example.invalid', ${admin.userId}, ${admin.userId}) returning id`);
+          await tx.execute(sql`insert into telephony.extension_assignments
+          (org_id, connection_id, extension, user_id, assigned_by)
+          values (${orgId}, ${connection?.id}, '101', ${person.userId}, ${admin.userId})`);
+          await tx.execute(sql`insert into hr.employees
+          (org_id, user_id, code, full_name, join_date, status, payout_method, created_by)
+          values (${orgId}, ${person.userId}, ${randomUUID().slice(0, 8)}, 'Historical employee', '2026-01-01', 'active', 'cash', ${admin.userId})`);
+        },
+        { orgId },
+      );
+    }
+    const response = await admin.client.request('POST', `/v1/users/${person.userId}/deactivate`, {
+      body: {},
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    for (const orgId of [ORG_A, ORG_B]) {
+      await withSystem(
+        async (tx) => {
+          const [row] = await tx.execute<{
+            members: number;
+            extensions: number;
+            scanners: number;
+            working: number;
+            profile: string[];
+            paused: boolean;
+            employee_user: string | null;
+          }>(sql`select
+          (select count(*)::int from packing.terminal_members where org_id = ${orgId} and user_id = ${person.userId}) as members,
+          (select count(*)::int from telephony.extension_assignments where org_id = ${orgId} and user_id = ${person.userId}) as extensions,
+          (select count(*)::int from packing.scanner_devices where org_id = ${orgId} and user_id = ${person.userId} and revoked_at is null) as scanners,
+          (select count(*)::int from packing.terminal_devices where org_id = ${orgId} and last_user_id = ${person.userId}) as working,
+          (select work_types from team.desk_profiles where org_id = ${orgId} and user_id = ${person.userId}) as profile,
+          (select paused from team.presence where org_id = ${orgId} and user_id = ${person.userId}) as paused,
+          (select user_id from hr.employees where org_id = ${orgId} and full_name = 'Historical employee') as employee_user`);
+          expect(row).toEqual(
+            orgId === ORG_A
+              ? {
+                  members: 0,
+                  extensions: 0,
+                  scanners: 0,
+                  working: 0,
+                  profile: [],
+                  paused: true,
+                  employee_user: null,
+                }
+              : {
+                  members: 1,
+                  extensions: 1,
+                  scanners: 1,
+                  working: 1,
+                  profile: ['orders', 'messages'],
+                  paused: false,
+                  employee_user: person.userId,
+                },
+          );
+        },
+        { orgId },
+      );
+    }
+    const assigned = await admin.client.request(
+      'PUT',
+      `/v1/terminals/${terminalIds.get(ORG_A) ?? ''}/members`,
+      {
+        body: { userIds: [replacement.userId] },
+      },
+    );
+    expect(assigned.statusCode, assigned.body).toBe(200);
+    const inactive = await admin.client.request(
+      'PUT',
+      `/v1/terminals/${terminalIds.get(ORG_A) ?? ''}/members`,
+      {
+        body: { userIds: [person.userId, replacement.userId] },
+      },
+    );
+    expect(inactive.statusCode).toBe(404);
+    // Reactivation restores access, but no previous terminal/extension assignment.
+    expect(
+      (
+        await admin.client.request('PUT', `/v1/users/${person.userId}/roles`, {
+          body: { roles: [{ role: 'warehouse' }] },
+        })
+      ).statusCode,
+    ).toBe(200);
+  });
+
+  it('releases open orders and conversations, withdraws pending offers and preserves completed history', async () => {
+    const person = await member(['sales']);
+    const customer = await seedCustomer(ORG_A, {
+      name: 'Lifecycle buyer',
+      phoneE164: '+8801711000000',
+    });
+    const open = await seedOrder(ORG_A, {
+      customerId: customer,
+      status: 'pending',
+      lines: [],
+      assignedTo: person.userId,
+      createdBy: person.userId,
+    });
+    const done = await seedOrder(ORG_A, {
+      customerId: customer,
+      status: 'delivered',
+      lines: [],
+      assignedTo: person.userId,
+      createdBy: person.userId,
+    });
+    const offered = await seedOrder(ORG_A, { customerId: customer, status: 'pending', lines: [] });
+    const conversations = [randomUUID(), randomUUID(), randomUUID()];
+    await withSystem(
+      async (tx) => {
+        await tx.execute(sql`insert into sales.order_offers (org_id, order_id, user_id, expires_at)
+        values (${ORG_A}, ${offered.id}, ${person.userId}, now() + interval '1 minute')`);
+        const [channel] = await tx.execute<{ id: string }>(sql`insert into inbox.channels
+        (org_id, kind, external_id, enabled, updated_by) values (${ORG_A}, 'messenger', '900000000000099', true, ${admin.userId})
+        on conflict (org_id, kind) do update set updated_by = excluded.updated_by returning id`);
+        const [contact] = await tx.execute<{ id: string }>(sql`insert into inbox.contacts
+        (org_id, display_name) values (${ORG_A}, 'Lifecycle contact') returning id`);
+        for (const [index, id] of conversations.entries()) {
+          const [identity] = await tx.execute<{ id: string }>(sql`insert into inbox.identities
+          (org_id, contact_id, channel_id, external_user_id) values (${ORG_A}, ${contact?.id}, ${channel?.id}, ${id}) returning id`);
+          await tx.execute(sql`insert into inbox.conversations
+          (id, org_id, channel_id, contact_id, identity_id, status, assigned_to, assigned_at)
+          values (${id}, ${ORG_A}, ${channel?.id}, ${contact?.id}, ${identity?.id}, ${index === 1 ? 'closed' : 'open'},
+            ${index === 2 ? null : person.userId}, ${index === 2 ? sql`null` : sql`now()`})`);
+        }
+        await tx.execute(sql`insert into inbox.conversation_offers (org_id, conversation_id, user_id, expires_at)
+        values (${ORG_A}, ${conversations[2]}, ${person.userId}, now() + interval '1 minute')`);
+      },
+      { orgId: ORG_A },
+    );
+    const response = await admin.client.request('POST', `/v1/users/${person.userId}/deactivate`, {
+      body: {},
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    await withSystem(
+      async (tx) => {
+        const orders = await tx.execute<{
+          id: string;
+          assigned_to: string | null;
+          created_by: string;
+        }>(sql`
+        select id, assigned_to, created_by from sales.orders where id in (${open.id}, ${done.id})`);
+        expect(orders.find((row) => row.id === open.id)).toMatchObject({
+          assigned_to: null,
+          created_by: person.userId,
+        });
+        expect(orders.find((row) => row.id === done.id)).toMatchObject({
+          assigned_to: person.userId,
+          created_by: person.userId,
+        });
+        const inbox = await tx.execute<{ id: string; assigned_to: string | null }>(sql`
+        select id, assigned_to from inbox.conversations where id in (${conversations[0]}, ${conversations[1]})`);
+        expect(inbox.find((row) => row.id === conversations[0])?.assigned_to).toBeNull();
+        expect(inbox.find((row) => row.id === conversations[1])?.assigned_to).toBe(person.userId);
+        const offers = await tx.execute<{
+          status: string;
+        }>(sql`select status from sales.order_offers where user_id = ${person.userId}
+        union all select status from inbox.conversation_offers where user_id = ${person.userId}`);
+        expect(offers.map((row) => row.status)).toEqual(['withdrawn', 'withdrawn']);
+      },
+      { orgId: ORG_A },
+    );
+  });
+
+  it('enforces the wait, name, actor and token; erases the sign-in and keeps anonymous history', async () => {
+    const person = await member(['sales']);
+    const signed = await session(person, ORG_A);
+    const terminalId = randomUUID();
+    await withSystem(
+      (tx) =>
+        tx.execute(sql`
+          insert into packing.terminals (id, org_id, kind, name, created_by, updated_by)
+          values (${terminalId}, ${ORG_A}, 'packing', ${`History ${randomUUID().slice(0, 8)}`}, ${person.userId}, ${admin.userId})
+        `),
+      { orgId: ORG_A },
+    );
+    expect(
+      (await admin.client.request('POST', `/v1/users/${person.userId}/deactivate`, { body: {} }))
+        .statusCode,
+    ).toBe(201);
+    const challenge = await preview(person);
+    const input = {
+      token: challenge.token,
+      confirmationName: 'Staff sales',
+      warningsAcknowledged: 3,
+    };
+    const path = `/v1/users/${person.userId}/remove`;
+    expect((await admin.client.request('POST', path, { body: input })).statusCode).toBe(409);
+    await ageConfirmation(person.userId);
+    expect((await admin2.client.request('POST', path, { body: input })).statusCode).toBe(409);
+    expect(
+      (await admin.client.request('POST', path, { body: { ...input, confirmationName: 'wrong' } }))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (await admin.client.request('POST', path, { body: { ...input, warningsAcknowledged: 2 } }))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (await admin.client.request('POST', path, { body: { ...input, token: '0'.repeat(64) } }))
+        .statusCode,
+    ).toBe(409);
+    const removed = await admin.client.request('POST', path, { body: input });
+    expect(removed.statusCode, removed.body).toBe(201);
+    expect((await staff()).items.some((row) => row.userId === person.userId)).toBe(false);
+    const named = await admin.client.request('GET', `/v1/staff-names?ids=${person.userId}`);
+    expect(json<{ people: { name: string }[] }>(named).people[0]?.name).toBe('Deleted staff');
+    expect((await signed.request('GET', '/v1/me')).statusCode).toBe(401);
+    expect((await signIn(person.email)).response.statusCode).not.toBe(200);
+    expect((await admin.client.request('POST', path, { body: input })).statusCode).toBe(404);
+    expect(
+      (
+        await admin.client.request('PUT', `/v1/users/${person.userId}/roles`, {
+          body: { roles: [{ role: 'sales' }] },
+        })
+      ).statusCode,
+    ).toBe(404);
+    await withSystem(
+      async (tx) => {
+        const [user] = await tx.execute<{
+          name: string;
+          email: string;
+          active: boolean;
+          accounts: number;
+        }>(sql`
+        select name, email, is_active as active, (select count(*)::int from iam.accounts where user_id = ${person.userId}) as accounts
+        from iam.users where id = ${person.userId}`);
+        expect(user).toMatchObject({ name: 'Deleted staff', active: false, accounts: 0 });
+        expect(user?.email).toMatch(/@deleted\.invalid$/);
+        const [history] = await tx.execute<{ created_by: string }>(
+          sql`select created_by from packing.terminals where id = ${terminalId}`,
+        );
+        expect(history?.created_by).toBe(person.userId);
+      },
+      { orgId: ORG_A },
+    );
+    expect(
+      (await auditRowsFor(ORG_A, person.userId)).some((row) => row.action === 'iam.user_removed'),
+    ).toBe(true);
+  });
+
+  it('refuses active staff, yourself, other-brand staff and super admins; expires confirmations', async () => {
+    const person = await member(['warehouse']);
+    expect(
+      (await admin.client.request('POST', `/v1/users/${person.userId}/removal-preview`)).statusCode,
+    ).toBe(409);
+    expect(
+      (await admin.client.request('POST', `/v1/users/${admin.userId}/removal-preview`)).statusCode,
+    ).toBe(403);
+    const other = await member(['sales'], { orgId: ORG_B });
+    expect(
+      (await admin.client.request('POST', `/v1/users/${other.userId}/removal-preview`)).statusCode,
+    ).toBe(404);
+    const shared = await member(['sales'], { alsoIn: { orgId: ORG_B, role: 'sales' } });
+    await admin.client.request('POST', `/v1/users/${shared.userId}/deactivate`, { body: {} });
+    expect(
+      (await admin.client.request('POST', `/v1/users/${shared.userId}/removal-preview`)).statusCode,
+    ).toBe(403);
+    await admin.client.request('POST', `/v1/users/${person.userId}/deactivate`, { body: {} });
+    const challenge = await preview(person);
+    await ageConfirmation(person.userId, admin.userId, true);
+    expect(
+      (
+        await admin.client.request('POST', `/v1/users/${person.userId}/remove`, {
+          body: {
+            token: challenge.token,
+            confirmationName: 'Staff warehouse',
+            warningsAcknowledged: 3,
+          },
+        })
+      ).statusCode,
+    ).toBe(409);
   });
 });

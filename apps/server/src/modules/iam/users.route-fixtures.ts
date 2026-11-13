@@ -51,6 +51,18 @@ export const USERS_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call> |
     url: `/v1/users/${await salesPerson()}/deactivate`,
     body: { reason: 'route matrix' },
   }),
+  // An active person reaches the handler, then is refused: deactivation is required first.
+  'POST /v1/users/:id/removal-preview': async () => ({
+    url: `/v1/users/${await salesPerson()}/removal-preview`,
+  }),
+  'POST /v1/users/:id/remove': async () => ({
+    url: `/v1/users/${await salesPerson()}/remove`,
+    body: {
+      token: '0'.repeat(64),
+      confirmationName: 'Route Matrix Staff',
+      warningsAcknowledged: 3,
+    },
+  }),
   'POST /v1/users/:id/password-link': async () => ({
     url: `/v1/users/${await salesPerson()}/password-link`,
     body: { reason: 'route matrix' },

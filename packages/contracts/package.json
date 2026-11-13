@@ -17,6 +17,10 @@
       "types": "./dist/tracking.d.ts",
       "default": "./dist/tracking.js"
     },
+    "./staff-removal": {
+      "types": "./dist/staff-removal.d.ts",
+      "default": "./dist/staff-removal.js"
+    },
     "./staff-activity": {
       "types": "./dist/staff-activity.d.ts",
       "default": "./dist/staff-activity.js"

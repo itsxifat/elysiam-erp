@@ -8,7 +8,7 @@ import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js
 import { AuditService } from '../../platform/audit/audit.service.js';
 import { assertInScope, scopeHasNoRowDimension, scopeWhere } from '../../platform/auth/scope.js';
 import type { ActiveContext } from '../../platform/http/context.js';
-import { IAM_API, type IamApi } from '../iam/iam.api.js';
+import { IAM_API, lockPeopleForAssignment, type IamApi } from '../iam/iam.api.js';
 import {
   HR_CRYPTO,
   HrCrypto,
@@ -229,6 +229,7 @@ export class EmployeesService {
   ): Promise<EmployeeView> {
     return mapHrErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        if (input.userId != null) await lockPeopleForAssignment(tx, [input.userId]);
         // A branch manager may only add staff to their own branch. Asserted on the
         // row about to be inserted, which is what `ScopeInterceptor` requires of a
         // create (D-061).
@@ -314,6 +315,7 @@ export class EmployeesService {
   ): Promise<EmployeeView> {
     return mapHrErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        if (input.userId != null) await lockPeopleForAssignment(tx, [input.userId]);
         const before = await this.scoped(tx, context, request, id);
         // Moving somebody to another branch is moving them out of one manager's scope
         // and into another's, so the destination is checked as well as the source.

@@ -47,6 +47,7 @@ import type {
   PhoneCallWrapUpInput,
   PresenceBeat,
   PresencePause,
+  RemoveStaff,
   ReopenPeriodInput,
   ReplacementCode,
   SavedReplyInput,
@@ -2543,6 +2544,7 @@ export const OPERATIONS = {
     path: '/v1/inbox/conversations/{id}/interests/{interestId}',
     ability: 'update:Conversation',
   },
+  removeStaff: { method: 'POST', path: '/v1/users/{id}/remove', ability: 'update:User' },
   reopenInboxConversation: {
     method: 'POST',
     path: '/v1/inbox/conversations/{id}/reopen',
@@ -2648,6 +2650,11 @@ export const OPERATIONS = {
     ability: 'update:User',
   },
   staffNames: { method: 'GET', path: '/v1/staff-names', ability: 'authenticated' },
+  startStaffRemoval: {
+    method: 'POST',
+    path: '/v1/users/{id}/removal-preview',
+    ability: 'update:User',
+  },
   startTwoFactorReplacement: {
     method: 'POST',
     path: '/v1/account/two-factor/replace',
@@ -5557,6 +5564,11 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string; readonly interestId: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.removeInboxInterest, input, options),
+    /** Erase a deactivated sign-in; retain business history as Deleted staff. */
+    removeStaff: (
+      input: { readonly path: { readonly id: string }; readonly body: RemoveStaff },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.removeStaff, input, options),
     /** Reopen a closed conversation. */
     reopenInboxConversation: (
       input: { readonly path: { readonly id: string } },
@@ -5692,6 +5704,11 @@ export function createApiClient(runtime: ApiRuntime) {
     /** The names behind staff ids on a record; an owner only to another owner (D-898). */
     staffNames: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.staffNames, undefined, options),
+    /** Start the timed, single-use confirmation for removing a deactivated sign-in. */
+    startStaffRemoval: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.startStaffRemoval, input, options),
     /** With your password and a current code, start moving two-step sign-in to a new phone. */
     startTwoFactorReplacement: (
       input: { readonly body: ConfirmWithCode },

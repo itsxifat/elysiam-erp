@@ -1,4 +1,5 @@
 import type { MembershipRole } from '@elysium/contracts';
+import type { RemoveStaff } from '@elysium/contracts/staff-removal';
 
 import { api } from '../../api.js';
 
@@ -112,6 +113,16 @@ export function deactivate(
   return api.post(`/v1/users/${encodeURIComponent(userId)}/deactivate`, {
     ...(reason === '' ? {} : { reason }),
   });
+}
+
+export function startStaffRemoval(
+  userId: string,
+): Promise<{ token: string; warningSeconds: number }> {
+  return api.post(`/v1/users/${encodeURIComponent(userId)}/removal-preview`);
+}
+
+export function removeStaff(userId: string, input: RemoveStaff): Promise<{ removed: true }> {
+  return api.post(`/v1/users/${encodeURIComponent(userId)}/remove`, input);
 }
 
 export function passwordLink(userId: string, reason: string): Promise<LinkOutcome> {

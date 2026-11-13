@@ -53,6 +53,7 @@ import {
   type StaffStatus,
 } from './api.js';
 import { DeskSection } from './desk-section.js';
+import { RemoveStaffDialog } from './remove-staff-dialog.js';
 import { orderedRoles, passwordLinkUrl, rolesToSubmit } from './link.js';
 import { useUsersT, type UsersMessageKey } from './messages.js';
 import { listAssignments } from '../calls/api.js';
@@ -141,6 +142,7 @@ export function UsersPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Removing>(null);
   const [signingOut, setSigningOut] = useState<StaffRow | null>(null);
+  const [deleting, setDeleting] = useState<StaffRow | null>(null);
 
   const staffQuery = useQuery({ queryKey: ['users'], queryFn: listStaff, enabled: mayRead });
   const branchesQuery = useQuery({
@@ -170,7 +172,7 @@ export function UsersPage() {
   });
 
   const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['users'] });
+    await queryClient.invalidateQueries();
   };
 
   const items = staffQuery.data?.items ?? [];
@@ -435,12 +437,28 @@ export function UsersPage() {
             setManageId(null);
             setSigningOut(managed);
           }}
+          onRemove={() => {
+            setManageId(null);
+            setDeleting(managed);
+          }}
           onSaved={async () => {
             setNotice(u('users.rolesSaved'));
             await refresh();
           }}
           onNotice={async (message) => {
             setNotice(message);
+            await refresh();
+          }}
+        />
+      )}
+
+      {deleting === null ? null : (
+        <RemoveStaffDialog
+          row={deleting}
+          onClose={() => setDeleting(null)}
+          onRemoved={async () => {
+            setDeleting(null);
+            setNotice(u('users.removedDone'));
             await refresh();
           }}
         />
@@ -799,6 +817,7 @@ function ManageDialog({
   onClose,
   onAction,
   onSignOut,
+  onRemove,
   onSaved,
   onNotice,
 }: {
@@ -809,6 +828,7 @@ function ManageDialog({
   readonly onAction: (action: Action) => void;
   /** Sign this person out everywhere (M40): the page asks for confirmation. */
   readonly onSignOut: () => void;
+  readonly onRemove: () => void;
   readonly onSaved: () => Promise<void>;
   readonly onNotice: (message: string) => Promise<void>;
 }) {
@@ -1028,6 +1048,15 @@ function ManageDialog({
             >
               <UserMinus aria-hidden="true" />
               {u('users.deactivate')}
+            </Button>
+          </section>
+        ) : null}
+        {row.status === 'deactivated' && !row.isSuperAdmin && !row.inOtherBrand ? (
+          <section className="space-y-2 border-t border-border pt-4">
+            <p className="text-sm text-muted-foreground">{u('users.removeHint')}</p>
+            <Button size="sm" variant="destructive" disabled={locked} onClick={onRemove}>
+              <UserMinus aria-hidden="true" />
+              {u('users.removeConfirm')}
             </Button>
           </section>
         ) : null}

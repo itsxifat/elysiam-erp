@@ -14,6 +14,19 @@ import '../../i18n/account.js';
  */
 
 const USERS_KEYS = [
+  'users.removeTitle',
+  'users.removeHint',
+  'users.removeWarning1',
+  'users.removeWarning2',
+  'users.removeWarning3',
+  'users.removeStep',
+  'users.removeContinue',
+  'users.removeConfirm',
+  'users.removeCountdown',
+  'users.removePreparing',
+  'users.removeReady',
+  'users.removeTypeName',
+  'users.removedDone',
   'users.title',
   'users.subtitle',
   'users.deniedTitle',

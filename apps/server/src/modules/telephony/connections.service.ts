@@ -12,7 +12,7 @@ import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js
 import { AuditService } from '../../platform/audit/audit.service.js';
 import { sealedBoxConfigured } from '../../platform/crypto/sealed-box.js';
 import type { ActiveContext } from '../../platform/http/context.js';
-import { IAM_API, type IamApi } from '../iam/iam.api.js';
+import { IAM_API, lockPeopleForAssignment, type IamApi } from '../iam/iam.api.js';
 import {
   EnvoError,
   type EnvoConnection,
@@ -525,6 +525,7 @@ export class TelephonyConnectionsService {
   ) {
     return mapTelephonyErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        await lockPeopleForAssignment(tx, [userId]);
         const row = await repo.connectionById(tx, context.orgId, id, { lock: true });
         if (row === undefined)
           throw new TelephonyError('TELEPHONY_NOT_FOUND', 'No such connection.');

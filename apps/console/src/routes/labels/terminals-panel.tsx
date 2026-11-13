@@ -444,10 +444,18 @@ function PeopleDialog({
   const t = useT();
   const saved = useSaved(onClose);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(
-    new Set(terminal.members.map((member) => member.id)),
+    new Set(
+      terminal.members
+        .filter((member) => people.some((person) => person.id === member.id))
+        .map((member) => member.id),
+    ),
   );
   const save = useMutation({
-    mutationFn: () => setTerminalMembers(terminal.id, [...chosen]),
+    mutationFn: () =>
+      setTerminalMembers(
+        terminal.id,
+        [...chosen].filter((id) => people.some((person) => person.id === id)),
+      ),
     onSuccess: saved,
   });
   return (

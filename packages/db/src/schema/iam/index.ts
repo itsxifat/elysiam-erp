@@ -78,6 +78,9 @@ export const users = iam.table('users', {
 
   isActive: boolean('is_active').notNull().default(true),
 
+  /** Removed sign-in: an anonymous identity remains for immutable business history. */
+  deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'date' }),
+
   /**
    * When this person last finished signing in, second factor included (gaps-users-auth).
    * Stamped by the auth bridge after Better Auth answers, for the staff screen: an admin

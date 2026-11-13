@@ -52,6 +52,8 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'GET /v1/users',
   'PUT /v1/users/:id/roles',
   'POST /v1/users/:id/deactivate',
+  'POST /v1/users/:id/removal-preview',
+  'POST /v1/users/:id/remove',
   'POST /v1/users/:id/password-link',
   'POST /v1/users/:id/two-factor/reset',
   // D-954: super admins made and removed at once, and stepping down.

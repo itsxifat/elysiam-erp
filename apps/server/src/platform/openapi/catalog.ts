@@ -52,6 +52,7 @@ import {
   telephonyConnectionCreateSchema,
   telephonyConnectionUpdateSchema,
 } from '@elysium/contracts/telephony';
+import { removeStaffSchema } from '@elysium/contracts/staff-removal';
 import {
   customerAddressSchema,
   customerDetailsSchema,
@@ -182,6 +183,15 @@ export const OPERATION_CATALOG: Readonly<Record<string, OperationSpec>> = {
     operationId: 'deactivateUser',
     summary: 'Switch a leaver off here: their roles end, and so do their sessions.',
     body: named('DeactivateUser', deactivateUserSchema, 'DeactivateUser'),
+  },
+  'POST /v1/users/:id/removal-preview': {
+    operationId: 'startStaffRemoval',
+    summary: 'Start the timed, single-use confirmation for removing a deactivated sign-in.',
+  },
+  'POST /v1/users/:id/remove': {
+    operationId: 'removeStaff',
+    summary: 'Erase a deactivated sign-in; retain business history as Deleted staff.',
+    body: named('RemoveStaff', removeStaffSchema, 'RemoveStaff'),
   },
   'POST /v1/users/:id/password-link': {
     operationId: 'userPasswordLink',

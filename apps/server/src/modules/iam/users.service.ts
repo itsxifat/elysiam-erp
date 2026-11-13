@@ -8,6 +8,11 @@ import {
 } from '@nestjs/common';
 import type { MembershipRole, RoleGrant } from '@elysium/contracts';
 import {
+  STAFF_REMOVAL_WARNING_COUNT,
+  STAFF_REMOVAL_WARNING_SECONDS,
+  type RemoveStaff,
+} from '@elysium/contracts/staff-removal';
+import {
   INVITE_LINK_SECONDS,
   loadTwoFactorPolicy,
   PASSWORD_LINK_SECONDS,
@@ -551,7 +556,8 @@ export class UsersService {
    * Their roles here end, their open resets are cancelled (and the approvals waiting on
    * them withdrawn), and their sessions end at once — every session, with every unused
    * link and remembered device, when this was the last brand they work in; otherwise
-   * only the sessions acting in this one. Nothing they wrote is touched.
+   * only the sessions acting in this one. The membership trigger releases current work and
+   * operational assignments in this transaction; completed work and actor history remain.
    *
    * The approvals are withdrawn first, before the person lock, in a fixed order, to keep
    * the order a decision also follows (approval row, then person): a checker approving one
@@ -643,6 +649,95 @@ export class UsersService {
         sessionsEnded,
         resetsCancelled: open.length,
       };
+    });
+  }
+
+  // --- permanent removal ---------------------------------------------------------------
+
+  /** Removal is global: even former membership of another brand protects its history. */
+  private async removalTarget(tx: Tx, context: ActiveContext, userId: string): Promise<Target> {
+    const target = await this.target(tx, context.orgId, userId);
+    this.guardManage(context, target);
+    if (target.isSuperAdmin) {
+      throw usersHttpError(
+        'USER_PROTECTED',
+        'Remove super admin access before removing this account.',
+      );
+    }
+    if (target.activeRoles.length > 0) {
+      throw usersHttpError('CONFLICT', 'Deactivate this staff member before permanent removal.');
+    }
+    if ((await repo.heldElsewhere(tx, [userId], context.orgId)).has(userId)) {
+      throw usersHttpError(
+        'USER_PROTECTED',
+        'This account has records in another brand and cannot be permanently removed here.',
+      );
+    }
+    return target;
+  }
+
+  async startRemoval(context: ActiveContext, request: AuditableRequest, userId: string) {
+    return this.inOrg(context, async (tx) => {
+      await this.removalTarget(tx, context, userId);
+      const token = await repo.startRemoval(tx, context.orgId, context.userId, userId);
+      await this.audit.record(tx, {
+        orgId: context.orgId,
+        actorUserId: context.userId,
+        operation: 'update',
+        action: 'iam.user_removal_started',
+        entityType: 'User',
+        entityId: userId,
+        after: { warningCount: STAFF_REMOVAL_WARNING_COUNT },
+        requestId: context.requestId,
+        request,
+      });
+      return { token, warningSeconds: STAFF_REMOVAL_WARNING_SECONDS };
+    });
+  }
+
+  async remove(
+    context: ActiveContext,
+    request: AuditableRequest,
+    userId: string,
+    input: RemoveStaff,
+  ) {
+    return this.inOrg(context, async (tx) => {
+      const target = await this.removalTarget(tx, context, userId);
+      if (input.confirmationName !== target.name.trim()) {
+        throw new BadRequestException({
+          code: 'VALIDATION_FAILED',
+          message: 'Type the staff member’s name exactly to confirm removal.',
+        });
+      }
+      if (
+        !(await repo.consumeRemoval(
+          tx,
+          context.orgId,
+          context.userId,
+          userId,
+          input.token,
+          STAFF_REMOVAL_WARNING_COUNT * STAFF_REMOVAL_WARNING_SECONDS,
+        ))
+      ) {
+        throw usersHttpError(
+          'CONFLICT',
+          'Read all three warnings before confirming. If the confirmation expired, start again.',
+        );
+      }
+      await repo.releaseAssignments(tx, context.orgId, userId);
+      await repo.removeSignIn(tx, context.orgId, userId);
+      await this.audit.record(tx, {
+        orgId: context.orgId,
+        actorUserId: context.userId,
+        operation: 'delete',
+        action: 'iam.user_removed',
+        entityType: 'User',
+        entityId: userId,
+        after: { businessHistoryRetained: true, attribution: 'Deleted staff' },
+        requestId: context.requestId,
+        request,
+      });
+      return { userId, removed: true as const };
     });
   }
 

@@ -14,7 +14,7 @@ import { AuditService } from '../../platform/audit/audit.service.js';
 import { emit } from '../../platform/events/outbox.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import { enqueue } from '../../platform/jobs/enqueue.js';
-import { IAM_API, type IamApi } from '../iam/iam.api.js';
+import { IAM_API, lockPeopleForAssignment, type IamApi } from '../iam/iam.api.js';
 import { channelTokenBinding, openSecret } from './inbox-secrets.js';
 import { InboxError, mapInboxErrors } from './inbox.errors.js';
 import { INBOX_QUEUES } from './inbox.queues.js';
@@ -383,6 +383,7 @@ export class ConversationsService {
   ) {
     return mapInboxErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        await lockPeopleForAssignment(tx, [input.userId]);
         const { row, ownership } = await this.lockForWrite(tx, context, id, acknowledged);
         this.assertMayReassign(context, ownership);
         const team = await this.iam.activeMembers(tx, context.orgId, { roles: INBOX_ROLES });

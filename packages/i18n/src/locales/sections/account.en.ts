@@ -190,6 +190,27 @@ const en = {
   'users.turnedOff': 'Two-step sign-in is off for them.',
   'users.twoFactorRequiredReset':
     'Their role requires two-step sign-in. If their phone is lost, reset it: they set it up again at their next sign-in.',
+  // In this lazy section rather than the main catalogue: the console's first download (§24).
+  'users.deactivateDetail':
+    'Their roles here end and they are signed out at once. Terminal, scanner, phone, desk, hub and employee sign-in links are released, along with open work and pending offers. Everything they recorded stays. You can give them a role again later; assignments must be set up again.',
+  'users.removeTitle': 'Permanently remove staff account',
+  'users.removeHint':
+    'Permanent removal erases this sign-in and account profile. Business history remains as Deleted staff. Keeping the account deactivated preserves their name on past work.',
+  'users.removeWarning1':
+    'Warning 1: This permanently erases the staff sign-in, password, second factor, sessions and account contact details. This account cannot be restored. Cancel to keep it deactivated instead.',
+  'users.removeWarning2':
+    'Warning 2: Retained business records will identify this account as Deleted staff. You will lose this account’s name attribution on orders, packing, calls and other past work. Orders, payments, payroll and audit history remain.',
+  'users.removeWarning3':
+    'Warning 3: Removal is irreversible. Inviting the same person again creates a new account and does not reconnect their previous work. Confirm only if you accept losing this account and its name attribution permanently.',
+  'users.removeStep': 'Warning {step} of {total}',
+  'users.removeContinue': 'I understand — continue',
+  'users.removeConfirm': 'Remove permanently',
+  'users.removeCountdown': 'Read this warning. You can continue in {seconds} seconds.',
+  'users.removePreparing': 'Preparing removal confirmation…',
+  'users.removeReady': 'You can acknowledge this warning now.',
+  'users.removeTypeName': 'Type {name} to confirm permanent removal',
+  'users.removedDone':
+    'Staff account permanently removed. Business history remains as Deleted staff.',
 } as const;
 
 /** The keys of this section. */

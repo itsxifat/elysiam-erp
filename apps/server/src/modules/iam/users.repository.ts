@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import type { MembershipRole } from '@elysium/contracts';
 import type { Tx } from '@elysium/db';
@@ -334,7 +334,7 @@ export async function people(tx: Tx, userIds: readonly string[]): Promise<Person
                and v.expires_at > now()
            ) as link_expires_at
     from iam.users u
-    where u.id = any(${sql.param([...userIds])}::text[])
+    where u.id = any(${sql.param([...userIds])}::text[]) and u.deleted_at is null
   `);
   return [...rows];
 }
@@ -633,4 +633,70 @@ export async function resetCounts(
     byActorLastHour: Number(rows[0]?.by_actor ?? 0),
     forTargetLastDay: Number(rows[0]?.for_target ?? 0),
   };
+}
+
+// --- permanent sign-in removal -----------------------------------------------------------
+
+function removalKey(orgId: string, actorId: string, userId: string): string {
+  return `staff-removal:${orgId}:${actorId}:${userId}`;
+}
+
+export async function releaseAssignments(tx: Tx, orgId: string, userId: string): Promise<void> {
+  await tx.execute(sql`select iam.release_staff_assignments(${orgId}::uuid, ${userId})`);
+}
+
+export async function startRemoval(
+  tx: Tx,
+  orgId: string,
+  actorId: string,
+  userId: string,
+): Promise<string> {
+  const identifier = removalKey(orgId, actorId, userId);
+  const token = randomBytes(32).toString('hex');
+  const hash = createHash('sha256').update(token).digest('hex');
+  await tx.execute(sql`delete from iam.verifications where identifier = ${identifier}`);
+  await tx.execute(sql`
+    insert into iam.verifications (id, identifier, value, expires_at, created_at, updated_at)
+    values (${randomUUID()}, ${identifier}, ${hash}, now() + interval '10 minutes', now(), now())
+  `);
+  return token;
+}
+
+/** Bound to this admin, brand and target, single-use, and timed by the database clock. */
+export async function consumeRemoval(
+  tx: Tx,
+  orgId: string,
+  actorId: string,
+  userId: string,
+  token: string,
+  minimumSeconds: number,
+): Promise<boolean> {
+  const hash = createHash('sha256').update(token).digest('hex');
+  const rows = await tx.execute(sql`
+    delete from iam.verifications
+    where identifier = ${removalKey(orgId, actorId, userId)} and value = ${hash}
+      and expires_at > now() and created_at <= now() - ${minimumSeconds} * interval '1 second'
+    returning id
+  `);
+  return rows.length === 1;
+}
+
+/** Keep foreign keys and immutable history, erase the credentials and account profile. */
+export async function removeSignIn(tx: Tx, orgId: string, userId: string): Promise<void> {
+  await endSessions(tx, userId, 'all');
+  await voidLinks(tx, userId, { devices: true });
+  await tx.execute(sql`delete from iam.accounts where user_id = ${userId}`);
+  await tx.execute(sql`delete from iam.two_factors where user_id = ${userId}`);
+  // These challenges belong to the removed admin or target, never another person's reset.
+  await tx.execute(sql`
+    delete from iam.verifications where identifier like ${`staff-removal:${orgId}:%`}
+      and (split_part(identifier, ':', 3) = ${userId} or split_part(identifier, ':', 4) = ${userId})
+  `);
+  await tx.execute(sql`
+    update iam.users set name = 'Deleted staff', email = ${`removed-${randomUUID()}@deleted.invalid`},
+      email_verified = false, image = null, phone_number = null, phone_number_verified = false,
+      two_factor_enabled = false, is_active = false, last_sign_in_at = null,
+      deleted_at = now(), updated_at = now()
+    where id = ${userId} and deleted_at is null
+  `);
 }

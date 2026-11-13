@@ -4560,3 +4560,54 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   (`erp.elysiam.bd`, `erp.beownz.com`) and `/v1/staff-activity/*` answering (401 unsigned). Hours
   are recorded from this deploy on. Mistakes reduce bonuses is off on both brands until an org
   admin turns it on.
+
+## 2026-11-13 · Staff deactivation cleanup and permanent account removal
+
+- **Cause:** deactivation ended brand roles and sessions but left operational assignments.
+  The terminal picker hid the inactive person while retaining their selected id, so saving a
+  replacement failed the active-brand-member check.
+- **Deactivation (D-1023):** migration 0178 releases terminal membership and live terminal
+  presence, scanner access, phone extensions, desk work types/hub, employee sign-in links,
+  open desk-order/inbox ownership and unanswered offers when the last role ends. It runs in
+  the same transaction under forced RLS and repairs earlier inactive assignments per brand.
+  Completed work, actor ids, payroll, orders, stock and accounting history remain.
+- **Assignment races:** terminal, phone, desk, employee-link and manual order/inbox assignment
+  writers take IAM's person lock before checking the target and locking their operational row.
+  Terminal pickers discard hidden inactive ids both on opening and saving; all eligible staff
+  roles offered by the write endpoint are now shown by the list endpoint.
+- **Permanent removal:** available on a deactivated person's Manage dialog. Three separate
+  five-second warnings and an exact-name confirmation; the server enforces a fifteen-second
+  minimum with a single-use, ten-minute confirmation bound to the actor, brand and target.
+  Credentials and account contact details are erased; an immutable anonymous identity named
+  `Deleted staff` preserves foreign keys and history, and disappears from staff management.
+  Self-removal, super admins, active staff and accounts ever held in another brand are refused.
+  The user explicitly chose retained business history over deleting business transactions.
+- **Verification:** focused API, DOM and integration suites: 156 checks across nine files
+  passed across the regression run and the corrected telephony rerun (44/44). Staff lifecycle
+  API 36/36; UI/helper suites 8/8. Covers replacing an inactive terminal worker, cleanup in
+  one brand while preserving another, withdrawing offers, retaining completed history,
+  countdowns, typed names, actor/token binding, expiry, replay, sign-in refusal and attribution.
+  The telephony test now expects a deactivated holder's extension to be released and reusable.
+  Server/console types, changed-file lint, console production build, schema drift, migration
+  immutability, i18n, route matrix (690 routes) and API-client drift pass. Initial bundle:
+  249.9 KB gzip of 250 KB; removal text travels in the existing lazy account section.
+- **Full gate:** `pnpm verify` stops at existing formatting errors in six files under the
+  separate `.claude/worktrees/m57-staff-activity` checkout. Those files were left untouched.
+  The full repository test suite and stack-browser suites were not run; focused checks above
+  were run directly. Generated OpenAPI/client were refreshed, including existing tracking
+  route drift found during generation.
+- **Review before rollout (Claude):** the work was written against the M54 branch, behind main.
+  Moved onto `staff-removal` from main: migration renumbered 0174 → 0178 (main's 0174 to 0177
+  are M57's) and regenerated so its snapshot follows 0177 (only `iam.users.deleted_at`; schema
+  drift clean); decision D-974 (already the domain move) renumbered D-1023; the courier edits
+  were main's D-975 already and are dropped. The console's first download went 77 bytes over
+  250 KB: the removal schema moved to its own subpath `@elysium/contracts/staff-removal` (out
+  of the barrel, like `/telephony`), `users.deactivateDetail` moved to the lazy account
+  section, and the dialog takes the warning seconds from the server's challenge: 249,949 B.
+- **Tests (private Postgres 17 + Valkey):** iam, team, telephony, hr, inbox, staff activity,
+  console users and labels, i18n: 279/280; the one failure (inbox D-748 offer lapse, timed out
+  waiting for the third offer) fails the same on main. Packing labels and order workflow fail
+  with main's `ORDER_LABEL_NOT_PRINTED` as before. Typecheck, lint, format, bundle, migrations,
+  schema drift, i18n, API client, route matrix (699 routes) and white-label: PASS.
+- **Delivery:** migration 0178 runs on rollout (its repair step releases assignments still held
+  by people deactivated earlier). New dependencies: none.

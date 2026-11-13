@@ -16,7 +16,7 @@ import { STATION_SEEN_MS, ordersPerHour, printerShownState } from '@elysium/doma
 import { AuditService } from '../../platform/audit/audit.service.js';
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
 import type { ActiveContext } from '../../platform/http/context.js';
-import { IAM_API, type IamApi } from '../iam/iam.api.js';
+import { IAM_API, lockPeopleForAssignment, type IamApi } from '../iam/iam.api.js';
 import { TEAM_API, type TeamApi } from '../team/team.api.js';
 import * as repo from './labels.repository.js';
 import { mapPackingErrors, PackingError } from './station.errors.js';
@@ -185,9 +185,7 @@ export class TerminalsService {
         // Everyone who can be assigned: the people of the brand, by name.
         people: team
           .filter((member) =>
-            member.roles.some((role) =>
-              ['warehouse', 'branch_manager', 'org_admin'].includes(role),
-            ),
+            member.roles.some((role) => role !== 'reseller' && role !== 'investor'),
           )
           .map((member) => ({ id: member.userId, name: member.name, roles: member.roles })),
       };
@@ -269,6 +267,7 @@ export class TerminalsService {
   ) {
     return mapPackingErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        await lockPeopleForAssignment(tx, input.userIds);
         const terminal = await repo.terminalById(tx, context.orgId, id, { forUpdate: true });
         if (terminal === undefined)
           throw new PackingError('TERMINAL_NOT_FOUND', 'No such terminal.');

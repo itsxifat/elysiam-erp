@@ -10,7 +10,13 @@ import {
   membershipsOfUser,
   ownersAmong,
   peopleOfRecord,
+  lockPerson,
 } from './users.repository.js';
+
+/** Serialize assignment with deactivation; take these before locking assignment rows. */
+export async function lockPeopleForAssignment(tx: Tx, userIds: readonly string[]): Promise<void> {
+  for (const userId of [...new Set(userIds)].sort()) await lockPerson(tx, userId);
+}
 
 /**
  * Identity's service interface for other modules (invariant 12, D-419).

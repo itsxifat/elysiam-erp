@@ -16,6 +16,7 @@ import {
   setRolesSchema,
   userIdParamSchema,
 } from '@elysium/contracts';
+import { removeStaffSchema } from '@elysium/contracts/staff-removal';
 import type { FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 
@@ -81,6 +82,30 @@ export class UsersController {
     const userId = parse(userIdParamSchema, id);
     const input = parse(deactivateUserSchema, body ?? {});
     return this.users.deactivate(requireContext(request), auditable(request), userId, input.reason);
+  }
+
+  /** Begin the timed confirmation for permanent account removal. */
+  @RequireAbility('update', 'User')
+  @Post(':id/removal-preview')
+  @Header('Cache-Control', 'no-store')
+  @NoIdempotencyReplay()
+  async startRemoval(@Req() request: FastifyRequest, @Param('id') id: string) {
+    return this.users.startRemoval(
+      requireContext(request),
+      auditable(request),
+      parse(userIdParamSchema, id),
+    );
+  }
+
+  @RequireAbility('update', 'User')
+  @Post(':id/remove')
+  async remove(@Req() request: FastifyRequest, @Param('id') id: string, @Body() body: unknown) {
+    return this.users.remove(
+      requireContext(request),
+      auditable(request),
+      parse(userIdParamSchema, id),
+      parse(removeStaffSchema, body),
+    );
   }
 
   /** A password link: an invite sent again, a reset, or an approved reset collected. */

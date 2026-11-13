@@ -17,6 +17,7 @@ import { AuditService } from '../../platform/audit/audit.service.js';
 import { assertInScope, scopeHasNoRowDimension } from '../../platform/auth/scope.js';
 import { emit } from '../../platform/events/outbox.js';
 import type { ActiveContext } from '../../platform/http/context.js';
+import { lockPeopleForAssignment } from '../iam/iam.api.js';
 import { TEAM_API, type TeamApi, type TeamMember } from './team.api.js';
 import * as repo from './team.repository.js';
 
@@ -238,6 +239,7 @@ export class TeamService {
       'a desk profile is a person’s, set by the org admin across the brand like their roles',
     );
     return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+      await lockPeopleForAssignment(tx, [userId]);
       const members = await this.team.members(tx, context.orgId);
       const member = members.find((one) => one.userId === userId);
       // The same answer for a stranger and for somebody else's staff (no oracle).
