@@ -4632,7 +4632,13 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   Orders page's own label PDF printed "Not booked". None of the brands' current orders needed
   repair (no confirmed order in "To pack" without a booked label).
 - **Booking:** `delivery.rebook_sweep` (quarter-hourly) books timed-out bookings again for a day,
-  alerting once; Book again on the order page (with the failure's reason) and on Stuck parcels.
+  at most 4 times, alerting once; Book again on the order page (with the failure's reason) and on
+  Stuck parcels. A person's Book and the sweep refuse an order no longer bookable, under its lock.
+- **Ledger audit (1 critical, 4 warnings, all fixed):** C1 Book again could have booked a live COD
+  parcel for an order cancelled after its booking failed; W1 courier refusals share the dead
+  letter's code (the sweep now also matches its message); W2 the status read before the lock; W3
+  the alert skipped for any failure of a re-booking; W4 unverified Steadfast idempotency (capped
+  at 4); N1 an order left "To pack" only when a lot lacks its label.
 - **Labels:** only a printed label with its consignment moves an order to "To pack"; the Orders
   page refuses an unbooked label (409).
 - **Prints:** `POST /v1/labels/jobs/not-printed` and migration 0179; Check the last print on

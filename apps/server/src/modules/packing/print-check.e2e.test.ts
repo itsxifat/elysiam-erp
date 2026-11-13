@@ -282,7 +282,7 @@ describe('an unbooked order does not reach packing (D-1024)', () => {
     const insertFailed = async (
       orderId: string,
       orderNo: string,
-      options: { code: string; createdHoursAgo?: number; by?: string },
+      options: { code: string; message?: string; createdHoursAgo?: number; by?: string },
     ) =>
       withSystem(
         async (tx) => {
@@ -291,7 +291,7 @@ describe('an unbooked order does not reach packing (D-1024)', () => {
             update courier.consignments
                set booking_state = 'failed', booking_attempts = 6,
                    booking_failure_code = ${options.code},
-                   booking_failure_message = 'Every booking attempt failed.',
+                   booking_failure_message = ${options.message ?? 'Every booking attempt failed.'},
                    created_by = ${options.by ?? 'usr_x'},
                    created_at = now() - make_interval(hours => ${options.createdHoursAgo ?? 1}),
                    updated_at = now() - interval '20 minutes'
@@ -305,7 +305,7 @@ describe('an unbooked order does not reach packing (D-1024)', () => {
                booking_attempts, booking_failure_code, booking_failure_message, cod_amount_poisha,
                created_by, created_at, updated_at)
             values (${ORG_A}, ${orderId}, ${accountId}, ${courierId}, ${orderNo}, 'failed', 6,
-              ${options.code}, 'Every booking attempt failed.', 156000, ${options.by ?? 'usr_x'},
+              ${options.code}, ${options.message ?? 'Every booking attempt failed.'}, 156000, ${options.by ?? 'usr_x'},
               now() - make_interval(hours => ${options.createdHoursAgo ?? 1}),
               now() - interval '20 minutes')
           `);
@@ -325,7 +325,18 @@ describe('an unbooked order does not reach packing (D-1024)', () => {
     const timedOut = await confirmedOrder();
     await insertFailed(timedOut.id, timedOut.orderNo, { code: 'COURIER_BOOKING_FAILED' });
     const refused = await confirmedOrder();
-    await insertFailed(refused.id, refused.orderNo, { code: 'COURIER_REJECTED' });
+    // A courier's refusal: the same code, with the adapter's own sentence (ledger audit W1).
+    await insertFailed(refused.id, refused.orderNo, {
+      code: 'COURIER_BOOKING_FAILED',
+      message: 'Steadfast refused the parcel (400).',
+    });
+    // Cancelled after its booking failed: never booked again, by the sweep or a person (C1).
+    const cancelled = await confirmedOrder();
+    await insertFailed(cancelled.id, cancelled.orderNo, { code: 'COURIER_BOOKING_FAILED' });
+    const cancel = await call('POST', `/v1/orders/${cancelled.id}/cancel`, {
+      reason: 'The buyer cancelled',
+    });
+    expect(cancel.status, cancel.text).toBeLessThan(300);
     const old = await confirmedOrder();
     await insertFailed(old.id, old.orderNo, {
       code: 'COURIER_BOOKING_FAILED',
@@ -340,6 +351,13 @@ describe('an unbooked order does not reach packing (D-1024)', () => {
     // A courier's refusal needs a person; a day after the first booking the sweep stops.
     expect((await consignments(refused.id)).map((row) => row.booking_state)).toEqual(['failed']);
     expect((await consignments(old.id)).map((row) => row.booking_state)).toEqual(['failed']);
+    expect((await consignments(cancelled.id)).map((row) => row.booking_state)).toEqual(['failed']);
+    const bookAgain = await call('POST', '/v1/courier/parcels/bulk', { orderIds: [cancelled.id] });
+    expect(bookAgain.status, bookAgain.text).toBe(201);
+    expect(bookAgain.body.results).toMatchObject([
+      { orderId: cancelled.id, enqueued: false, code: 'CONSIGNMENT_INVALID' },
+    ]);
+    expect((await consignments(cancelled.id)).map((row) => row.booking_state)).toEqual(['failed']);
 
     // The re-booking fails again: recorded, no second alert.
     const [pending] = await withSystem(

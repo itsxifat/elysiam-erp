@@ -479,11 +479,27 @@ export class PrintingService {
             request,
           });
         }
-        // Out of "To pack" until a label prints again (D-1024's rule for moving it there).
-        const labelled = marked.flatMap((job) =>
-          job.document === 'label' && job.order_id !== null ? [job.order_id] : [],
+        // Out of "To pack" until a label prints again (D-1024's rule for moving it there), but
+        // only an order now missing a lot's label: a reprint that did come out still covers it
+        // (ledger audit N1).
+        const labelled = [
+          ...new Set(
+            marked.flatMap((job) =>
+              job.document === 'label' && job.order_id !== null ? [job.order_id] : [],
+            ),
+          ),
+        ];
+        const [lotsOf, printedNow] = await Promise.all([
+          repo.lotCounts(tx, context.orgId, labelled),
+          repo.printedCounts(tx, context.orgId, labelled),
+        ]);
+        const missing = labelled.filter((orderId) =>
+          Array.from(
+            { length: lotsOf.get(orderId) ?? 1 },
+            (_, index) => printedNow.get(`${orderId}:label:${String(index + 1)}`) ?? 0,
+          ).some((count) => count === 0),
         );
-        await this.orders.clearSlipsPrinted(tx, context.orgId, labelled);
+        await this.orders.clearSlipsPrinted(tx, context.orgId, missing);
         return { jobIds: marked.map((job) => job.id), orderIds };
       }),
     );

@@ -2016,6 +2016,18 @@ export const REBOOK_BY = 'system:courier_rebook';
 export const REBOOK_WINDOW_HOURS = 24;
 /** How long a failed booking rests before the sweep tries it again. */
 export const REBOOK_AFTER_MINUTES = 10;
+/**
+ * At most this many automatic re-bookings of one order (about an hour): Steadfast's
+ * `create_order` is taken to be idempotent on the invoice but that is not verified against the
+ * live API (ledger audit W4), so a courier that did take a timed-out parcel is asked few times.
+ */
+export const MAX_REBOOKS = 4;
+/**
+ * The dead letter's own words (`reportBookingFailed`'s default): every retry spent on the courier
+ * not answering. A courier's refusal shares the code `COURIER_BOOKING_FAILED` but carries the
+ * adapter's sentence, and is never booked again by itself (ledger audit W1).
+ */
+export const DEAD_LETTER_MESSAGE = 'Every booking attempt failed.';
 
 /**
  * Orders whose latest booking spent every retry on the courier not answering (the dead letter's
@@ -2032,7 +2044,13 @@ export async function rebookCandidates(
     where c.org_id = ${orgId}
       and c.booking_state = 'failed'
       and c.booking_failure_code = 'COURIER_BOOKING_FAILED'
+      and c.booking_failure_message = ${DEAD_LETTER_MESSAGE}
       and c.updated_at < now() - make_interval(mins => ${REBOOK_AFTER_MINUTES})
+      and (
+        select count(*) from courier.consignments again
+        where again.org_id = c.org_id and again.order_id = c.order_id
+          and again.created_by = ${REBOOK_BY}
+      ) < ${MAX_REBOOKS}
       and not exists (
         select 1 from courier.consignments later
         where later.org_id = c.org_id and later.order_id = c.order_id
@@ -2046,4 +2064,17 @@ export async function rebookCandidates(
     limit ${limit}
   `);
   return [...rows];
+}
+
+/** Whether the sweep will try this order again: re-bookings left, inside the window (D-1024). */
+export async function rebookWillRetry(tx: Tx, orgId: string, orderId: string): Promise<boolean> {
+  const rows = await tx.execute<{ again: boolean }>(sql`
+    select (
+      count(*) filter (where c.created_by = ${REBOOK_BY}) < ${MAX_REBOOKS}
+      and min(c.created_at) > now() - make_interval(hours => ${REBOOK_WINDOW_HOURS})
+    ) as again
+    from courier.consignments c
+    where c.org_id = ${orgId} and c.order_id = ${orderId}
+  `);
+  return rows[0]?.again === true;
 }

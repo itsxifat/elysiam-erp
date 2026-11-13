@@ -74,6 +74,12 @@ export interface BookingOutcome {
   readonly enqueued: boolean;
 }
 
+/**
+ * The statuses a person may book from: confirmed or packed, and shipped for a parcel booked
+ * after it left (rebooked after a failure, or shipped before it was booked; D-903's audit W1).
+ */
+const DESK_BOOKABLE: readonly string[] = ['confirmed', 'packed', 'shipped'];
+
 @Injectable()
 export class BookingService implements OnModuleInit {
   private readonly logger = new Logger(BookingService.name);
@@ -214,7 +220,7 @@ export class BookingService implements OnModuleInit {
   async reserveConsignment(
     tx: Tx,
     actor: { orgId: string; userId: string; requestId?: string | null },
-    input: { orderId: string; courierId?: string | null },
+    input: { orderId: string; courierId?: string | null; requireStatus?: readonly string[] },
   ): Promise<BookingOutcome>;
   /**
    * `automatic`: the order's status change asks, under the brand's booking setting (D-901). An
@@ -225,12 +231,22 @@ export class BookingService implements OnModuleInit {
   async reserveConsignment(
     tx: Tx,
     actor: { orgId: string; userId: string; requestId?: string | null },
-    input: { orderId: string; courierId?: string | null; automatic: true },
+    input: {
+      orderId: string;
+      courierId?: string | null;
+      automatic: true;
+      requireStatus?: readonly string[];
+    },
   ): Promise<BookingOutcome | null>;
   async reserveConsignment(
     tx: Tx,
     actor: { orgId: string; userId: string; requestId?: string | null },
-    input: { orderId: string; courierId?: string | null; automatic?: boolean },
+    input: {
+      orderId: string;
+      courierId?: string | null;
+      automatic?: boolean;
+      requireStatus?: readonly string[];
+    },
   ): Promise<BookingOutcome | null> {
     // Locked: the COD copied onto the consignment below must be the one an advance
     // verification racing this booking either already lowered or will see as booked (D-231).
@@ -239,6 +255,16 @@ export class BookingService implements OnModuleInit {
     });
     if (order === null) {
       throw new CourierError('ORDER_NOT_FOUND', 'No such order in this organization.');
+    }
+    // A person's Book (the desk, Stuck parcels' Book again) and the re-booking sweep say which
+    // statuses may still be booked, read here under the order's lock (ledger audit C1, W2): a
+    // failed booking of an order cancelled since must never become a live COD parcel. Not the
+    // transition effect's: it runs before the order's status is written (`transitions.service`).
+    if (input.requireStatus !== undefined && !input.requireStatus.includes(order.status)) {
+      throw new CourierError(
+        'CONSIGNMENT_INVALID',
+        `Order ${order.orderNo} is ${order.status}: it is not booked with a courier.`,
+      );
     }
 
     const existing = await repo.consignmentByOrder(tx, actor.orgId, input.orderId);
@@ -413,9 +439,15 @@ export class BookingService implements OnModuleInit {
           const outcome = await withOrg(actor, async (tx) => {
             const now = await this.orders.statusOf(tx, orgId, candidate.order_id);
             if (now?.status !== 'confirmed') return null;
+            // Checked again under the order's lock (ledger audit W2): a cancel in between wins.
             const booked = await this.reserveConsignment(tx, actor, {
               orderId: candidate.order_id,
               automatic: true,
+              requireStatus: ['confirmed'],
+            }).catch((error: unknown) => {
+              if (error instanceof CourierError && error.code === 'CONSIGNMENT_INVALID')
+                return null;
+              throw error;
             });
             if (booked?.enqueued === true) {
               await this.audit.record(tx, {
@@ -468,7 +500,11 @@ export class BookingService implements OnModuleInit {
       const outcome = await this.reserveConsignment(
         tx,
         { orgId: context.orgId, userId: context.userId, requestId: context.requestId },
-        { orderId: input.orderId, courierId: input.courierId ?? null },
+        {
+          orderId: input.orderId,
+          courierId: input.courierId ?? null,
+          requireStatus: DESK_BOOKABLE,
+        },
       );
 
       await this.audit.record(tx, {
@@ -818,7 +854,7 @@ export class BookingService implements OnModuleInit {
         orgId: input.orgId,
         consignmentId: input.consignmentId,
         code: input.code,
-        message: input.message ?? 'Every booking attempt failed.',
+        message: input.message ?? repo.DEAD_LETTER_MESSAGE,
         exhausted: true,
       });
 
@@ -839,9 +875,15 @@ export class BookingService implements OnModuleInit {
         );
       }
 
-      // D-1024: an automatic re-booking that fails again has said so once already (the first
-      // failure's alert): it is recorded, and the sweep tries again, without a fresh alert.
-      if (consignment.created_by === repo.REBOOK_BY) {
+      // D-1024: an automatic re-booking that times out again, when the sweep will try once more,
+      // has said so already (the first failure's alert): recorded, without a fresh alert. Any
+      // other failure, or the last try, alerts (ledger audit W3).
+      if (
+        consignment.created_by === repo.REBOOK_BY &&
+        input.message === undefined &&
+        input.code === 'COURIER_BOOKING_FAILED' &&
+        (await repo.rebookWillRetry(tx, input.orgId, consignment.order_id))
+      ) {
         await this.audit.record(tx, {
           orgId: input.orgId,
           actorUserId: null,
