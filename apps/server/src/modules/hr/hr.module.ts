@@ -17,6 +17,7 @@ import { PayrollService } from './payroll.service.js';
 import { PayslipService } from './payslip.service.js';
 import { PerformanceController } from './performance.controller.js';
 import { TargetsService } from './targets.service.js';
+import { StaffActivityModule } from '../staff-activity/staff-activity.module.js';
 
 /**
  * Employees, attendance, salary, loans and payroll (architecture §7, §12).
@@ -53,7 +54,15 @@ import { TargetsService } from './targets.service.js';
  * `HR_FIELD_KEY` fails at boot rather than at the first employee record.
  */
 @Module({
-  imports: [LedgerModule, ApprovalsModule, FilesModule, OrdersModule, IamDirectoryModule],
+  imports: [
+    LedgerModule,
+    ApprovalsModule,
+    FilesModule,
+    OrdersModule,
+    IamDirectoryModule,
+    // M57 (D-1001): the confirmed mistakes a bonus rule's mistakes block may count.
+    StaffActivityModule,
+  ],
   controllers: [HrController, PerformanceController],
   providers: [
     EmployeesService,

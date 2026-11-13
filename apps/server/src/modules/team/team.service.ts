@@ -10,6 +10,7 @@ import {
   type PresenceReading,
   type PresenceState,
 } from '@elysium/domain/assignment';
+import { spanStep, type PresenceSpanState } from '@elysium/domain/staff-activity';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
 import { AuditService } from '../../platform/audit/audit.service.js';
@@ -60,6 +61,33 @@ export interface DeskProfileView {
   readonly hubLocationId: string | null;
   readonly defaultProfile: boolean;
   readonly presence: PresenceReading;
+}
+
+/**
+ * The presence history (M57, D-1005): this report folded into the person's latest span. Called
+ * with the person's `team.presence` row already locked by `presenceForUpdate`.
+ */
+async function recordSpan(
+  tx: Tx,
+  orgId: string,
+  userId: string,
+  beat: { readonly state: PresenceSpanState; readonly paused: boolean; readonly at: Date },
+): Promise<void> {
+  const latest = await repo.latestSpan(tx, orgId, userId);
+  const step = spanStep(
+    latest === undefined
+      ? null
+      : {
+          id: latest.id,
+          state: latest.state,
+          paused: latest.paused,
+          startedAt: new Date(latest.started_at),
+          endedAt: new Date(latest.ended_at),
+        },
+    beat,
+  );
+  if (step.kind === 'extend') await repo.extendSpan(tx, orgId, step.id, step.endedAt);
+  else if (step.kind === 'open') await repo.openSpan(tx, { orgId, userId, ...step });
 }
 
 function viewOf(reading: PresenceReading, lastSeenAt: Date | null): PresenceView {
@@ -115,6 +143,7 @@ export class TeamService {
         paused,
         pausedAt: row?.paused_at == null ? null : new Date(row.paused_at),
       });
+      await recordSpan(tx, context.orgId, context.userId, { state, paused, at: now });
       const before = previousState(row, now);
       const changed = before !== state;
       if (changed) {
@@ -155,6 +184,7 @@ export class TeamService {
             : now
           : null,
       });
+      await recordSpan(tx, context.orgId, context.userId, { state: 'active', paused, at: now });
       await this.recordChange(tx, context, request, {
         action: paused ? 'team.presence_paused' : 'team.presence_resumed',
         before: { state: previousState(row, now), paused: wasPaused },

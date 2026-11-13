@@ -30,6 +30,17 @@ import {
 } from '@elysium/domain';
 import { returnRateBps } from '@elysium/domain/analytics';
 import { parseOrderScanCode } from '@elysium/domain/packing';
+import {
+  ZERO_ORDERS,
+  type CallBackFact,
+  type CancelAfterConfirmFact,
+  type ConfirmationFact,
+  type ExpiredOfferFact,
+  type OrderCounts,
+  type ReturnFact,
+  type StaffPeriod,
+  type TimelineItem,
+} from '@elysium/domain/staff-activity';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
 import { AuditService } from '../../platform/audit/audit.service.js';
@@ -54,6 +65,7 @@ import * as references from './references.repository.js';
 import { buyerReachScopeFor, orderReadScopeFor } from './orders.scope.js';
 import { peopleOnPhone, pickPersonByPhone } from './numbers.helpers.js';
 import * as numbers from './numbers.repository.js';
+import * as staff from './staff.repository.js';
 
 /** How many of a buyer's newest orders the caller panel reads addresses from (D-860). */
 const CALLER_PANEL_RECENT_ORDERS = 20;
@@ -510,6 +522,14 @@ export interface PackingFacts {
   readonly lines: readonly PackingLine[];
 }
 
+export interface OrderMistakeFacts {
+  readonly returns: readonly ReturnFact[];
+  readonly confirmations: readonly ConfirmationFact[];
+  readonly cancelsAfterConfirm: readonly CancelAfterConfirmFact[];
+  readonly callBacks: readonly CallBackFact[];
+  readonly expiredOffers: readonly ExpiredOfferFact[];
+}
+
 export interface OrdersApi {
   /**
    * Orders whose recorded source names a campaign as §11's attribution reads it (M39a,
@@ -755,6 +775,27 @@ export interface OrdersApi {
     orgId: string,
     range: { readonly from: string; readonly to: string },
   ): Promise<readonly AgentDayResult[]>;
+
+  // --- M57: staff activity (D-1006) -------------------------------------------------------
+
+  /** Each person's order-desk counts for `[from, to)`, by user id (people with none absent). */
+  staffCounts(
+    tx: Tx,
+    orgId: string,
+    period: StaffPeriod,
+  ): Promise<ReadonlyMap<string, OrderCounts>>;
+
+  /** The order desk's candidate rows for the mistake rules over `[from, to)`. */
+  staffMistakeFacts(tx: Tx, orgId: string, period: StaffPeriod): Promise<OrderMistakeFacts>;
+
+  /** One person's order-desk timeline over `[from, to)`, newest first, at most `limit`. */
+  staffTimeline(
+    tx: Tx,
+    orgId: string,
+    userId: string,
+    period: StaffPeriod,
+    limit: number,
+  ): Promise<readonly TimelineItem[]>;
 
   /**
    * Every order that had something happen on a Dhaka date `from` to `to` (M24, D-321), for
@@ -2256,6 +2297,114 @@ export class OrdersApiService implements OrdersApi {
       businessDate: moved.result.businessDate,
       journalId: moved.journalId,
     };
+  }
+
+  async staffCounts(
+    tx: Tx,
+    orgId: string,
+    period: StaffPeriod,
+  ): Promise<ReadonlyMap<string, OrderCounts>> {
+    const counts = new Map<string, OrderCounts>();
+    const entry = (userId: string): OrderCounts => counts.get(userId) ?? ZERO_ORDERS;
+    const set = (userId: string, patch: Partial<OrderCounts>) =>
+      counts.set(userId, { ...entry(userId), ...patch });
+    const [events, confirmed, taken, calls, offers, returns] = [
+      await staff.eventCounts(tx, orgId, period),
+      await staff.confirmedOrders(tx, orgId, period),
+      await staff.takenCounts(tx, orgId, period),
+      await staff.callAttemptCounts(tx, orgId, period),
+      await staff.offerCounts(tx, orgId, period),
+      await staff.returnCounts(tx, orgId, period),
+    ];
+    for (const row of events) {
+      set(row.user_id, {
+        created: row.created,
+        confirmed: row.confirmed,
+        cancelled: row.cancelled,
+      });
+    }
+    for (const row of confirmed) {
+      set(row.user_id, {
+        piecesConfirmed: row.pieces,
+        valueConfirmedPoisha: BigInt(row.value_poisha),
+        confirmedDelivered: row.delivered,
+        confirmedReturned: row.returned,
+      });
+    }
+    for (const row of taken) set(row.user_id, { taken: row.a });
+    for (const row of calls) set(row.user_id, { callAttempts: row.a, callsReached: row.b });
+    for (const row of offers) {
+      set(row.user_id, { offersAccepted: row.a, offersDeclined: row.b, offersExpired: row.c });
+    }
+    for (const row of returns) set(row.user_id, { returnsRecorded: row.a });
+    return counts;
+  }
+
+  async staffMistakeFacts(tx: Tx, orgId: string, period: StaffPeriod): Promise<OrderMistakeFacts> {
+    const date = (value: Date | string) => new Date(value);
+    const maybe = (value: Date | string | null) => (value === null ? null : new Date(value));
+    return {
+      returns: (await staff.returnFacts(tx, orgId, period)).map((row) => ({
+        returnId: row.return_id,
+        orderId: row.order_id,
+        orderNo: row.order_no,
+        reasonCode: row.reason_code,
+        at: date(row.at),
+        confirmedBy: row.confirmed_by,
+        reachedBeforeConfirm: row.reached_before_confirm,
+      })),
+      confirmations: (await staff.uncalledConfirmations(tx, orgId, period)).map((row) => ({
+        orderId: row.order_id,
+        orderNo: row.order_no,
+        confirmedBy: row.confirmed_by,
+        confirmedAt: date(row.confirmed_at),
+        attemptsBeforeConfirm: row.attempts_before_confirm,
+        channel: row.channel,
+      })),
+      cancelsAfterConfirm: (await staff.cancelsAfterConfirm(tx, orgId, period)).map((row) => ({
+        orderId: row.order_id,
+        orderNo: row.order_no,
+        confirmedBy: row.confirmed_by,
+        cancelledAt: date(row.cancelled_at),
+        cancelledBy: row.cancelled_by,
+      })),
+      callBacks: (await staff.callBacks(tx, orgId, period)).map((row) => ({
+        attemptId: row.attempt_id,
+        orderId: row.order_id,
+        orderNo: row.order_no,
+        setBy: row.set_by,
+        callBackAt: date(row.call_back_at),
+        nextAttemptAt: maybe(row.next_attempt_at),
+        settledAt: maybe(row.settled_at),
+      })),
+      expiredOffers: (await staff.expiredOffers(tx, orgId, period)).map((row) => ({
+        offerId: row.offer_id,
+        ref: { type: 'order' as const, id: row.order_id, label: row.order_no },
+        userId: row.user_id,
+        expiredAt: date(row.expired_at),
+      })),
+    };
+  }
+
+  async staffTimeline(
+    tx: Tx,
+    orgId: string,
+    userId: string,
+    period: StaffPeriod,
+    limit: number,
+  ): Promise<readonly TimelineItem[]> {
+    const rows = await staff.timeline(tx, orgId, userId, period, limit);
+    return rows.map((row) => ({
+      id: `orders:${row.kind}:${row.id}`,
+      at: new Date(row.at),
+      desk: 'orders' as const,
+      kind: row.kind,
+      ref: { type: 'order' as const, id: row.order_id, label: row.order_no },
+      detail: {
+        ...(row.outcome === null ? {} : { outcome: row.outcome }),
+        ...(row.pieces === null ? {} : { pieces: row.pieces }),
+      },
+    }));
   }
 
   async agentResults(

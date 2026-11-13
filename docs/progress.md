@@ -4501,3 +4501,55 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   offers, the domain's self-approval check) and the api-client drift from M54's tracking routes.
   Each failure is the same on `ca1e386d` without this change (labels + pack-station 38/49 failing
   both ways). Follow-up: bring those suites and the generated client up to main.
+
+## 2026-11-13 · M57 · Staff activity: what each person did, how long, and their mistakes
+
+- **The owner's request (2026-11-10):** a dedicated page to monitor staff in detail: orders,
+  pieces, messages, calls and talk time, hours, packing and returns, and mistakes. Answers to the
+  plan: staff see their own page with a comparison table; mistakes may reduce bonuses behind a
+  switch. Plan `docs/plans/M57.md` (with "As built"); decisions **D-1000 to D-1022** (main took
+  D-976, so M57's rows sit clear of it); architecture §33. Branch `m57-staff-activity`, built in
+  its own worktree (`.claude/worktrees/m57-staff-activity`) because the main checkout held
+  another session's uncommitted courier work, which was left untouched.
+- **Schema:** migrations 0174 to 0177: `team.presence_spans` (the heartbeat kept as spans; only
+  the end moves, by trigger; purged after 400 days by `team.purge_spans`), `staff_activity`
+  (settings, mistake reviews), fifteen time-column indexes on the modules' own tables, and
+  `hr.bonus_awards`' mistake columns. RLS forced on every new table.
+- **Domain:** `@elysium/domain/staff-activity`: presence spans and hours (property tests), the
+  facts each module hands over, twelve mistake rules with stable keys, reviews that apply only to
+  the person they were made against, figures, medians, ranks and the comparison table, the
+  timeline. `evaluateBonus` takes an optional `mistakes` block (capped, never below zero).
+- **Server:** module `staff-activity` (one API route group, 9 routes, `StaffActivity` subject:
+  org_admin and hr across the brand, every other desk role `own`). Each module hands over its
+  facts through its API: `OrdersApi`, `InboxApi.staffFacts` (one windowed pass for the waits),
+  a new `TelephonyApi`, `PackingApi`, `CourierApi`, `TeamApi.presenceSpans`; each read in its
+  own transaction at once. HR's bonus rules read confirmed mistakes through `StaffActivityApi`
+  before the run is locked; the award keeps what was counted.
+- **Console:** Staff activity in People (one route, `/staff-activity`; `?view=mistakes|settings`,
+  `?who=<user id>`): the team table (grouped, sortable, the team median, CSV), a person's page
+  (cards against the last period and the median, active hours by day, the week's heatmap, the
+  desk comparison, mistakes by kind), the timeline linked to each order and conversation, the
+  mistakes with their review, the settings; My activity for staff. HR's bonus screens show what
+  mistakes took off.
+- **Tests:** domain 66 (staff activity) and the targets suite with the mistakes block;
+  `staff-activity.e2e` 16 (every team column against direct SQL on seeded activity across every
+  desk, a real return receipt included; all twelve mistakes through their real SQL with their
+  evidence; dismissed and reassigned reviews; own-only access; no phone, message body or cost; the
+  comparison with names hidden; Replace; an admin's own mistake; the audited export);
+  `presence-spans.e2e` 5; `bonus-mistakes.e2e` 6 (an approved run unmoved by a later review);
+  console 378 (4 new); route matrix and cost sweep; `staff-activity.stack.ts` 5 passed with axe in
+  both themes, screenshots in `docs/review/M57/`.
+- **Bench (check 5):** `pnpm bench staff-activity`, a busy brand's month (D-1007): team table p95
+  **1.30 s** (budget 1.5 s), a person 2.0 s, one day's timeline 14 ms, mistakes 1.5 s. Results in
+  `docs/review/M57/`. Run with `TEST_DATABASE_URL` on a private Postgres (this machine's 5432 is
+  another project's).
+- **Gates:** see the Verification Report in the session; `pnpm test` fails only main's known 95
+  (labels not printed, courier handover, the domain's self-approval check), none in anything M57
+  touches. The console's first download is 249,979 bytes of 250,000 (main 249,817).
+- **Audits:** ledger-auditor 1 critical (a review followed a reassigned mistake into another
+  person's pay), 2 warnings (staff could choose another desk's comparison; Replace made two false
+  mistakes) and 7 notes: all fixed or recorded (D-1017 to D-1022). Acceptance-auditor's gaps
+  closed.
+- **Follow-ups:** a deep link to one call on the Calls page (D-1015); a nightly per-person rollup
+  if the team table slows past its budget at a bigger brand.
+- **New dependencies:** none. **Not merged or deployed.**

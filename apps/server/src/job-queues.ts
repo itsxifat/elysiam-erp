@@ -16,6 +16,7 @@ import { VOICE_CALLS_QUEUE_DEFINITIONS } from './modules/inbox/voice-calls.queue
 import { OFFER_QUEUE_DEFINITIONS } from './modules/orders/offers.queues.js';
 import { TELEPHONY_QUEUE_DEFINITIONS } from './modules/telephony/telephony.queues.js';
 import { TRACKING_QUEUE_DEFINITIONS } from './modules/tracking/tracking.queues.js';
+import { TEAM_QUEUE_DEFINITIONS } from './modules/team/team.queues.js';
 
 /**
  * Every pg-boss queue the application defines, for both entrypoints.
@@ -54,4 +55,5 @@ export const ALL_QUEUES: readonly QueueDefinition[] = [
   ...TELEPHONY_QUEUE_DEFINITIONS,
   // M54: the tracking hub's deliveries and purge.
   ...TRACKING_QUEUE_DEFINITIONS,
+  ...TEAM_QUEUE_DEFINITIONS,
 ];

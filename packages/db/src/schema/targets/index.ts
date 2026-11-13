@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   check,
   date,
   foreignKey,
@@ -312,6 +313,19 @@ export const bonusAwards = hr.table(
     achieved: bigint('achieved', { mode: 'bigint' }).notNull(),
     pctBps: integer('pct_bps').notNull(),
     amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
+    /**
+     * M57 (D-1001): what the brand's mistakes switch was when the bonus was applied, what the
+     * person's confirmed mistakes took off it, and which mistakes those were (their keys), fixed
+     * with the award: a review changed later never moves a bonus already applied.
+     */
+    mistakesApplied: boolean('mistakes_applied').notNull().default(false),
+    mistakeDeductionPoisha: bigint('mistake_deduction_poisha', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
+    mistakeKeys: text('mistake_keys')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     createdBy: text('created_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
@@ -351,6 +365,11 @@ export const bonusAwards = hr.table(
       foreignColumns: [payrollInputs.orgId, payrollInputs.id],
     }).onDelete('cascade'),
     check('bonus_awards_amount_positive', sql`${table.amountPoisha} > 0`),
+    check(
+      'bonus_awards_mistakes',
+      sql`${table.mistakeDeductionPoisha} >= 0
+        and (${table.mistakesApplied} or (${table.mistakeDeductionPoisha} = 0 and cardinality(${table.mistakeKeys}) = 0))`,
+    ),
     check('bonus_awards_target_positive', sql`${table.targetValue} > 0`),
   ],
 );

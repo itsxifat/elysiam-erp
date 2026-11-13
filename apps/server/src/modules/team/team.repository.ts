@@ -164,3 +164,95 @@ export async function isHubLocation(tx: Tx, orgId: string, locationId: string): 
   `);
   return rows.length > 0;
 }
+
+export interface PresenceSpanRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly user_id: string;
+  readonly state: 'active' | 'idle';
+  readonly paused: boolean;
+  readonly started_at: Date | string;
+  readonly ended_at: Date | string;
+}
+
+/**
+ * A person's latest presence span (M57, D-1005). Read inside the transaction that holds the
+ * person's `team.presence` row locked, so no other report of theirs runs between this read and
+ * the write that follows it.
+ */
+export async function latestSpan(
+  tx: Tx,
+  orgId: string,
+  userId: string,
+): Promise<PresenceSpanRow | undefined> {
+  const rows = await tx.execute<PresenceSpanRow>(sql`
+    select id, user_id, state, paused, started_at, ended_at
+    from team.presence_spans
+    where org_id = ${orgId} and user_id = ${userId}
+    order by started_at desc, ended_at desc
+    limit 1
+  `);
+  return rows[0];
+}
+
+export async function extendSpan(
+  tx: Tx,
+  orgId: string,
+  spanId: string,
+  endedAt: Date,
+): Promise<void> {
+  await tx.execute(sql`
+    update team.presence_spans set ended_at = ${endedAt.toISOString()}::timestamptz
+    where org_id = ${orgId} and id = ${spanId}
+      and ended_at < ${endedAt.toISOString()}::timestamptz
+  `);
+}
+
+export async function openSpan(
+  tx: Tx,
+  input: {
+    readonly orgId: string;
+    readonly userId: string;
+    readonly state: 'active' | 'idle';
+    readonly paused: boolean;
+    readonly startedAt: Date;
+    readonly endedAt: Date;
+  },
+): Promise<void> {
+  await tx.execute(sql`
+    insert into team.presence_spans (org_id, user_id, state, paused, started_at, ended_at)
+    values (
+      ${input.orgId}, ${input.userId}, ${input.state}, ${input.paused},
+      ${input.startedAt.toISOString()}::timestamptz, ${input.endedAt.toISOString()}::timestamptz
+    )
+  `);
+}
+
+/** Spans of the brand's people that touch `[from, to)`, optionally for one person. */
+export async function spansBetween(
+  tx: Tx,
+  orgId: string,
+  from: Date,
+  to: Date,
+  userId: string | null,
+): Promise<PresenceSpanRow[]> {
+  const rows = await tx.execute<PresenceSpanRow>(sql`
+    select id, user_id, state, paused, started_at, ended_at
+    from team.presence_spans
+    where org_id = ${orgId}
+      and started_at < ${to.toISOString()}::timestamptz
+      and ended_at >= ${from.toISOString()}::timestamptz
+      and (${userId}::text is null or user_id = ${userId}::text)
+    order by user_id, started_at
+  `);
+  return [...rows];
+}
+
+/** The purge (D-1005): spans that ended more than 400 days ago. Returns how many went. */
+export async function purgeSpans(tx: Tx, orgId: string, before: Date): Promise<number> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    delete from team.presence_spans
+    where org_id = ${orgId} and ended_at < ${before.toISOString()}::timestamptz
+    returning id
+  `);
+  return rows.length;
+}

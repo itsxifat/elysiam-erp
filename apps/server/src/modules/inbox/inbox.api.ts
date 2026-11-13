@@ -2,12 +2,21 @@ import { Injectable } from '@nestjs/common';
 import { defineAbilityFor } from '@elysium/contracts';
 import type { RequestContext, Tx } from '@elysium/db';
 import type { ContactStage, InboxChannelKind } from '@elysium/domain/inbox';
+import {
+  ZERO_INBOX,
+  type ExpiredOfferFact,
+  type InboxCounts,
+  type StaffPeriod,
+  type TimelineItem,
+  type WaitFact,
+} from '@elysium/domain/staff-activity';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import { ConversationsService } from './conversations.service.js';
 import { InboxError, mapInboxErrors } from './inbox.errors.js';
 import * as repo from './inbox.repository.js';
+import * as staff from './staff.repository.js';
 
 /** How many of a buyer's inbox contacts the caller panel reads (D-860). */
 const BUYER_CONTACTS = 10;
@@ -47,6 +56,33 @@ export interface InboxApi {
     conversationId: string,
     acknowledged: boolean,
   ): Promise<ConversationCallTarget>;
+
+  // --- M57: staff activity (D-1006) -------------------------------------------------------
+
+  /**
+   * The inbox's part of staff activity for `[from, to)`, read in one pass (M57's budget): each
+   * person's counts by user id, and the mistake rules' candidates: waits that lasted longer than
+   * `longerThanMinutes` on the clock (or are not answered) and offers left to lapse.
+   */
+  staffFacts(
+    tx: Tx,
+    orgId: string,
+    period: StaffPeriod,
+    longerThanMinutes: number,
+  ): Promise<{
+    readonly counts: ReadonlyMap<string, InboxCounts>;
+    readonly waits: readonly WaitFact[];
+    readonly expiredOffers: readonly ExpiredOfferFact[];
+  }>;
+
+  /** One person's inbox timeline, newest first. No message body. */
+  staffTimeline(
+    tx: Tx,
+    orgId: string,
+    userId: string,
+    period: StaffPeriod,
+    limit: number,
+  ): Promise<readonly TimelineItem[]>;
 }
 
 export const INBOX_API = Symbol('InboxApi');
@@ -104,6 +140,64 @@ export interface ConversationCallTarget {
 @Injectable()
 export class InboxApiService implements InboxApi {
   constructor(private readonly conversations: ConversationsService) {}
+
+  async staffFacts(tx: Tx, orgId: string, period: StaffPeriod, longerThanMinutes: number) {
+    const counts = new Map<string, InboxCounts>();
+    const set = (userId: string, patch: Partial<InboxCounts>) =>
+      counts.set(userId, { ...(counts.get(userId) ?? ZERO_INBOX), ...patch });
+    for (const row of await staff.sentCounts(tx, orgId, period)) {
+      set(row.user_id, { messagesSent: row.messages, conversations: row.conversations });
+    }
+    for (const row of await staff.noteCounts(tx, orgId, period)) {
+      set(row.user_id, { notes: row.notes });
+    }
+    const summary = await staff.waitSummary(tx, orgId, period, longerThanMinutes);
+    for (const row of summary.replies) {
+      set(row.user_id, {
+        firstReplies: row.replies,
+        medianFirstReplySeconds: row.median_seconds === null ? null : Number(row.median_seconds),
+      });
+    }
+    const maybe = (value: Date | string | null) => (value === null ? null : new Date(value));
+    const waits = summary.long.map((row): WaitFact => ({
+      conversationId: row.conversation_id,
+      messageId: row.message_id,
+      inboundAt: new Date(row.inbound_at),
+      holder: row.holder,
+      heldSince: maybe(row.held_since),
+      repliedAt: maybe(row.replied_at),
+      repliedBy: row.replied_by,
+    }));
+    const expiredOffers = (await staff.expiredOffers(tx, orgId, period)).map(
+      (row): ExpiredOfferFact => ({
+        offerId: row.offer_id,
+        ref: { type: 'conversation', id: row.conversation_id, label: null },
+        userId: row.user_id,
+        expiredAt: new Date(row.expired_at),
+      }),
+    );
+    return { counts, waits, expiredOffers };
+  }
+
+  async staffTimeline(
+    tx: Tx,
+    orgId: string,
+    userId: string,
+    period: StaffPeriod,
+    limit: number,
+  ): Promise<readonly TimelineItem[]> {
+    return (await staff.timeline(tx, orgId, userId, period, limit)).map((row) => ({
+      id: `inbox:${row.kind}:${row.id}`,
+      at: new Date(row.at),
+      desk: 'inbox' as const,
+      kind: row.kind,
+      ref:
+        row.conversation_id === null
+          ? null
+          : { type: 'conversation' as const, id: row.conversation_id, label: null },
+      detail: {},
+    }));
+  }
 
   async contactsOfBuyer(
     tx: Tx,

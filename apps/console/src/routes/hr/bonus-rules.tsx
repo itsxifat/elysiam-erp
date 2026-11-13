@@ -385,6 +385,12 @@ function VersionRow({
                   {item.capped ? (
                     <span className="ml-1 text-xs text-muted-foreground">({t('perf.capped')})</span>
                   ) : null}
+                  {item.mistakeDeductionPoisha === '0' ? null : (
+                    <span className="block text-xs text-muted-foreground">
+                      −<Money poisha={item.mistakeDeductionPoisha} /> · {item.mistakesCounted}{' '}
+                      {t('perf.lessMistakes')}
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}

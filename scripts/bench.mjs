@@ -47,6 +47,13 @@ export const BENCHES = {
     check: 'M06 check 2: SKU search under 200 ms p95 on 20k seeded SKUs',
     file: 'apps/server/src/modules/catalog/catalog-search.bench.mjs',
   },
+  // A vitest file (`runner: 'vitest'`): its routes need Nest's dependency injection, which needs
+  // the decorator metadata only the test build emits. It runs only with ELYSIUM_BENCH set.
+  'staff-activity': {
+    check: 'M57 check 5: the team table for 60 people over 31 days under 1.5 s p95',
+    file: 'apps/server/src/modules/staff-activity/staff-activity.bench.test.ts',
+    runner: 'vitest',
+  },
 };
 
 export const DEFAULT_WARMUP = 20;
@@ -260,6 +267,18 @@ function runNamed(name) {
   }
   console.log(`bench: ${name} — ${entry.check}\n`);
   const file = path.join(REPO_ROOT, entry.file);
+  if (entry.runner === 'vitest') {
+    const vitest = spawnSync('pnpm', ['exec', 'vitest', 'run', entry.file], {
+      cwd: REPO_ROOT,
+      env: { ...benchEnvironment(), ELYSIUM_BENCH: name },
+      stdio: 'inherit',
+    });
+    if (vitest.error !== undefined) {
+      console.error(`bench: could not start vitest: ${vitest.error.message}`);
+      return 1;
+    }
+    return vitest.status ?? 1;
+  }
   const tsconfig = owningTsconfig(file);
   const args = [tsxCli(), ...(tsconfig === undefined ? [] : ['--tsconfig', tsconfig]), file];
   const result = spawnSync(process.execPath, args, {
@@ -284,7 +303,7 @@ if (invokedDirectly) {
     process.exit(await selfTest());
   } else if (argument === '--list') {
     for (const [name, entry] of Object.entries(BENCHES))
-      console.log(`${name.padEnd(10)} ${entry.check}`);
+      console.log(`${name.padEnd(15)} ${entry.check}`);
     process.exit(0);
   } else {
     process.exit(runNamed(argument));

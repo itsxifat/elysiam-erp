@@ -244,6 +244,8 @@ export const orderReturns = sales.table(
     index('order_returns_org_idx').on(table.orgId),
     uniqueIndex('order_returns_org_order_idx').on(table.orgId, table.orderId),
     index('order_returns_org_date_idx').on(table.orgId, table.businessDate),
+    // M57: a period's returns by when they were recorded.
+    index('order_returns_org_created_idx').on(table.orgId, table.createdAt),
     foreignKey({
       name: 'order_returns_org_id_order_id_fk',
       columns: [table.orgId, table.orderId],

@@ -28,6 +28,7 @@ import { websiteRoutes } from './website/routes.js';
 import { inboxRoutes } from './inbox/routes.js';
 import { labelsRoutes } from './labels/routes.js';
 import { callsRoutes } from './calls/routes.js';
+import { staffActivityRoutes } from './staff-activity/routes.js';
 import { locationsRoutes } from './locations/routes.js';
 import { AppShell } from '../shell/app-shell.js';
 import { useT } from '../i18n/locale.js';
@@ -160,6 +161,8 @@ const inbox = inboxRoutes(rootRoute);
 const labels = labelsRoutes(rootRoute);
 /** M47 owns `/calls`: every call through Envo, the live calls and the extensions (D-845). */
 const calls = callsRoutes(rootRoute);
+/** M57: staff activity: the team table, a person's page, the mistakes and the settings. */
+const staffActivity = staffActivityRoutes(rootRoute);
 /** D-951: `/locations`, the stock locations on a page of their own (they were in Catalog setup). */
 const locations = locationsRoutes(rootRoute);
 
@@ -196,6 +199,8 @@ const placeholderRoutes = NAVIGATION.flatMap((section) => section.items)
         '/courier-portal',
         '/calls',
         '/locations',
+        // M57: staff activity's own routes.
+        '/staff-activity',
       ].includes(item.to),
   )
   .map((item) =>
@@ -231,6 +236,7 @@ const routeTree = rootRoute.addChildren([
   ...inbox,
   ...labels,
   ...calls,
+  ...staffActivity,
   ...locations,
   ...placeholderRoutes,
 ]);

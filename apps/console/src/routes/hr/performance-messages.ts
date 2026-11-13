@@ -65,6 +65,7 @@ const PERF_KEYS = [
   'perf.version.superseded',
   'perf.total',
   'perf.capped',
+  'perf.lessMistakes',
   'perf.invalidJson',
   'perf.emptyRules',
   'perf.emptyProductivity',

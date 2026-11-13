@@ -61,6 +61,7 @@ import {
   prepareTelephonyFixtures,
 } from '../../modules/telephony/telephony.route-fixtures.js';
 import { TRACKING_ROUTE_FIXTURES } from '../../modules/tracking/tracking.route-fixtures.js';
+import { STAFF_ACTIVITY_ROUTE_FIXTURES } from '../../modules/staff-activity/staff-activity.route-fixtures.js';
 import {
   MARKETING_ROUTE_FIXTURES,
   prepareMarketingFixtures,
@@ -320,6 +321,8 @@ const FIXTURES: Readonly<Record<string, () => Promise<Call> | Call>> = {
   // M47: phone calls through Envo.
   ...TELEPHONY_ROUTE_FIXTURES,
   ...TRACKING_ROUTE_FIXTURES,
+  // M57: staff activity.
+  ...STAFF_ACTIVITY_ROUTE_FIXTURES,
   // M41: presence and desk profiles.
   ...TEAM_ROUTE_FIXTURES,
 };

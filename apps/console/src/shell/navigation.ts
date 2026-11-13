@@ -316,6 +316,18 @@ export const NAVIGATION: readonly NavSection[] = [
         icon: Target,
         required: { action: 'read', subject: 'Target' },
       },
+      /*
+       * M57 (D-1000). `read StaffActivity`, which every desk role holds for their own: a
+       * supervisor's entry opens the team table, everyone else's their own page with their
+       * desk's comparison.
+       */
+      {
+        to: '/staff-activity',
+        labelKey: 'nav.activity',
+        // An icon the sidebar already loads (the first download's budget, M05 check 5).
+        icon: UserSearch,
+        required: { action: 'read', subject: 'StaffActivity' },
+      },
       {
         to: '/resellers',
         labelKey: 'nav.resellers',

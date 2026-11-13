@@ -2129,3 +2129,22 @@ inside a transaction (invariant 6).
   `/embed/phone.js`, with a token for the person's own extension, registering on Envo's SIP domain
   (`wss://call.enfinito.cloud` by default), all allowed by the console's CSP path by path (D-844).
   Realtime is `telephony.call_changed`, ids only (D-850).
+
+## 33. Staff activity (M57, D-1000 to D-1022)
+
+What each person did, how long they worked, and what went wrong, for any period, in the console's **Staff activity** (People section). Module `staff-activity`; presence history in `team`.
+
+- **Where the figures come from.** Nothing is copied. Each module hands over its own facts through its `*.api.ts` (invariant 12, D-1006):
+  - `OrdersApi`: order events by actor (created, confirmed, cancelled), orders handed to someone (`assigned_at`), pieces and net items of what they confirmed and how those orders ended, call attempts, offers answered or left to expire, returns recorded.
+  - `InboxApi.staffFacts`: messages a person sent, conversations, notes, and the customers' **waits** (D-1008).
+  - `TelephonyApi` (new): Envo calls by person, talk seconds, wrap-ups, and missed inbound calls by extension holder.
+  - `PackingApi`: packing sessions completed (`pack`), return-station sessions (`return`), scans by outcome, lots closed, handover scans, labels and reprints.
+  - `CourierApi`: returned parcels received.
+  - `TeamApi.presenceSpans`: hours.
+- **Presence history** (`team.presence_spans`, D-1005): the console's heartbeat (M41) folded by `spanStep` into spans of `active` or `idle`, each with the "Not taking orders" flag. Written under the person's presence row lock, so spans never overlap; only a span's end moves (trigger); purged after 400 days (`team.purge_spans`). Active + idle + offline is the period exactly; paused is part of online.
+- **A period** is Asia/Dhaka dates `from` to `to` inclusive, at most 92 days (a timeline: 7 days). Each module reads in its own transaction, side by side (D-1010).
+- **Figures** (`@elysium/domain/staff-activity`): per person, actions (decisions and pieces of work a mistake could be made in), mistakes per 100 actions in tenths, delivery rate of what they confirmed, the desks they worked at; team medians (nearest rank) over people who worked; competition ranks.
+- **Mistakes** (D-1002, D-1003): twelve rules, each a pure function with a stable key `kind:source id`; computed on read, never stored. Only an org admin's review is stored (`staff_activity.mistake_reviews`). Counts use unreviewed and confirmed; pay uses confirmed only. A review answers only for the person it was made against (D-1017), and an org admin's own mistakes are reviewed by another (D-1020). Thresholds per brand (`staff_activity.settings`, D-1004).
+- **Who sees what** (D-1000): `read StaffActivity` at `org` (org_admin, hr) sees everyone; every other desk role at `own` sees their page, timeline and mistakes and their desk's comparison table (headline figures and ranks, names or "Colleague n" per the brand, no id but theirs). A person's page or timeline for anyone else answers 404; the team table answers 403 `STAFF_ACTIVITY_TEAM_ONLY`. No phone number, message body or cost in any answer.
+- **Bonuses** (D-1001): a bonus rule's optional `mistakes` block takes `per_mistake_poisha` off per confirmed mistake of its `kinds` in the month, up to `max_poisha`, never below zero, only with the brand's **Mistakes reduce bonuses** on (off by default). The award keeps the switch, the deduction and the mistakes' keys (`hr.bonus_awards`), so a later review never moves an applied bonus.
+- **Speed** (check 5): `pnpm bench staff-activity`, a busy brand's month, team table p95 ≤ 1.5 s.

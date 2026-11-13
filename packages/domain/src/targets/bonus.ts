@@ -1,4 +1,5 @@
 import { percentOf, poisha, type Poisha } from '../money/index.js';
+import { isMistakeKind, type MistakeKind } from '../staff-activity/mistakes.js';
 
 import { TargetError } from './errors.js';
 import { isCountMetric, isTargetMetric, pctBps, type TargetMetric } from './progress.js';
@@ -37,6 +38,15 @@ import { isCountMetric, isTargetMetric, pctBps, type TargetMetric } from './prog
  *
  * Amounts are integer poisha (invariant 1), as JSON integers or digit strings; the one
  * share is rounded by `percentOf`, the money module's single rounding rule.
+ *
+ * ## Mistakes (M57, D-1001)
+ *
+ * An optional `mistakes` block takes an amount off the bonus for each of the person's
+ * **confirmed** mistakes of the named kinds in the month:
+ * `{"per_mistake_poisha": 5000, "kinds": ["wrong_item_shipped"], "max_poisha": 100000}`. The
+ * deduction is capped by `max_poisha` when given, and never takes the bonus below zero: a mistake
+ * loses a bonus, it never cuts salary. It applies only when the brand's switch (Mistakes reduce
+ * bonuses) is on; the caller passes no mistakes otherwise, and the rule pays as if it had no block.
  */
 
 export type BonusTier =
@@ -44,10 +54,18 @@ export type BonusTier =
   | { readonly gtePct: number; readonly kind: 'per_unit'; readonly perUnitPoisha: Poisha }
   | { readonly gtePct: number; readonly kind: 'bps_of_excess'; readonly bps: number };
 
+export interface BonusMistakes {
+  readonly perMistakePoisha: Poisha;
+  readonly kinds: readonly MistakeKind[];
+  readonly maxPoisha: Poisha | null;
+}
+
 export interface BonusRule {
   readonly metric: TargetMetric;
   readonly tiers: readonly BonusTier[];
   readonly capPoisha: Poisha | null;
+  /** M57 (D-1001): what each confirmed mistake takes off, or null for a rule without the block. */
+  readonly mistakes: BonusMistakes | null;
 }
 
 /** Ten tiers is a generous upper bound for a rule a checker has to read. */
@@ -56,7 +74,8 @@ export const MAX_BONUS_TIERS = 10;
 export const MAX_GTE_PCT = 1000;
 
 const TIER_KEYS = ['amount_poisha', 'per_unit_above_target_poisha', 'bps_of_excess'] as const;
-const ALLOWED_RULE_KEYS = new Set(['metric', 'tiers', 'cap_poisha']);
+const ALLOWED_RULE_KEYS = new Set(['metric', 'tiers', 'cap_poisha', 'mistakes']);
+const ALLOWED_MISTAKE_KEYS = new Set(['per_mistake_poisha', 'kinds', 'max_poisha']);
 const ALLOWED_TIER_KEYS = new Set(['gte_pct', ...TIER_KEYS]);
 
 function invalid(message: string): never {
@@ -161,7 +180,32 @@ export function parseBonusRule(input: unknown): BonusRule {
       ? null
       : positiveAmount(input.cap_poisha, 'The cap');
 
-  return { metric, tiers, capPoisha };
+  return { metric, tiers, capPoisha, mistakes: parseMistakes(input.mistakes) };
+}
+
+function parseMistakes(raw: unknown): BonusMistakes | null {
+  if (raw === undefined || raw === null) return null;
+  if (!isRecord(raw)) invalid('The mistakes block is a JSON object.');
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_MISTAKE_KEYS.has(key)) invalid(`Mistakes: "${key}" is not part of the block.`);
+  }
+  const perMistakePoisha = positiveAmount(raw.per_mistake_poisha, 'Mistakes: per_mistake_poisha');
+  const kinds = raw.kinds;
+  if (!Array.isArray(kinds) || kinds.length === 0) {
+    invalid('Mistakes: kinds lists at least one kind of mistake.');
+  }
+  const seen = new Set<MistakeKind>();
+  for (const kind of kinds) {
+    if (typeof kind !== 'string' || !isMistakeKind(kind)) {
+      invalid(`Mistakes: "${String(kind)}" is not a kind of mistake.`);
+    }
+    seen.add(kind);
+  }
+  const maxPoisha =
+    raw.max_poisha === undefined || raw.max_poisha === null
+      ? null
+      : positiveAmount(raw.max_poisha, 'Mistakes: max_poisha');
+  return { perMistakePoisha, kinds: [...seen], maxPoisha };
 }
 
 /** The rule back in its own JSON shape, for storage and for the screen. */
@@ -182,6 +226,17 @@ export function bonusRuleToJson(rule: BonusRule): Record<string, unknown> {
       }
     }),
     ...(rule.capPoisha === null ? {} : { cap_poisha: rule.capPoisha.toString() }),
+    ...(rule.mistakes === null
+      ? {}
+      : {
+          mistakes: {
+            per_mistake_poisha: rule.mistakes.perMistakePoisha.toString(),
+            kinds: [...rule.mistakes.kinds],
+            ...(rule.mistakes.maxPoisha === null
+              ? {}
+              : { max_poisha: rule.mistakes.maxPoisha.toString() }),
+          },
+        }),
   };
 }
 
@@ -195,6 +250,12 @@ export interface BonusEvaluation {
   }[];
   /** True when the cap took something off. */
   readonly capped: boolean;
+  /** The bonus before mistakes (after the cap). */
+  readonly beforeMistakesPoisha: Poisha;
+  /** What the confirmed mistakes took off (D-1001); zero with no block or the switch off. */
+  readonly mistakeDeductionPoisha: Poisha;
+  /** The mistakes counted against this rule: those of its kinds. */
+  readonly mistakesCounted: number;
 }
 
 /**
@@ -206,6 +267,11 @@ export interface BonusEvaluation {
 export function evaluateBonus(
   rule: BonusRule,
   result: { readonly targetValue: bigint; readonly achieved: bigint },
+  /**
+   * The person's confirmed mistakes in the month, by kind (D-1001), when the brand's switch is on;
+   * undefined when it is off, and the rule's block is then ignored.
+   */
+  mistakes?: Readonly<Partial<Record<MistakeKind, number>>>,
 ): BonusEvaluation {
   const { targetValue, achieved } = result;
   if (targetValue <= 0n) invalid('A bonus is evaluated against a target greater than zero.');
@@ -228,7 +294,36 @@ export function evaluateBonus(
 
   const uncapped = tiers.reduce((total, tier) => total + tier.amountPoisha, 0n);
   const capped = rule.capPoisha !== null && uncapped > rule.capPoisha;
-  const amountPoisha = poisha(capped && rule.capPoisha !== null ? rule.capPoisha : uncapped);
+  const beforeMistakesPoisha = poisha(
+    capped && rule.capPoisha !== null ? rule.capPoisha : uncapped,
+  );
 
-  return { amountPoisha, pctBps: pctBps(achieved, targetValue), tiers, capped };
+  let mistakesCounted = 0;
+  let mistakeDeductionPoisha = poisha(0);
+  if (rule.mistakes !== null && mistakes !== undefined) {
+    for (const kind of rule.mistakes.kinds) {
+      const count = mistakes[kind] ?? 0;
+      if (!Number.isSafeInteger(count) || count < 0) {
+        invalid('A count of mistakes is a whole number, zero or more.');
+      }
+      mistakesCounted += count;
+    }
+    let deduction = rule.mistakes.perMistakePoisha * BigInt(mistakesCounted);
+    if (rule.mistakes.maxPoisha !== null && deduction > rule.mistakes.maxPoisha) {
+      deduction = rule.mistakes.maxPoisha;
+    }
+    // Never below zero: a mistake loses a bonus, it never cuts salary.
+    if (deduction > beforeMistakesPoisha) deduction = beforeMistakesPoisha;
+    mistakeDeductionPoisha = poisha(deduction);
+  }
+
+  return {
+    amountPoisha: poisha(beforeMistakesPoisha - mistakeDeductionPoisha),
+    pctBps: pctBps(achieved, targetValue),
+    tiers,
+    capped,
+    beforeMistakesPoisha,
+    mistakeDeductionPoisha,
+    mistakesCounted,
+  };
 }

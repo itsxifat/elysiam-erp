@@ -233,6 +233,8 @@ export const telephonyCalls = telephony.table(
       .on(table.orgId, table.connectionId, table.envoCallId)
       .where(sql`${table.envoCallId} is not null`),
     index('calls_org_occurred_idx').on(table.orgId, table.occurredAt),
+    // M57: the calls that ended in a period, for the wrap-up rule.
+    index('calls_org_ended_idx').on(table.orgId, table.endedAt),
     index('calls_org_user_idx').on(table.orgId, table.userId, table.occurredAt),
     index('calls_org_order_idx').on(table.orgId, table.orderId),
     index('calls_org_customer_idx').on(table.orgId, table.customerId),

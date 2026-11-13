@@ -1537,3 +1537,28 @@ The owner's request of 2026-11-09 and 2026-11-10 (plan: `docs/plans/M54.md`; D-9
 8. TikTok: a website order goes as `web` with `ttclid` and `ttp`, a chat order as `offline`; Google Ads: a website order with a `gclid` goes through the Data Manager API with its value in the account's currency (D-971), and is restated after a partial delivery.
 9. A signed referral webhook for each channel stores the ad on its conversation; the thread shows it; Create order prefills the ad; with a messaging dataset the chat order's events go as `business_messaging` with that channel's ids.
 10. `pnpm verify` green; the route matrix, i18n, API client and first-download budget pass; `tracking.stack.ts` with screenshots in `docs/review/M54/`; ledger-auditor (tenancy, permissions); acceptance-auditor.
+
+---
+
+## M57: Staff activity and mistakes
+
+The owner's request of 2026-11-10 (plan: `docs/plans/M57.md`; D-1000 to D-1022). Built ahead of M54b, M55 and M56. Depends on: M20, M41, M42, M46, M47, M51.
+
+**Build**
+
+- **Staff activity** in the console: a team table for any period (hours online, active, idle and paused; orders taken, confirmed and cancelled, pieces, delivery rate; messages, conversations, first reply; calls and talk time; packed, pieces packed, pack time; returns received and closed; mistakes per 100 actions), each person's page (against the team median and the last period, by day, an hour × weekday heatmap, the live strip), their minute-by-minute timeline linked to each order, conversation, call and packing video, and a CSV export.
+- **Presence history:** the console's heartbeat (M41) kept as spans, so hours in the ERP can be told for any past day.
+- **Mistakes:** rules per desk (wrong piece scanned, wrong item shipped, address or phone not verified, confirmed without a call, cancelled after confirming, call-back missed, slow first reply, conversation left unanswered, missed call, call not wrapped up, offer left to time out, packed without video), each attributed to one person and linked to its evidence; an org admin confirms or dismisses each; thresholds per brand.
+- **Comparison:** each person's page has their desk's comparison table (headline figures and rank only), which is all a staff member sees of colleagues; names or "Colleague n" per a brand setting.
+- **Bonuses:** behind a brand switch (off by default), a bonus rule's optional `mistakes` block takes a set amount off the bonus per confirmed mistake, capped and never below zero, frozen with the award on approval.
+
+**Acceptance checks**
+
+1. On seeded activity across every desk, each team-table figure equals a direct SQL query on the source tables.
+2. Presence property tests: spans never overlap; active + idle + offline equals the period, and paused time is part of online (D-1005); a heartbeat gap beyond the away threshold ends a span. A heartbeat stream with idle, a pause and a gap gives the expected hours on real Postgres.
+3. Every mistake rule passes table-driven tests, including reassigned orders and handed-over conversations; each detected mistake links to its evidence; a dismissed mistake leaves the counts and keeps its review and audit row.
+4. A staff member reading another person's page, timeline or mistakes is refused (404, the scope's answer, no oracle) and the team table with 403; the route matrix covers every route; a response sweep finds no full phone number, message body or cost field; another brand sees nothing (RLS on every new table).
+5. `pnpm bench staff-activity` p95 ≤ 1.5 s for 60 people × 31 days at §29's sizes.
+6. With the switch on, a rule with a `mistakes` block pays less by exactly the confirmed mistakes, never below zero, in a payroll run on real Postgres; a review changed after approval leaves the award; with the switch off the same run pays the full bonus.
+7. A staff member's page shows the comparison table with headline figures only, and colleagues' names hidden when the brand setting says so.
+8. `pnpm verify` green; `staff-activity.stack.ts` with screenshots in `docs/review/M57/`; ledger-auditor (permissions, tenancy, payroll); acceptance-auditor.

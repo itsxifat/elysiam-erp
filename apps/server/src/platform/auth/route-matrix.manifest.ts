@@ -705,6 +705,16 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'GET /v1/tracking/summary',
   'GET /v1/tracking/orders/:orderId',
   'POST /v1/tracking/deliveries/:id/retry',
+  // M57: staff activity (`StaffActivity`: org_admin and hr across the brand, others their own).
+  'GET /v1/staff-activity/team',
+  'GET /v1/staff-activity/team/export',
+  'GET /v1/staff-activity/me',
+  'GET /v1/staff-activity/people/:userId',
+  'GET /v1/staff-activity/people/:userId/timeline',
+  'GET /v1/staff-activity/mistakes',
+  'PUT /v1/staff-activity/mistakes/review',
+  'GET /v1/staff-activity/settings',
+  'PUT /v1/staff-activity/settings',
 ];
 
 /** The manifest key for a route, as `describeRoutes` reports it. */
