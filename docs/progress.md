@@ -4552,4 +4552,11 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   closed.
 - **Follow-ups:** a deep link to one call on the Calls page (D-1015); a nightly per-person rollup
   if the team table slows past its budget at a bigger brand.
-- **New dependencies:** none. **Not merged or deployed.**
+- **New dependencies:** none.
+- **Merged and deployed (2026-11-13):** merged to main as `dc5ed2b2`; deployed to both brands
+  with `infra/brand/deploy.sh enfinito@… all dc5ed2b2db65`. Migrations 0174 to 0177 applied on
+  each brand's database (`team.presence_spans` and `staff_activity.*` present); API and worker on
+  `erp-server:dc5ed2b2db65`, both APIs healthy on 3501 and 3502; both consoles 200
+  (`erp.elysiam.bd`, `erp.beownz.com`) and `/v1/staff-activity/*` answering (401 unsigned). Hours
+  are recorded from this deploy on. Mistakes reduce bonuses is off on both brands until an org
+  admin turns it on.
