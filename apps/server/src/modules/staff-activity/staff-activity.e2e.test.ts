@@ -467,10 +467,44 @@ async function teamFigures(): Promise<Map<string, Figures>> {
 }
 
 /** Counts straight from the source tables, written independently of the module's SQL. */
+/** The counts straight from the source tables (one row). */
+interface DirectRow extends Record<string, unknown> {
+  readonly created: number;
+  readonly confirmed: number;
+  readonly cancelled: number;
+  readonly pieces_confirmed: number;
+  readonly taken: number;
+  readonly call_attempts: number;
+  readonly messages_sent: number;
+  readonly notes: number;
+  readonly outbound: number;
+  readonly talk_seconds: number;
+  readonly missed: number;
+  readonly packed: number;
+  readonly returns_closed: number;
+  readonly pieces_packed: number;
+  readonly wrong_scans: number;
+  readonly lots_closed: number;
+  readonly handover_scans: number;
+  readonly received: number;
+  readonly pieces_received: number;
+  readonly confirmed_delivered: number;
+  readonly confirmed_returned: number;
+  readonly active_ms: number;
+  readonly idle_ms: number;
+  readonly paused_ms: number;
+  readonly conversations: number;
+  readonly answered: number;
+  readonly offers_accepted: number;
+  readonly offers_expired: number;
+  readonly returns_recorded: number;
+  readonly median_pack_seconds: number | null;
+}
+
 async function direct(userId: string) {
   const from = sql`((${PERIOD.from}::date)::timestamp at time zone 'Asia/Dhaka')`;
   const to = sql`((${PERIOD.to}::date + 1)::timestamp at time zone 'Asia/Dhaka')`;
-  return one<Record<string, number>>(sql`
+  return one<DirectRow>(sql`
     select
       (select count(*) from sales.order_events where org_id = ${ORG_A} and actor_user_id = ${userId}
          and trigger = 'create' and occurred_at >= ${from} and occurred_at < ${to})::int as created,
