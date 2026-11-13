@@ -90,3 +90,6 @@ export * from './courier.js';
 // `@elysium/contracts/customers` subpath's, so the console's first download does not carry them;
 // the types are here too, for the generated client (D-870 to D-889).
 export type * from './customers.js';
+// Removing a deactivated staff sign-in (D-1023): the schema is the `@elysium/contracts/staff-removal`
+// subpath's, out of the console's first download; the types are here too, for the generated client.
+export type * from './staff-removal.js';
