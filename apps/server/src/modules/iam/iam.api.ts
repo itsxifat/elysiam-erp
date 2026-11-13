@@ -1,4 +1,4 @@
-import { Injectable, Module } from '@nestjs/common';
+import { ForbiddenException, Injectable, Module } from '@nestjs/common';
 import type { MembershipRole } from '@elysium/contracts';
 import type { Tx } from '@elysium/db';
 import { maskEmail } from '@elysium/domain';
@@ -11,11 +11,27 @@ import {
   ownersAmong,
   peopleOfRecord,
   lockPerson,
+  activeHere,
 } from './users.repository.js';
 
 /** Serialize assignment with deactivation; take these before locking assignment rows. */
 export async function lockPeopleForAssignment(tx: Tx, userIds: readonly string[]): Promise<void> {
   for (const userId of [...new Set(userIds)].sort()) await lockPerson(tx, userId);
+}
+
+/**
+ * For a person taking work for themselves (a take, an accepted offer): the person lock, then
+ * whether they are still active here. A deactivation that committed while this request was on
+ * its way has released their work already, so what they take now would stay with a leaver.
+ */
+export async function lockSelfForAssignment(tx: Tx, orgId: string, userId: string): Promise<void> {
+  await lockPerson(tx, userId);
+  if (!(await activeHere(tx, orgId, userId))) {
+    throw new ForbiddenException({
+      code: 'FORBIDDEN',
+      message: 'Your access to this brand has ended.',
+    });
+  }
 }
 
 /**

@@ -1560,7 +1560,7 @@ describe('the review: attribution and the phone’s readiness', () => {
       talkSec: 0,
     });
 
-  it('releases the extension when its holder is deactivated and leaves new calls unattributed', async () => {
+  it('names nobody for a holder whose calling role was taken away', async () => {
     const left = await harness.asRole('sales', ORG_A);
     await give('104', left.userId);
     const calls = harness.app.get(TelephonyCallsService);
@@ -1587,9 +1587,10 @@ describe('the review: attribution and the phone’s readiness', () => {
     const listed = json<{
       extensions: { extension: string; assignee: { id: string; current: boolean } | null }[];
     }>(await manager.client.request('GET', `/v1/telephony/connections/${connectionId}/extensions`));
-    expect(listed.extensions.find((row) => row.extension === '104')?.assignee ?? null).toBeNull();
-    const replacement = await harness.asRole('sales', ORG_A);
-    await give('104', replacement.userId);
+    expect(listed.extensions.find((row) => row.extension === '104')?.assignee).toMatchObject({
+      id: left.userId,
+      current: false,
+    });
   });
 
   it('names nobody for a call that began before the extension was given', async () => {

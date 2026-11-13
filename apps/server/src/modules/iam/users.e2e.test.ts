@@ -951,7 +951,7 @@ describe('staff lifecycle', () => {
     return json<{ token: string; warningSeconds: number }>(response);
   }
 
-  it('releases terminals, scanners, extensions, desk settings and employee links only in this brand', async () => {
+  it('releases terminals, scanners and desk settings only in this brand, keeping the extension and employee link', async () => {
     const person = await member(['warehouse', 'sales'], {
       alsoIn: { orgId: ORG_B, role: 'warehouse' },
     });
@@ -1020,12 +1020,14 @@ describe('staff lifecycle', () => {
             orgId === ORG_A
               ? {
                   members: 0,
-                  extensions: 0,
+                  // Kept: missed calls are attributed through it, and payroll's target bonus
+                  // and mistakes read through the employee's sign-in link (ledger audit C1, W1).
+                  extensions: 1,
                   scanners: 0,
                   working: 0,
                   profile: [],
                   paused: true,
-                  employee_user: null,
+                  employee_user: person.userId,
                 }
               : {
                   members: 1,
@@ -1057,7 +1059,7 @@ describe('staff lifecycle', () => {
       },
     );
     expect(inactive.statusCode).toBe(404);
-    // Reactivation restores access, but no previous terminal/extension assignment.
+    // Reactivation restores access, but no previous terminal assignment.
     expect(
       (
         await admin.client.request('PUT', `/v1/users/${person.userId}/roles`, {

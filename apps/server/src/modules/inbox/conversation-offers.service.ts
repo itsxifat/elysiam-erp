@@ -16,6 +16,7 @@ import { InboxError, mapInboxErrors } from './inbox.errors.js';
 import { INBOX_QUEUES } from './inbox.queues.js';
 import * as offers from './offers.repository.js';
 import type { ConversationOfferPort } from './ports/conversation-offer.port.js';
+import { lockSelfForAssignment } from '../iam/iam.api.js';
 
 /**
  * The inbox's auto-offer (D-748): M41's engine bound to M42's seam (`CONVERSATION_OFFER`).
@@ -125,6 +126,7 @@ export class ConversationOffersService implements ConversationOfferPort {
       const outcome = await withOrg(
         { orgId: context.orgId, userId: context.userId },
         async (tx): Promise<{ conversationId: string } | { gone: string }> => {
+          await lockSelfForAssignment(tx, context.orgId, context.userId);
           const offer = await offers.offerById(tx, context.orgId, offerId);
           if (offer?.user_id !== context.userId) return { gone: 'No such offer.' };
           // The conversation first, then its offer: the order a take and a dispatch lock them

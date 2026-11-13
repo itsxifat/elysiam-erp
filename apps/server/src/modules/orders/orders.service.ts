@@ -50,7 +50,12 @@ import { emit } from '../../platform/events/outbox.js';
 import { assertInScope } from '../../platform/auth/scope.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import { CATALOG_API, type CatalogApi, type CatalogSku } from '../catalog/catalog.api.js';
-import { IAM_API, lockPeopleForAssignment, type IamApi } from '../iam/iam.api.js';
+import {
+  IAM_API,
+  lockPeopleForAssignment,
+  lockSelfForAssignment,
+  type IamApi,
+} from '../iam/iam.api.js';
 import { INVENTORY_API, type InventoryApi } from '../inventory/inventory.api.js';
 import { LEDGER_API, type LedgerApi } from '../ledger/ledger.api.js';
 import { CustomersService } from './customers.service.js';
@@ -2001,6 +2006,7 @@ export class OrdersService {
   async claim(context: ActiveContext, request: AuditableRequest, id: string) {
     return mapOrderErrors(async () =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        await lockSelfForAssignment(tx, context.orgId, context.userId);
         const scope = orderScopeSql(context, request);
         const reach = context.roles.includes('sales')
           ? sql`(${scope} or o.assigned_to is not null)`

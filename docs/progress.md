@@ -4567,7 +4567,7 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   The terminal picker hid the inactive person while retaining their selected id, so saving a
   replacement failed the active-brand-member check.
 - **Deactivation (D-1023):** migration 0178 releases terminal membership and live terminal
-  presence, scanner access, phone extensions, desk work types/hub, employee sign-in links,
+  presence, scanner access, desk work types/hub,
   open desk-order/inbox ownership and unanswered offers when the last role ends. It runs in
   the same transaction under forced RLS and repairs earlier inactive assignments per brand.
   Completed work, actor ids, payroll, orders, stock and accounting history remain.
@@ -4609,5 +4609,11 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   waiting for the third offer) fails the same on main. Packing labels and order workflow fail
   with main's `ORDER_LABEL_NOT_PRINTED` as before. Typecheck, lint, format, bundle, migrations,
   schema drift, i18n, API client, route matrix (699 routes) and white-label: PASS.
+- **Ledger audit (1 critical, 3 warnings):** C1 the trigger unlinked `hr.employees.user_id`,
+  which payroll's target bonus and mistakes read: removed, as was W1's extension delete (missed
+  calls are attributed through the current holder); W2 self-service takes and offer accepts now
+  lock the person and re-check access (`lockSelfForAssignment`); W3 `assigned_at` is cleared
+  with `assigned_to`, and moving the release into each module's API is a follow-up (D-1023);
+  N5 the function's EXECUTE is revoked from public and granted to `erp_app`.
 - **Delivery:** migration 0178 runs on rollout (its repair step releases assignments still held
   by people deactivated earlier). New dependencies: none.

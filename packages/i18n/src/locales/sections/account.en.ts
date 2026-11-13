@@ -192,7 +192,7 @@ const en = {
     'Their role requires two-step sign-in. If their phone is lost, reset it: they set it up again at their next sign-in.',
   // In this lazy section rather than the main catalogue: the console's first download (§24).
   'users.deactivateDetail':
-    'Their roles here end and they are signed out at once. Terminal, scanner, phone, desk, hub and employee sign-in links are released, along with open work and pending offers. Everything they recorded stays. You can give them a role again later; assignments must be set up again.',
+    'Their roles here end and they are signed out at once. Their terminals, scanners, desk work types and hub are released, along with open work and pending offers. Everything they recorded stays. You can give them a role again later; assignments must be set up again.',
   'users.removeTitle': 'Permanently remove staff account',
   'users.removeHint':
     'Permanent removal erases this sign-in and account profile. Business history remains as Deleted staff. Keeping the account deactivated preserves their name on past work.',

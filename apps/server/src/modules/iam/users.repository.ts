@@ -35,6 +35,18 @@ export async function lockPerson(tx: Tx, userId: string): Promise<void> {
   );
 }
 
+/** An enabled account with an active role here, or a super admin; read after `lockPerson`. */
+export async function activeHere(tx: Tx, orgId: string, userId: string): Promise<boolean> {
+  const rows = await tx.execute<{ ok: boolean }>(sql`
+    select (u.is_active and (u.is_super_admin or exists (
+      select 1 from iam.memberships m
+      where m.org_id = ${orgId} and m.user_id = u.id and m.is_active
+    ))) as ok
+    from iam.users u where u.id = ${userId}
+  `);
+  return rows[0]?.ok === true;
+}
+
 // --- memberships ---------------------------------------------------------------------
 
 /**

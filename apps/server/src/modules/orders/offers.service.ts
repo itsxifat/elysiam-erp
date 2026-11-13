@@ -22,6 +22,7 @@ import { OFFER_QUEUES } from './offers.queues.js';
 import * as offers from './offers.repository.js';
 import { mapOrderErrors, OrdersError } from './orders.errors.js';
 import * as repo from './orders.repository.js';
+import { lockSelfForAssignment } from '../iam/iam.api.js';
 
 /**
  * Auto-assign (M41, D-715 to D-717): a new order is offered to one person at a time, who has the
@@ -218,6 +219,7 @@ export class OffersService {
     const outcome = await withOrg(
       { orgId: context.orgId, userId: context.userId },
       async (tx): Promise<{ orderId: string; orderNo: string } | { gone: string }> => {
+        await lockSelfForAssignment(tx, context.orgId, context.userId);
         const offer = await offers.offerById(tx, context.orgId, offerId);
         if (offer?.user_id !== context.userId) {
           return { gone: 'No such offer.' };

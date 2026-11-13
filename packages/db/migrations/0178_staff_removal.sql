@@ -18,14 +18,11 @@ begin
   update packing.scanner_devices set revoked_at = now(),
     revoked_by = coalesce(nullif(current_setting('app.user_id', true), ''), p_user), updated_at = now()
     where org_id = p_org and user_id = p_user and revoked_at is null;
-  delete from telephony.extension_assignments where org_id = p_org and user_id = p_user;
   update team.desk_profiles set work_types = '{}', hub_location_id = null, updated_at = now()
     where org_id = p_org and user_id = p_user;
   update team.presence set paused = true, paused_at = now(), updated_at = now()
     where org_id = p_org and user_id = p_user;
-  update hr.employees set user_id = null, updated_at = now()
-    where org_id = p_org and user_id = p_user;
-  update sales.orders set assigned_to = null, updated_at = now()
+  update sales.orders set assigned_to = null, assigned_at = null, updated_at = now()
     where org_id = p_org and assigned_to = p_user and status in ('pending', 'on_hold', 'confirmed');
   update sales.order_offers set status = 'withdrawn', responded_at = now(), updated_at = now()
     where org_id = p_org and user_id = p_user and status = 'offered';
@@ -35,6 +32,13 @@ begin
     where org_id = p_org and user_id = p_user and status = 'offered';
 end;
 $$;
+--> statement-breakpoint
+-- Kept on purpose (ledger audit): the employee record's sign-in link, which payroll's target
+-- bonus and mistakes read through, and the phone extension, which missed calls are attributed
+-- through; Settings → Calls shows a leaver's extension as not current and gives it to another.
+revoke all on function iam.release_staff_assignments(uuid, text) from public;
+--> statement-breakpoint
+grant execute on function iam.release_staff_assignments(uuid, text) to "erp_app";
 --> statement-breakpoint
 create function iam.release_deactivated_staff() returns trigger
 language plpgsql set search_path = pg_catalog, public as $$
