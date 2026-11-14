@@ -177,6 +177,10 @@ export const COURIER_ROUTE_FIXTURES: Readonly<Record<string, () => Call>> = {
     url: `/v1/courier/parcels/${fixtures().consignmentId}/handover`,
     body: {},
   }),
+  'POST /v1/courier/parcels/:id/consignment': () => ({
+    url: `/v1/courier/parcels/${fixtures().consignmentId}/consignment`,
+    body: { consignmentNo: '320547653' },
+  }),
   'POST /v1/courier/parcels/:id/status': () => ({
     url: `/v1/courier/parcels/${fixtures().consignmentId}/status`,
     body: {

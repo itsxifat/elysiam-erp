@@ -4654,3 +4654,36 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
 - **Deployed 2026-11-13** to both brands (`deploy.sh … all 03b17f44`): 0179 applied, the trigger
   allows the one move, `delivery.rebook_sweep` scheduled every 15 minutes, APIs healthy.
 - **New dependencies:** none.
+
+## 2026-11-14 · Steadfast duplicates: never send a booking again after a lost answer (D-1026)
+
+- **Cause, from production:** ELY-2611-00249 showed "Booking failed · Every booking attempt
+  failed" beside consignment 320547653, and Steadfast held many parcels for it. Its first booking
+  (2026-11-11) timed out six times at 15 s while Steadfast was still creating each parcel, and
+  Steadfast's `create_order` is **not** idempotent on the invoice: every retry was a real parcel.
+  Today a person's Book again booked it (320547653); the order page listed both rows. Same for
+  -00242 (kept 320547643). Six orders booked on a later attempt (-00233, -00250, -00251, -00255,
+  -00258 two, -00259 four extra attempts) may hold duplicates too. Beownz: none.
+- **Fix:** before re-sending, `runBooking` asks the courier whether it already has the parcel
+  (`parcelExists`; Steadfast `status_by_invoice`, read live: 200 ours, 401 never sent) and stops
+  with `COURIER_PARCEL_EXISTS` when it does; `create_order` may take 60 s; first retry after 30 s.
+  A failed booking takes its consignment ID by hand (`POST /v1/courier/parcels/:id/consignment`,
+  checked with the courier, one live parcel, a number used once). The order page hides failures
+  once a booking is live and shows the ID form; Stuck parcels skips superseded failures.
+- **Ledger audit (4 critical, 7 warnings):** fixed C1 (an attempt counted before the call, so a
+  worker killed mid-call still makes the retry ask), C2 (a parcel the courier holds counts as live;
+  a link only when every attempt sent today's COD), C3 (the order's own courier), C4 (only a parcel
+  not picked up yet), W1 (queue retry settings now reach existing databases), W2 (newest booking
+  only), W3 (404 is no answer), W4 (30 s question), N2 (a race on one number is a 409). W5, W6, N3,
+  N6 are follow-ups in D-1026.
+- **Tests:** `courier.db.test.ts` +7 on real Postgres (43/43), `courier.adapter.test.ts` +4
+  (`parcelExists`: 200, 401, cancelled, 404/5xx/timeout). The wider courier, packing, orders,
+  jobs and auth suites: the same 92 failures as `main`, compared test by test, none new (stale
+  D-928 "label and pack first" fixtures). Earlier: (a lost answer never makes a second parcel
+  on the retry, on Book again or in the sweep; the hand-entered ID books it; a courier that never
+  took it books on the retry; refusals for an unknown number, a number taken, a booking not
+  failed). Courier, packing and route-matrix suites: 322 passed, the same stale 69 as before
+  (`labels.e2e`, `handover.e2e`, `camera.e2e`, `pack-station.e2e`), none new. Console orders and
+  courier 74/74. Typecheck, lint, format (changed files), routes, i18n, api-client, migrations,
+  bundle: PASS.
+- **New dependencies:** none.

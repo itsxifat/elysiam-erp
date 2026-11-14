@@ -80,6 +80,17 @@ export interface BookingOutcome {
  */
 const DESK_BOOKABLE: readonly string[] = ['confirmed', 'packed', 'shipped'];
 
+/** D-1026: what a parcel entered by hand may be at the courier: not picked up yet. */
+const LINKABLE_STATUSES: readonly string[] = ['booked', 'pickup_pending'];
+
+/** D-1026: what a person reads when the courier already holds the parcel we could not record. */
+export function parcelExistsMessage(courierName: string, reference: string): string {
+  return `${courierName} already has a parcel for ${reference}: an earlier try reached ${courierName} but its answer did not come back, so it was not sent again. Find ${reference} in ${courierName}'s panel and enter its consignment ID here (cancel any duplicates there).`.slice(
+    0,
+    500,
+  );
+}
+
 @Injectable()
 export class BookingService implements OnModuleInit {
   private readonly logger = new Logger(BookingService.name);
@@ -120,7 +131,15 @@ export class BookingService implements OnModuleInit {
   async hasLiveParcel(tx: Tx, orgId: string, orderId: string): Promise<boolean> {
     const existing = await repo.consignmentByOrder(tx, orgId, orderId);
     if (existing === undefined) return false;
-    return existing.booking_state === 'pending' || existing.booking_state === 'booked';
+    return (
+      existing.booking_state === 'pending' ||
+      existing.booking_state === 'booked' ||
+      // D-1026: the courier holds a parcel for this order whose number we could not record. It
+      // is live to the courier, so an advance waits, the courier is not changed under it, and a
+      // cancel is sent (ledger audit C2, C3).
+      (existing.booking_state === 'failed' &&
+        existing.booking_failure_code === 'COURIER_PARCEL_EXISTS')
+    );
   }
 
   /**
@@ -587,6 +606,220 @@ export class BookingService implements OnModuleInit {
     return { results };
   }
 
+  /**
+   * D-1026: a failed booking given the parcel the courier already holds for it, by a person who
+   * read its consignment id off the courier's panel (an earlier try reached the courier and its
+   * answer never came, so nothing is sent again). The courier is asked about the number first,
+   * outside any transaction (invariant 6): a number it does not know on this account is refused.
+   * Then, under the order's lock, the failed row becomes the order's booked parcel: 0050's trigger
+   * still refuses a second live parcel and the unique index a number another order carries.
+   */
+  async linkConsignment(
+    context: ActiveContext,
+    request: AuditableRequest,
+    consignmentId: string,
+    input: { consignmentNo: string },
+  ): Promise<{ consignmentId: string; consignmentNo: string }> {
+    const orgId = context.orgId;
+    const actor = { orgId, userId: context.userId };
+    const consignmentNo = input.consignmentNo.trim();
+
+    const prepared = await withOrg(actor, async (tx) => {
+      const consignment = await repo.consignmentById(tx, orgId, consignmentId);
+      if (consignment === undefined) {
+        throw new CourierError('CONSIGNMENT_NOT_FOUND', 'No such parcel in this organization.');
+      }
+      const order = await this.orders.statusOf(tx, orgId, consignment.order_id);
+      if (order === null) {
+        throw new CourierError('CONSIGNMENT_NOT_FOUND', 'No such parcel in this organization.');
+      }
+      assertInScope(request, { branchId: order.branchId });
+      if (consignment.booking_state !== 'failed') {
+        throw new CourierError(
+          'CONSIGNMENT_INVALID',
+          'Only a booking that failed takes a consignment ID by hand.',
+        );
+      }
+      if (!DESK_BOOKABLE.includes(order.status)) {
+        throw new CourierError(
+          'CONSIGNMENT_INVALID',
+          `Order ${consignment.reference} is ${order.status}: it is not booked with a courier.`,
+        );
+      }
+      if (await repo.consignmentNoTaken(tx, orgId, consignment.courier_account_id, consignmentNo)) {
+        throw new CourierError(
+          'CONSIGNMENT_ALREADY_BOOKED',
+          `Consignment ${consignmentNo} is already recorded for an order here. Check the number.`,
+        );
+      }
+      const account = await repo.accountById(tx, orgId, consignment.courier_account_id);
+      if (account === undefined) {
+        throw new CourierError('COURIER_ACCOUNT_NOT_FOUND', 'That courier account is gone.');
+      }
+      return { consignment, account };
+    });
+    const { consignment, account } = prepared;
+
+    const adapter = this.adapters.get(account.provider_code);
+    if (adapter === undefined || !adapterEnabled(adapter)) {
+      throw new CourierError(
+        'COURIER_ACCOUNT_INVALID',
+        `No adapter is switched on for "${account.provider_code}".`,
+      );
+    }
+    const adapterContext = this.adapterContext(orgId, account);
+    let answer: { rawStatus: string };
+    try {
+      // Steadfast's status call took 14 s on 2026-11-14: half a minute, a person is waiting.
+      answer = await adapter.getStatus(
+        { ...adapterContext, timeoutMs: Math.max(adapterContext.timeoutMs, 30_000) },
+        { consignmentNo, reference: consignment.reference, trackingCode: null },
+      );
+    } catch (error) {
+      if (
+        error instanceof CourierError &&
+        (error.code === 'CONSIGNMENT_NOT_FOUND' || error.code === 'COURIER_CREDENTIALS_MISSING')
+      ) {
+        // Steadfast answers 401 about a parcel that is not this account's (and about bad keys).
+        throw new CourierError(
+          'CONSIGNMENT_INVALID',
+          `${adapter.name} has no parcel ${consignmentNo} on this account (or the account's keys no longer work). Check the number in ${adapter.name}'s panel.`,
+        );
+      }
+      throw error;
+    }
+    const normalized = normalizeStatus(adapter.statusMap, answer.rawStatus);
+    // Only a parcel the courier has not picked up yet (ledger audit C4): a cancelled one is a
+    // duplicate, not the order's parcel, and one already on its way or finished would skip the
+    // order's own moves and journals. Those are a person's to sort out with the courier.
+    if (
+      !LINKABLE_STATUSES.includes(normalized.status) &&
+      // Steadfast's `in_review` (mapped to hold) is its word for booked, not yet at its hub (D-902).
+      answer.rawStatus.trim().toLowerCase() !== 'in_review'
+    ) {
+      throw new CourierError(
+        'CONSIGNMENT_INVALID',
+        `${adapter.name} says parcel ${consignmentNo} is "${answer.rawStatus}". Only a parcel ${adapter.name} has not picked up yet can be entered here; check the number.`,
+      );
+    }
+    const at = new Date();
+
+    await withOrg(actor, async (tx) => {
+      // Under the order's lock, as a booking is: a cancel in between wins.
+      const order = await this.orders.bookingSnapshot(tx, orgId, consignment.order_id, {
+        forUpdate: true,
+      });
+      if (order === null || !DESK_BOOKABLE.includes(order.status)) {
+        throw new CourierError(
+          'CONSIGNMENT_INVALID',
+          `Order ${consignment.reference} is ${order?.status ?? 'gone'}: it is not booked with a courier.`,
+        );
+      }
+      // The order's newest booking only (ledger audit W2): an older failed row made live beside a
+      // newer one would leave the order looking unbooked to a cancel.
+      const latest = await repo.consignmentByOrder(tx, orgId, consignment.order_id);
+      if (latest?.id !== consignment.id) {
+        throw new CourierError(
+          'CONSIGNMENT_INVALID',
+          'This order has been booked again since. Reload the order and enter the number on its newest booking.',
+        );
+      }
+      // The order's own courier (ledger audit C3): the delivery's receivable is booked against it.
+      if (order.courierId !== consignment.courier_id) {
+        throw new CourierError(
+          'CONSIGNMENT_INVALID',
+          'This order is set to a different courier now. Set it back to this courier first: the delivery’s receivable is booked against it.',
+        );
+      }
+      // The COD the courier holds is the one some attempt sent it; every attempt on this account
+      // must have sent the order's COD as it is now, or the courier collects the wrong amount
+      // (ledger audit C2).
+      const orderCod = BigInt(order.codAmountPoisha).toString();
+      const sent = await repo.orderConsignmentCods(
+        tx,
+        orgId,
+        consignment.order_id,
+        consignment.courier_account_id,
+      );
+      if (sent.some((cod) => cod !== orderCod)) {
+        throw new CourierError(
+          'CONSIGNMENT_INVALID',
+          `The order's COD changed after it was sent to ${adapter.name}, so parcel ${consignmentNo} carries the old amount. Cancel it in ${adapter.name}'s panel, then book the order again.`,
+        );
+      }
+      const linked = await repo.linkFailedConsignment(tx, {
+        orgId,
+        consignmentId: consignment.id,
+        consignmentNo,
+        rawStatus: answer.rawStatus,
+        status: normalized.status,
+        at,
+      });
+      if (!linked) {
+        throw new CourierError(
+          'CONSIGNMENT_INVALID',
+          'This booking changed meanwhile. Reload the order and look again.',
+        );
+      }
+      if (SHIPPED_OR_LATER.includes(order.status)) {
+        await repo.confirmHandover(tx, {
+          orgId,
+          consignmentId: consignment.id,
+          at,
+          by: context.userId,
+        });
+      }
+      await repo.insertConsignmentEvent(tx, {
+        orgId,
+        consignmentId: consignment.id,
+        source: 'manual',
+        status: normalized.status,
+        rawStatus: answer.rawStatus,
+        occurredAt: at,
+        businessDate: businessDate(at),
+        dedupeKey: statusDedupeKey({
+          consignmentId: consignment.id,
+          status: normalized.status,
+          occurredAt: at,
+        }),
+        payload: { consignmentNo, linkedBy: context.userId },
+        webhookDeliveryId: null,
+        appliedTrigger: null,
+        orderFromStatus: null,
+        orderToStatus: null,
+      });
+      // The label prints with the number, as for any booked parcel (M46, D-817); in a savepoint.
+      try {
+        await tx.transaction((savepoint) =>
+          this.parcels.notify(savepoint, {
+            orgId,
+            orderId: consignment.order_id,
+            consignmentNo,
+            at,
+          }),
+        );
+      } catch (error) {
+        this.logger.warn(
+          `a linked parcel's listeners failed for consignment ${consignment.id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      await this.audit.record(tx, {
+        orgId,
+        actorUserId: context.userId,
+        operation: 'update',
+        action: 'courier.parcel.linked',
+        entityType: 'Order',
+        entityId: consignment.order_id,
+        before: { bookingState: 'failed', consignmentNo: null },
+        after: { bookingState: 'booked', consignmentNo },
+        requestId: context.requestId,
+        request,
+      });
+    });
+
+    return { consignmentId: consignment.id, consignmentNo };
+  }
+
   /** Queue a cancellation with the courier, inside the caller's transaction (§9). */
   async cancelConsignment(
     tx: Tx,
@@ -645,11 +878,19 @@ export class BookingService implements OnModuleInit {
       if (order === null) {
         throw new CourierError('ORDER_NOT_FOUND', 'That order is gone.');
       }
-      return { consignment, account, order };
+      // D-1026: an attempt before this one (this job's, or an earlier booking of the order) may
+      // have reached the courier with its answer lost, so the courier is asked before sending.
+      // Counted before the call (ledger audit C1): an attempt that never reports back (a worker
+      // killed mid-call, an expired job) still tells the next one to ask first.
+      const mayHaveReached =
+        consignment.booking_attempts > 0 ||
+        (await repo.hasEarlierConsignment(tx, orgId, consignment.order_id, consignment.id));
+      await repo.markAttemptStarted(tx, orgId, consignment.id);
+      return { consignment, account, order, mayHaveReached };
     });
 
     if (prepared === null) return;
-    const { consignment, account, order } = prepared;
+    const { consignment, account, order, mayHaveReached } = prepared;
 
     const adapter = this.adapters.get(account.provider_code);
     if (adapter === undefined || !adapterEnabled(adapter)) {
@@ -683,6 +924,44 @@ export class BookingService implements OnModuleInit {
       // adapter's configured default.
       weightGrams: order.weightGrams,
     };
+
+    /*
+     * D-1026: Steadfast's `create_order` is not idempotent on the invoice. On 2026-11-11 it answered
+     * after our timeout, five times, and each retry was another real parcel (ELY-2611-00242 and
+     * -00249 had six each). So when an earlier attempt may have reached the courier, ask it first:
+     * a parcel it already holds is never sent again; a person enters its consignment id instead.
+     * A courier that does not answer the question is a retry, never a guess.
+     */
+    if (mayHaveReached && adapter.parcelExists !== undefined) {
+      let exists: boolean;
+      try {
+        exists = await adapter.parcelExists(
+          this.adapterContext(orgId, account),
+          consignment.reference,
+        );
+      } catch (error) {
+        if (error instanceof CourierError && !error.retryable) {
+          await this.reportBookingFailed({
+            orgId,
+            consignmentId: consignment.id,
+            code: error.code,
+            message: error.message.slice(0, 500),
+          });
+          return;
+        }
+        await this.recordFailure(actor, consignment.id, error);
+        throw error;
+      }
+      if (exists) {
+        await this.reportBookingFailed({
+          orgId,
+          consignmentId: consignment.id,
+          code: 'COURIER_PARCEL_EXISTS',
+          message: parcelExistsMessage(adapter.name, consignment.reference),
+        });
+        return;
+      }
+    }
 
     let result;
     try {
@@ -909,7 +1188,7 @@ export class BookingService implements OnModuleInit {
           // org_admin through a socket that has no `serializeFor` in front of it
           // (§19, invariant 10).
           code: input.code,
-          attempts: consignment.booking_attempts + 1,
+          attempts: consignment.booking_attempts,
         },
         { orgId: input.orgId },
       );

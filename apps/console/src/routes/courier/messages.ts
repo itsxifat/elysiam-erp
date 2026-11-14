@@ -80,6 +80,8 @@ const COURIER_KEYS = [
   'courier.booking.failed',
   'courier.booking.retry',
   'courier.booking.autoRetry',
+  'courier.booking.linkLabel',
+  'courier.booking.linkSave',
   'courier.booking.retried',
   'courier.booking.cancelled',
   'courier.parcels.heading',

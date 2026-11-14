@@ -250,6 +250,12 @@ export const ERROR_CODES = [
   'COURIER_UNAVAILABLE',
   /** Every retry spent. The order is flagged and `delivery.booking_failed` is raised. */
   'COURIER_BOOKING_FAILED',
+  /**
+   * An earlier attempt reached the courier and its answer never came: the courier already holds
+   * a parcel for this order, so nothing is sent again (Steadfast makes a second parcel for the
+   * same invoice). A person enters that parcel's consignment id (D-1026).
+   */
+  'COURIER_PARCEL_EXISTS',
   'CONSIGNMENT_NOT_FOUND',
   'CONSIGNMENT_INVALID',
   /** This order already has a parcel with a courier (0050). */

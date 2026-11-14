@@ -743,6 +743,235 @@ describe('booking a parcel (§9, §20, invariant 6)', () => {
     expect(fake.snapshot()).toHaveLength(1);
   });
 
+  /** Point the order at the fake courier and reserve its booking, without running the job. */
+  async function reserve(order: SeededOrder): Promise<string> {
+    await withSystem(
+      async (tx) => {
+        await tx.execute(sql`
+          update sales.orders set courier_id = ${courierId}
+          where org_id = ${ORG_A} and id = ${order.orderId}
+        `);
+      },
+      { orgId: ORG_A },
+    );
+    const reserved = await withOrg({ orgId: ORG_A, userId: ACTOR }, (tx) =>
+      booking.reserveConsignment(tx, { orgId: ORG_A, userId: ACTOR }, { orderId: order.orderId }),
+    );
+    return reserved.consignmentId;
+  }
+
+  function run(order: SeededOrder, consignmentId: string) {
+    return booking.runBooking({
+      orgId: ORG_A,
+      payload: { consignmentId, orderId: order.orderId, actorUserId: ACTOR },
+    });
+  }
+
+  it('never sends a parcel again that the courier took when its answer was lost (D-1026)', async () => {
+    // Steadfast on 2026-11-11: it creates the parcel, answers after our timeout, and makes a
+    // second parcel for the same invoice when asked again.
+    fake.notIdempotent = true;
+    fake.loseNextAnswers = 1;
+    const order = await seedShippedOrder(ORG_A);
+    const first = await reserve(order);
+
+    await expect(run(order, first)).rejects.toThrow();
+    expect(fake.snapshot()).toHaveLength(1);
+
+    // pg-boss's retry asks first, finds the parcel, and stops for a person.
+    await run(order, first);
+    expect(fake.snapshot()).toHaveLength(1);
+    let row = await consignment(first);
+    expect(row.booking_state).toBe('failed');
+    expect(row.booking_failure_code).toBe('COURIER_PARCEL_EXISTS');
+    expect(row.booking_failure_message).toContain(order.orderNo);
+
+    // A person's Book again (a new consignment) asks too, and sends nothing.
+    const second = await reserve(order);
+    expect(second).not.toBe(first);
+    await run(order, second);
+    expect(fake.snapshot()).toHaveLength(1);
+    expect((await consignment(second)).booking_failure_code).toBe('COURIER_PARCEL_EXISTS');
+
+    // So does the re-booking sweep: it takes only the dead letter, never this failure.
+    await booking.rebookFailed();
+    expect(fake.snapshot()).toHaveLength(1);
+
+    // The person enters the consignment id the courier holds, and the order is booked with it.
+    const held = fake.snapshot()[0]?.consignmentNo ?? '';
+    const linked = await booking.linkConsignment(context(), request(), second, {
+      consignmentNo: held,
+    });
+    expect(linked.consignmentNo).toBe(held);
+    row = await consignment(second);
+    expect(row.booking_state).toBe('booked');
+    expect(row.consignment_no).toBe(held);
+    expect(row.booked_at).not.toBeNull();
+    // A shipped order's parcel is already with the rider: its handover is now.
+    expect(row.handover_confirmed_at).not.toBeNull();
+    expect(await eventCount(second)).toBe(1);
+    // The failed first attempt stays failed, and the order has one live parcel.
+    expect((await consignment(first)).booking_state).toBe('failed');
+  });
+
+  it('asks first on the retry of an attempt that never reported back (D-1026, audit C1)', async () => {
+    // A worker killed mid-call by a deploy: the courier made the parcel, nothing caught an error.
+    fake.notIdempotent = true;
+    fake.hangNextAnswers = 1;
+    const order = await seedShippedOrder(ORG_A);
+    const consignmentId = await reserve(order);
+    void run(order, consignmentId);
+    for (let wait = 0; wait < 50 && fake.snapshot().length === 0; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(fake.snapshot()).toHaveLength(1);
+
+    // pg-boss gives the expired job to another worker.
+    await run(order, consignmentId);
+    expect(fake.snapshot()).toHaveLength(1);
+    const row = await consignment(consignmentId);
+    expect(row.booking_state).toBe('failed');
+    expect(row.booking_failure_code).toBe('COURIER_PARCEL_EXISTS');
+    // Live to the rest of the ERP: an advance waits and the courier is not changed under it.
+    expect(
+      await withOrg({ orgId: ORG_A, userId: ACTOR }, (tx) =>
+        booking.hasLiveParcel(tx, ORG_A, order.orderId),
+      ),
+    ).toBe(true);
+  });
+
+  /** A booking that reached the courier and lost its answer: failed, `COURIER_PARCEL_EXISTS`. */
+  async function lostAnswer(order: SeededOrder): Promise<string> {
+    fake.notIdempotent = true;
+    fake.loseNextAnswers = 1;
+    const consignmentId = await reserve(order);
+    await expect(run(order, consignmentId)).rejects.toThrow();
+    await run(order, consignmentId);
+    expect((await consignment(consignmentId)).booking_failure_code).toBe('COURIER_PARCEL_EXISTS');
+    return consignmentId;
+  }
+
+  function heldNumber(order: SeededOrder): string {
+    return (
+      fake.snapshot().find((parcel) => parcel.reference === order.orderNo)?.consignmentNo ?? ''
+    );
+  }
+
+  it('refuses a link whose COD or courier changed since it was sent (D-1026, audit C2, C3)', async () => {
+    const order = await seedShippedOrder(ORG_A);
+    const consignmentId = await lostAnswer(order);
+    const held = heldNumber(order);
+
+    // The COD lowered after the courier took the parcel (an advance, say).
+    await withSystem(
+      async (tx) => {
+        await tx.execute(sql`
+          update sales.orders
+          set cod_amount_poisha = cod_amount_poisha - 10000,
+              advance_paid_poisha = advance_paid_poisha + 10000
+          where org_id = ${ORG_A} and id = ${order.orderId}
+        `);
+      },
+      { orgId: ORG_A },
+    );
+    await expect(
+      booking.linkConsignment(context(), request(), consignmentId, { consignmentNo: held }),
+    ).rejects.toMatchObject({ code: 'CONSIGNMENT_INVALID' });
+
+    // Back to the COD sent, but the order's courier taken off.
+    await withSystem(
+      async (tx) => {
+        await tx.execute(sql`
+          update sales.orders
+          set cod_amount_poisha = cod_amount_poisha + 10000,
+              advance_paid_poisha = advance_paid_poisha - 10000, courier_id = null
+          where org_id = ${ORG_A} and id = ${order.orderId}
+        `);
+      },
+      { orgId: ORG_A },
+    );
+    await expect(
+      booking.linkConsignment(context(), request(), consignmentId, { consignmentNo: held }),
+    ).rejects.toMatchObject({ code: 'CONSIGNMENT_INVALID' });
+    expect((await consignment(consignmentId)).booking_state).toBe('failed');
+  });
+
+  it('refuses a cancelled parcel (D-1026, audit C4)', async () => {
+    const order = await seedShippedOrder(ORG_A);
+    const consignmentId = await lostAnswer(order);
+    const held = heldNumber(order);
+    // A cancelled duplicate is not the order's parcel.
+    await fake.cancelParcel({} as never, {
+      consignmentNo: held,
+      reference: order.orderNo,
+      trackingCode: null,
+    });
+    await expect(
+      booking.linkConsignment(context(), request(), consignmentId, { consignmentNo: held }),
+    ).rejects.toMatchObject({ code: 'CONSIGNMENT_INVALID' });
+    expect((await consignment(consignmentId)).booking_state).toBe('failed');
+  });
+
+  it('takes the number only on the order’s newest booking (D-1026, audit W2)', async () => {
+    const order = await seedShippedOrder(ORG_A);
+    const first = await lostAnswer(order);
+    const held = heldNumber(order);
+    // Booked again by a person: asks, finds the parcel, sends nothing.
+    const second = await reserve(order);
+    await run(order, second);
+    expect(fake.snapshot()).toHaveLength(1);
+    await expect(
+      booking.linkConsignment(context(), request(), first, { consignmentNo: held }),
+    ).rejects.toMatchObject({ code: 'CONSIGNMENT_INVALID' });
+    await booking.linkConsignment(context(), request(), second, { consignmentNo: held });
+    expect((await consignment(second)).booking_state).toBe('booked');
+    expect((await consignment(first)).booking_state).toBe('failed');
+  });
+
+  it('books on the retry when the courier never took the first attempt (D-1026)', async () => {
+    fake.notIdempotent = true;
+    fake.failNextBookings = 1;
+    const order = await seedShippedOrder(ORG_A);
+    const consignmentId = await reserve(order);
+
+    await expect(run(order, consignmentId)).rejects.toThrow();
+    expect(fake.snapshot()).toHaveLength(0);
+    await run(order, consignmentId);
+    expect(fake.snapshot()).toHaveLength(1);
+    expect((await consignment(consignmentId)).booking_state).toBe('booked');
+  });
+
+  it('takes a consignment id by hand only for a failed booking, with a number the courier holds (D-1026)', async () => {
+    fake.notIdempotent = true;
+    fake.loseNextAnswers = 1;
+    const order = await seedShippedOrder(ORG_A);
+    const consignmentId = await reserve(order);
+    await expect(run(order, consignmentId)).rejects.toThrow();
+    await run(order, consignmentId);
+    expect((await consignment(consignmentId)).booking_state).toBe('failed');
+
+    // A number the courier does not hold.
+    await expect(
+      booking.linkConsignment(context(), request(), consignmentId, { consignmentNo: 'FK-NOPE' }),
+    ).rejects.toMatchObject({ code: 'CONSIGNMENT_INVALID' });
+
+    // A number another order's parcel already carries.
+    const other = await seedShippedOrder(ORG_A);
+    const otherId = await book(other);
+    const taken = (await consignment(otherId)).consignment_no ?? '';
+    await expect(
+      booking.linkConsignment(context(), request(), consignmentId, { consignmentNo: taken }),
+    ).rejects.toMatchObject({ code: 'CONSIGNMENT_ALREADY_BOOKED' });
+
+    // A booking that is not failed.
+    await expect(
+      booking.linkConsignment(context(), request(), otherId, { consignmentNo: taken }),
+    ).rejects.toMatchObject({ code: 'CONSIGNMENT_INVALID' });
+
+    // Nothing changed.
+    expect((await consignment(consignmentId)).booking_state).toBe('failed');
+  });
+
   it('raises delivery.booking_failed and flags the order after every retry (check 6)', async () => {
     const order = await seedShippedOrder(ORG_A);
     await withSystem(

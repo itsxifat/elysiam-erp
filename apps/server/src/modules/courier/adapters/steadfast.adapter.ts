@@ -143,7 +143,7 @@ export class SteadfastCourierAdapter implements CourierAdapter {
   private async send(
     context: AdapterContext,
     path: string,
-    init: { method: 'GET' | 'POST'; body?: unknown },
+    init: { method: 'GET' | 'POST'; body?: unknown; timeoutMs?: number },
   ): Promise<Response> {
     const credentials = credentialsOf(context);
     const base = (context.baseUrl ?? courierEnv().COURIER_STEADFAST_BASE_URL).replace(/\/+$/, '');
@@ -158,7 +158,7 @@ export class SteadfastCourierAdapter implements CourierAdapter {
           Accept: 'application/json',
         },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-        signal: AbortSignal.timeout(context.timeoutMs),
+        signal: AbortSignal.timeout(init.timeoutMs ?? context.timeoutMs),
       });
     } catch (error) {
       // A timeout, a DNS failure, a reset connection. All retryable: §20's five
@@ -186,7 +186,7 @@ export class SteadfastCourierAdapter implements CourierAdapter {
   private async call(
     context: AdapterContext,
     path: string,
-    init: { method: 'GET' | 'POST'; body?: unknown },
+    init: { method: 'GET' | 'POST'; body?: unknown; timeoutMs?: number },
   ): Promise<unknown> {
     const response = await this.send(context, path, init);
 
@@ -243,6 +243,10 @@ export class SteadfastCourierAdapter implements CourierAdapter {
 
     const body = await this.call(context, 'create_order', {
       method: 'POST',
+      // D-1026: Steadfast often takes longer than 15 s to answer `create_order` while it creates
+      // the parcel all the same; cutting it off made the retry a second parcel. A minute (the
+      // job's own limit is two) so the answer, with its consignment id, comes back.
+      timeoutMs: Math.max(context.timeoutMs, STEADFAST_CREATE_TIMEOUT_MS),
       body: {
         invoice: steadfastText(input.reference, STEADFAST_LIMITS.invoice),
         recipient_name: steadfastText(input.address.recipientName, STEADFAST_LIMITS.name),
@@ -266,10 +270,9 @@ export class SteadfastCourierAdapter implements CourierAdapter {
       /*
        * Accepted, and we cannot tell which parcel it accepted.
        *
-       * Retryable, because `create_order` is idempotent on `invoice` (§9 requires it of
-       * every adapter and Steadfast keys on the invoice), so the retry returns the same
-       * parcel rather than creating a second one. Treating it as a failure instead would
-       * leave a real parcel with a real COD that our books know nothing about.
+       * Retryable, but `create_order` is **not** idempotent on `invoice` (D-1026): the retry
+       * asks `parcelExists` first, finds this parcel, and stops for a person to enter its
+       * consignment id instead of creating a second one.
        */
       throw new CourierError(
         'COURIER_UNAVAILABLE',
@@ -283,6 +286,45 @@ export class SteadfastCourierAdapter implements CourierAdapter {
       trackingCode: readString(consignment, 'tracking_code'),
       rawStatus: readString(consignment, 'status'),
     };
+  }
+
+  /**
+   * Whether Steadfast already has a parcel for this invoice (D-1026): `GET
+   * status_by_invoice/{invoice}`, read with the brand's keys on 2026-11-14. A parcel of ours
+   * answers 200 `{"status":200,"delivery_status":"in_review"}` (no consignment id); an invoice we
+   * never sent answers 401 "Unauthorized Access" (a 404 or any other status is no answer, and
+   * retried), as the document says of a parcel that is not the caller's (keys that are wrong fail `create_order` with 401 right after, plainly). A
+   * cancelled parcel does not count: booking again is then what a person wants.
+   */
+  async parcelExists(context: AdapterContext, reference: string): Promise<boolean> {
+    const invoice = steadfastText(reference, STEADFAST_LIMITS.invoice);
+    const response = await this.send(context, `status_by_invoice/${encodeURIComponent(invoice)}`, {
+      method: 'GET',
+      // Its status calls have taken 14 s (2026-11-14); a timeout here only delays the booking.
+      timeoutMs: Math.max(context.timeoutMs, 30_000),
+    });
+    // Only the 401 was seen live for an invoice never sent. Anything else that is not a 200 (a
+    // 404 from a gateway, a maintenance page) is not an answer, so nothing is created on it.
+    if (response.status === 401) return false;
+    if (!response.ok) {
+      throw new CourierError(
+        'COURIER_UNAVAILABLE',
+        `Steadfast answered ${String(response.status)} when asked about invoice ${invoice}.`,
+        true,
+      );
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new CourierError('COURIER_UNAVAILABLE', 'Steadfast’s answer was not JSON.', true);
+    }
+    const status = readString(readObject(body, null), 'delivery_status');
+    if (status === null) {
+      // 200 with no status: something is there, and creating another is the costly mistake.
+      return true;
+    }
+    return status.trim().toLowerCase() !== 'cancelled';
   }
 
   async getStatus(
@@ -484,6 +526,9 @@ export class SteadfastCourierAdapter implements CourierAdapter {
  * The lengths Steadfast cuts each field to (its API guide). Cut here instead, so what the
  * brand's books hold is what the courier's do.
  */
+/** How long `create_order` may take to answer (D-1026). */
+export const STEADFAST_CREATE_TIMEOUT_MS = 60_000;
+
 export const STEADFAST_LIMITS = {
   invoice: 100,
   name: 100,

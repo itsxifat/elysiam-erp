@@ -74,6 +74,9 @@ export class FakeCourierAdapter implements CourierAdapter {
     this.issuedStatements.length = 0;
     this.failNextFetches = 0;
     this.failNextStatuses = 0;
+    this.loseNextAnswers = 0;
+    this.hangNextAnswers = 0;
+    this.notIdempotent = false;
   }
 
   /** Test-only: make the next `n` status questions fail as a courier outage would (D-903). */
@@ -128,6 +131,33 @@ export class FakeCourierAdapter implements CourierAdapter {
   /** Test-only: make the fake refuse the next `n` bookings permanently. */
   rejectNextBookings = 0;
 
+  /**
+   * Test-only (D-1026): the next `n` bookings create the parcel and then lose the answer, as
+   * Steadfast's `create_order` does when it answers after our timeout.
+   */
+  loseNextAnswers = 0;
+
+  /**
+   * Test-only (D-1026's ledger audit C1): the next `n` bookings create the parcel and never answer,
+   * as a worker killed mid-call by a deploy sees it.
+   */
+  hangNextAnswers = 0;
+
+  /**
+   * Test-only (D-1026): a repeated reference makes a second parcel, as Steadfast's `create_order`
+   * does, instead of returning the first.
+   */
+  notIdempotent = false;
+
+  /** D-1026: a parcel with this reference that the courier has not called off. */
+  parcelExists(_context: AdapterContext, reference: string): Promise<boolean> {
+    return Promise.resolve(
+      [...this.parcels.values()].some(
+        (parcel) => parcel.reference === reference && parcel.rawStatus !== 'called_off',
+      ),
+    );
+  }
+
   async createParcel(_context: AdapterContext, input: ParcelInput): Promise<ParcelResult> {
     assertParcelInput(input);
 
@@ -147,7 +177,7 @@ export class FakeCourierAdapter implements CourierAdapter {
     // §9: "idempotent on our order id". The second call for one reference returns the
     // first parcel — which is what makes a retried job safe even when the first attempt
     // reached the courier and only its answer was lost.
-    const existingNo = this.byReference.get(input.reference);
+    const existingNo = this.notIdempotent ? undefined : this.byReference.get(input.reference);
     if (existingNo !== undefined) {
       const existing = this.parcels.get(existingNo);
       if (existing !== undefined) {
@@ -171,6 +201,15 @@ export class FakeCourierAdapter implements CourierAdapter {
     };
     this.parcels.set(consignmentNo, parcel);
     this.byReference.set(input.reference, consignmentNo);
+
+    if (this.hangNextAnswers > 0) {
+      this.hangNextAnswers -= 1;
+      return new Promise<never>(() => undefined);
+    }
+    if (this.loseNextAnswers > 0) {
+      this.loseNextAnswers -= 1;
+      throw new CourierError('COURIER_UNAVAILABLE', 'The courier did not answer.', true);
+    }
 
     return Promise.resolve({
       consignmentNo,

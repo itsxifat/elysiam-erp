@@ -257,6 +257,7 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'POST /v1/courier/parcels',
   'GET /v1/courier/parcels/:id',
   'POST /v1/courier/parcels/:id/handover',
+  'POST /v1/courier/parcels/:id/consignment',
   'POST /v1/courier/parcels/:id/status',
   'GET /v1/courier/parcels/:id/returnable',
   'POST /v1/courier/parcels/:id/receive-return',

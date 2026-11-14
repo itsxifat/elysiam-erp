@@ -108,8 +108,20 @@ export interface CourierAdapter {
    */
   verifyCredentials(context: AdapterContext): Promise<void>;
 
-  /** Idempotent on our order reference, per §9. */
+  /**
+   * Idempotent on our order reference, per §9 — **except Steadfast's**, which creates a new
+   * parcel for every call with the same invoice (seen live 2026-11-11: each timed-out retry was
+   * a real parcel, D-1026). So a retry asks {@link parcelExists} first.
+   */
   createParcel(context: AdapterContext, input: ParcelInput): Promise<ParcelResult>;
+  /**
+   * Whether the courier already holds a live parcel for this reference (D-1026), asked before a
+   * booking is sent again after an attempt whose answer never came. `true` when it does, `false`
+   * when it has none (or only a cancelled one); throws `COURIER_UNAVAILABLE` (retryable) when it
+   * did not answer, so nothing is created on a guess. An outbound call: never inside a
+   * transaction (invariant 6).
+   */
+  parcelExists?(context: AdapterContext, reference: string): Promise<boolean>;
   cancelParcel?(context: AdapterContext, ref: ParcelRef): Promise<void>;
   /** The courier's own status word and the instant, for `normalizeStatus` to map. */
   getStatus(

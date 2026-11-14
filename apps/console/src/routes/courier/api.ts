@@ -313,6 +313,16 @@ export function bookParcels(orderIds: readonly string[]): Promise<{
   return api.post('/v1/courier/parcels/bulk', { orderIds });
 }
 
+/** D-1026: a failed booking given the parcel the courier already holds (its consignment id). */
+export function linkConsignment(
+  consignmentId: string,
+  consignmentNo: string,
+): Promise<{ consignmentId: string; consignmentNo: string }> {
+  return api.post(`/v1/courier/parcels/${consignmentId}/consignment`, {
+    consignmentNo: consignmentNo.trim(),
+  });
+}
+
 /** A rider signed for the parcel; ships the order if it is still waiting to ship (D-391). */
 export function confirmHandover(
   consignmentId: string,

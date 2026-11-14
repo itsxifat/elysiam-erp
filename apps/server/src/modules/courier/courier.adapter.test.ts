@@ -445,6 +445,43 @@ describe('the Steadfast adapter (UNVERIFIED — see the file comment)', () => {
     }
   });
 
+  describe('whether it already has a parcel for an invoice (D-1026)', () => {
+    it('asks status_by_invoice with the invoice as sent, and takes a 200 as yes', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ status: 200, delivery_status: 'in_review' }));
+      await expect(adapter.parcelExists(CONTEXT, 'CUR-2609-00001')).resolves.toBe(true);
+      const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://courier.example.test/api/v1/status_by_invoice/CUR-2609-00001');
+    });
+
+    it('takes 401 (an invoice it never had, seen live) as no', async () => {
+      fetchMock.mockResolvedValue(new Response('Unauthorized Access', { status: 401 }));
+      await expect(adapter.parcelExists(CONTEXT, 'CUR-2609-00002')).resolves.toBe(false);
+    });
+
+    it('does not count a cancelled parcel, and counts a 200 with no status', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ status: 200, delivery_status: 'cancelled' }));
+      await expect(adapter.parcelExists(CONTEXT, 'CUR-2609-00003')).resolves.toBe(false);
+      fetchMock.mockResolvedValueOnce(jsonResponse({ status: 200 }));
+      await expect(adapter.parcelExists(CONTEXT, 'CUR-2609-00003')).resolves.toBe(true);
+    });
+
+    it('never answers no on a 404, a 5xx or a timeout: it is retried', async () => {
+      for (const status of [404, 500, 503]) {
+        fetchMock.mockResolvedValueOnce(new Response('x', { status }));
+        await expect(adapter.parcelExists(CONTEXT, 'CUR-2609-00004')).rejects.toSatisfy(
+          (error: unknown) =>
+            error instanceof CourierError &&
+            error.code === 'COURIER_UNAVAILABLE' &&
+            error.retryable,
+        );
+      }
+      fetchMock.mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
+      await expect(adapter.parcelExists(CONTEXT, 'CUR-2609-00004')).rejects.toSatisfy(
+        (error: unknown) => error instanceof CourierError && error.retryable,
+      );
+    });
+  });
+
   it('strips the characters Steadfast strips and cuts to its lengths (D-918)', async () => {
     expect(steadfastText('House 4; Road {7} <Gulshan> $', 100)).toBe('House 4 Road 7 Gulshan');
     expect(steadfastText('a'.repeat(600), 490)).toHaveLength(490);

@@ -1651,6 +1651,11 @@ export const OPERATIONS = {
     path: '/v1/courier/parcels/bulk',
     ability: 'update:Order',
   },
+  postV1CourierParcelsByIdConsignment: {
+    method: 'POST',
+    path: '/v1/courier/parcels/{id}/consignment',
+    ability: 'update:Order',
+  },
   postV1CourierParcelsByIdEscalations: {
     method: 'POST',
     path: '/v1/courier/parcels/{id}/escalations',
@@ -4593,6 +4598,12 @@ export function createApiClient(runtime: ApiRuntime) {
     /** POST /v1/courier/parcels/bulk */
     postV1CourierParcelsBulk: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1CourierParcelsBulk, undefined, options),
+    /** POST /v1/courier/parcels/:id/consignment */
+    postV1CourierParcelsByIdConsignment: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierParcelsByIdConsignment, input, options),
     /** POST /v1/courier/parcels/:id/escalations */
     postV1CourierParcelsByIdEscalations: (
       input: { readonly path: { readonly id: string } },

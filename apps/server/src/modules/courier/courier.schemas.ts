@@ -92,6 +92,18 @@ export const bookParcelSchema = z
 export const consignmentIdParamSchema = uuid;
 
 /** Confirming a rider physically took the parcel (M12's handover bullet). */
+/** D-1026: the consignment id a person read off the courier's panel for a failed booking. */
+export const linkConsignmentSchema = z
+  .object({
+    consignmentNo: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .regex(/^[A-Za-z0-9-]+$/, 'Letters, digits and dashes only.'),
+  })
+  .strict();
+
 export const confirmHandoverSchema = z
   .object({ occurredAt: z.string().datetime().optional(), note: z.string().max(500).optional() })
   .strict();

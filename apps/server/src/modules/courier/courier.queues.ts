@@ -79,12 +79,14 @@ export const COURIER_QUEUE_DEFINITIONS: readonly QueueDefinition[] = [
     // same booking would both pass `runBooking`'s pending check and book the parcel with
     // the courier twice. Safe because the one enqueue site always sets a key.
     policy: 'exclusive',
-    // §20: "5 retries, then dead-letter → booking_failed".
+    // §20: "5 retries, then dead-letter → booking_failed". Half a minute before the first retry
+    // (was 5 s, D-1026): a courier that answered late has finished creating the parcel by then,
+    // so the retry's "do you already have it?" sees it.
     retryLimit: 5,
-    retryDelaySeconds: 5,
+    retryDelaySeconds: 30,
     retryDelayMaxSeconds: 900,
-    // A courier's API answers in seconds or not at all, and the adapter's own timeout is
-    // well under a minute. Two minutes rather than §20's fifteen, so a worker that died
+    // A courier's API answers in seconds or not at all; the worst attempt is now about 90 s
+    // (Steadfast's 30 s "do you have it?" and its 60 s `create_order`, D-1026). Two minutes rather than §20's fifteen, so a worker that died
     // holding a booking gets it retried inside the window a customer is still on the
     // phone.
     expireInSeconds: 120,

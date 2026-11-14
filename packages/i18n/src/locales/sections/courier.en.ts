@@ -60,7 +60,9 @@ const en = {
   'courier.booking.cancelled': 'Cancelled',
   'courier.booking.retry': 'Book again',
   'courier.booking.autoRetry':
-    'If the courier did not answer, the system books it again every 15 minutes for a day. You can book it again now.',
+    'If the courier did not answer, the system asks it whether it already has the parcel, and books it again only when it does not. Already in the courier’s panel? Enter its consignment ID instead.',
+  'courier.booking.linkLabel': 'Consignment ID from the courier',
+  'courier.booking.linkSave': 'Save consignment ID',
   'courier.booking.retried': 'orders queued to book again',
   'courier.parcels.heading': 'Parcels',
   'courier.parcels.caption': 'Every parcel booked with a courier, newest first.',

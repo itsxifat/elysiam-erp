@@ -405,10 +405,111 @@ export async function markBooked(
 }
 
 /**
+ * A failed booking given the consignment the courier already holds for it (D-1026): a person
+ * read the number off the courier's panel. Only a `failed` row, and the trigger of 0050 still
+ * refuses it when the order has another live parcel; the unique index refuses a number another
+ * consignment of this account carries.
+ */
+export async function linkFailedConsignment(
+  tx: Tx,
+  input: {
+    orgId: string;
+    consignmentId: string;
+    consignmentNo: string;
+    rawStatus: string;
+    status: string;
+    at: Date;
+  },
+): Promise<boolean> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    update courier.consignments set
+      booking_state = 'booked',
+      consignment_no = ${input.consignmentNo},
+      raw_status = ${input.rawStatus},
+      status = ${input.status}::courier.parcel_status,
+      booked_at = ${input.at.toISOString()}::timestamptz,
+      last_status_at = ${input.at.toISOString()}::timestamptz,
+      status_changed_at = ${input.at.toISOString()}::timestamptz,
+      booking_failure_code = null,
+      booking_failure_message = null,
+      updated_at = now()
+    where org_id = ${input.orgId} and id = ${input.consignmentId} and booking_state = 'failed'
+    returning id
+  `);
+  return rows.length > 0;
+}
+
+/** The COD each consignment of this order on this account sent its courier (D-1026's link). */
+export async function orderConsignmentCods(
+  tx: Tx,
+  orgId: string,
+  orderId: string,
+  courierAccountId: string,
+): Promise<string[]> {
+  const rows = await tx.execute<{ cod_amount_poisha: string }>(sql`
+    select cod_amount_poisha::text as cod_amount_poisha from courier.consignments
+    where org_id = ${orgId} and order_id = ${orderId} and courier_account_id = ${courierAccountId}
+  `);
+  return rows.map((row) => row.cod_amount_poisha);
+}
+
+/** Whether a consignment of this courier account already carries this number (D-1026). */
+export async function consignmentNoTaken(
+  tx: Tx,
+  orgId: string,
+  courierAccountId: string,
+  consignmentNo: string,
+): Promise<boolean> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    select id from courier.consignments
+    where org_id = ${orgId} and courier_account_id = ${courierAccountId}
+      and consignment_no = ${consignmentNo}
+    limit 1
+  `);
+  return rows.length > 0;
+}
+
+/**
+ * Whether the order had a consignment before this one (D-1026): an earlier booking may have
+ * reached the courier, so this one asks the courier before sending the parcel again.
+ */
+export async function hasEarlierConsignment(
+  tx: Tx,
+  orgId: string,
+  orderId: string,
+  consignmentId: string,
+): Promise<boolean> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    select id from courier.consignments
+    where org_id = ${orgId} and order_id = ${orderId} and id <> ${consignmentId}
+    limit 1
+  `);
+  return rows.length > 0;
+}
+
+/**
+ * An attempt is about to call the courier (D-1026): counted **before** the call, in its own
+ * short transaction, so a retry knows the courier may have the parcel even when the attempt
+ * never reported back (a worker killed mid-call by a deploy, an expired job, a failure after the
+ * courier answered). Steadfast makes a second parcel for a repeated invoice, so a retry that
+ * believed nothing was sent would book the order twice.
+ */
+export async function markAttemptStarted(
+  tx: Tx,
+  orgId: string,
+  consignmentId: string,
+): Promise<void> {
+  await tx.execute(sql`
+    update courier.consignments set booking_attempts = booking_attempts + 1, updated_at = now()
+    where org_id = ${orgId} and id = ${consignmentId}
+  `);
+}
+
+/**
  * Record an attempt that did not work.
  *
- * `booking_attempts` is incremented on every attempt, successful or not, so the
- * dead-letter alert can say how hard we tried. `failed` is only set by the dead-letter
+ * `booking_attempts` counts every attempt that reached the call, successful or not
+ * (`markAttemptStarted`, D-1026), so the dead-letter alert can say how hard we tried. `failed` is only set by the dead-letter
  * handler: an attempt that will be retried leaves the row `pending`, because a row
  * marked `failed` between retries would show an order as un-bookable while a retry was
  * still queued.
@@ -425,7 +526,6 @@ export async function recordBookingAttempt(
 ): Promise<void> {
   await tx.execute(sql`
     update courier.consignments set
-      booking_attempts = booking_attempts + 1,
       booking_failure_code = ${input.code},
       booking_failure_message = ${input.message},
       booking_state = case when ${input.exhausted} then 'failed'::courier.booking_state
@@ -1619,7 +1719,14 @@ export async function stuckCandidates(
         or (${ACTIVE_PARCEL} and (c.status = 'unknown' or le.status = 'unknown'))
         -- D-903: the sweep asked the courier and found the parcel never reached it.
         or ${NOT_RECEIVED_LISTED}
-        or c.booking_state = 'failed'
+        -- A failed booking, unless the order has been booked since (D-1026): that one is the
+        -- order's parcel and the failure is history.
+        or (c.booking_state = 'failed' and not exists (
+              select 1 from courier.consignments later
+              where later.org_id = c.org_id and later.order_id = c.order_id
+                and later.created_at > c.created_at
+                and later.booking_state in ('pending', 'booked')
+            ))
         -- The courier says delivered but no delivery was booked: a partial delivery the courier
         -- gave no figure for, or one that reached an order not at shipped. Terminal to the
         -- courier, so no other clause would ever list it (M15 ledger audit M2).

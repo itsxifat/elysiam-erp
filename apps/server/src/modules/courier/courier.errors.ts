@@ -44,6 +44,7 @@ const STATUS: Readonly<Partial<Record<ErrorCode, number>>> = {
   COURIER_CREDENTIALS_REJECTED: 400,
   COURIER_UNAVAILABLE: 503,
   COURIER_BOOKING_FAILED: 409,
+  COURIER_PARCEL_EXISTS: 409,
 
   CONSIGNMENT_INVALID: 400,
   CONSIGNMENT_ALREADY_BOOKED: 409,
@@ -146,6 +147,22 @@ const DB_CODES: readonly ErrorCode[] = [
 /** A trigger's refusal, found through Drizzle's wrapper, which hangs it off `.cause`. */
 export function databaseCourierCode(error: unknown): { code: ErrorCode; message: string } | null {
   for (let current: unknown = error; current instanceof Error; current = current.cause) {
+    // D-1026: two people entering one consignment number at once meet the unique index.
+    const pg = current as Error & {
+      code?: unknown;
+      constraint_name?: unknown;
+      constraint?: unknown;
+    };
+    if (
+      pg.code === '23505' &&
+      (pg.constraint_name === 'consignments_org_account_no_idx' ||
+        pg.constraint === 'consignments_org_account_no_idx')
+    ) {
+      return {
+        code: 'CONSIGNMENT_ALREADY_BOOKED',
+        message: 'That consignment number is already recorded for an order here.',
+      };
+    }
     const match = /^([A-Z_]+): (.*)$/s.exec(current.message);
     if (match !== null) {
       const code = DB_CODES.find((candidate) => candidate === match[1]);

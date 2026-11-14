@@ -351,8 +351,32 @@ export class JobsRuntime {
       });
 
       /*
-       * `createQueue` does nothing to a queue that exists, and pg-boss cannot change a
-       * queue's policy afterwards (`updateQueue` throws). So a database created before a
+       * `createQueue` does nothing to a queue that exists, so a retry or expiry setting changed in
+       * a release never reached a database created before it (D-1026's ledger audit W1: the
+       * booking's 30 s first retry stayed 5 s on the brands). Brought into line here, on every boot;
+       * the policy cannot be (below).
+       */
+      const wanted = {
+        retryLimit: definition.retryLimit ?? QUEUE_DEFAULTS.retryLimit,
+        retryDelay: definition.retryDelaySeconds ?? QUEUE_DEFAULTS.retryDelaySeconds,
+        retryDelayMax: definition.retryDelayMaxSeconds ?? QUEUE_DEFAULTS.retryDelayMaxSeconds,
+        expireInSeconds: definition.expireInSeconds ?? QUEUE_DEFAULTS.expireInSeconds,
+      };
+      const current = (await this.boss.getQueue(definition.name)) as Partial<
+        Record<keyof typeof wanted, number | null>
+      > | null;
+      if (
+        current !== null &&
+        (Object.keys(wanted) as (keyof typeof wanted)[]).some(
+          (key) => current[key] !== undefined && current[key] !== wanted[key],
+        )
+      ) {
+        await this.boss.updateQueue(definition.name, wanted);
+        this.logger.info({ queue: definition.name, ...wanted }, 'queue retry settings updated');
+      }
+
+      /*
+       * pg-boss cannot change a queue's policy afterwards (`updateQueue` throws). So a database created before a
        * queue became `exclusive` keeps `standard`, and its singleton keys are enforced by
        * nothing — silently, which is the failure D-207 was about. Said loudly instead, on
        * every boot, with the way out (ledger audit W7).

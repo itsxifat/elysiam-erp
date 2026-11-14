@@ -35,6 +35,7 @@ import {
   bookParcelSchema,
   bulkBookSchema,
   confirmHandoverSchema,
+  linkConsignmentSchema,
   connectCourierSchema,
   consignmentIdParamSchema,
   escalationSchema,
@@ -373,6 +374,29 @@ export class CourierController {
     const input = parse(confirmHandoverSchema, body ?? {});
     return mapCourierErrors(() =>
       this.sync.confirmHandover(requireContext(request), auditable(request), consignmentId, input),
+    );
+  }
+
+  /**
+   * D-1026: a failed booking given the parcel the courier already holds (its consignment id, read
+   * off the courier's panel). `update Order`, like booking it.
+   */
+  @RequireAbility('update', 'Order')
+  @Post('parcels/:id/consignment')
+  async linkConsignment(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const consignmentId = parse(consignmentIdParamSchema, id);
+    const input = parse(linkConsignmentSchema, body);
+    return mapCourierErrors(() =>
+      this.booking.linkConsignment(
+        requireContext(request),
+        auditable(request),
+        consignmentId,
+        input,
+      ),
     );
   }
 

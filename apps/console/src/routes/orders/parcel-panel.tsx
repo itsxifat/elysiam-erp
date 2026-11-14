@@ -1,10 +1,16 @@
-import { Button, StatusBadge } from '@elysium/ui';
+import { Button, Input, Label, StatusBadge } from '@elysium/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { ApiError } from '../../api.js';
-import { bookParcel, confirmHandover, parcelsForOrder, type ParcelRow } from '../courier/api.js';
+import {
+  bookParcel,
+  confirmHandover,
+  linkConsignment,
+  parcelsForOrder,
+  type ParcelRow,
+} from '../courier/api.js';
 import { courierPath } from '../courier/courier-nav.js';
 import { BOOKING_TONE, PARCEL_TONE } from '../courier/courier-ui.js';
 import { useCourierT, type CourierMessageKey } from '../courier/messages.js';
@@ -52,6 +58,8 @@ export function ParcelPanel({
   const ct = useCourierT();
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
+  const [consignmentNo, setConsignmentNo] = useState('');
+  const linkId = useId();
 
   const parcels = useOrderParcels(order.id);
 
@@ -68,13 +76,29 @@ export function ParcelPanel({
     onSuccess: refresh,
     onError: failed,
   });
+  // D-1026: the parcel the courier already holds for a failed booking, by its consignment id.
+  const link = useMutation({
+    mutationFn: (consignmentId: string) => linkConsignment(consignmentId, consignmentNo),
+    onSuccess: async () => {
+      setConsignmentNo('');
+      await refresh();
+    },
+    onError: failed,
+  });
   const handover = useMutation({
     mutationFn: (consignmentId: string) => confirmHandover(consignmentId),
     onSuccess: refresh,
     onError: failed,
   });
 
-  const items = (parcels.data?.items ?? []).filter((parcel) => parcel.bookingState !== 'cancelled');
+  const current = (parcels.data?.items ?? []).filter(
+    (parcel) => parcel.bookingState !== 'cancelled',
+  );
+  // D-1026: once a booking is live, the attempts that failed before it are history, not news.
+  const items =
+    liveParcelOf(current) === null
+      ? current
+      : current.filter((parcel) => parcel.bookingState !== 'failed');
   const waiting = BEFORE_SHIPMENT.includes(order.status);
   // An order with no courier is booked with the brand's default (D-952); with none, the server's
   // refusal names the fix and shows below.
@@ -82,6 +106,9 @@ export function ParcelPanel({
   // a timed-out one again every quarter hour for a day.
   const allFailed = items.length > 0 && items.every((parcel) => parcel.bookingState === 'failed');
   const mayBook = mayUpdate && waiting && (items.length === 0 || allFailed);
+  // The newest failed booking takes the consignment id (the list is newest first).
+  const failedLatest = allFailed ? (items[0] ?? null) : null;
+  const linkValid = /^[A-Za-z0-9-]{1,64}$/.test(consignmentNo.trim());
 
   return (
     <section
@@ -141,6 +168,32 @@ export function ParcelPanel({
       )}
       {mayBook && allFailed ? (
         <p className="text-xs text-muted-foreground">{ct('courier.booking.autoRetry')}</p>
+      ) : null}
+      {mayBook && failedLatest !== null ? (
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (linkValid && !link.isPending) link.mutate(failedLatest.id);
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor={`${linkId}-no`} className="text-xs">
+              {ct('courier.booking.linkLabel')}
+            </Label>
+            <Input
+              id={`${linkId}-no`}
+              value={consignmentNo}
+              inputMode="numeric"
+              autoComplete="off"
+              className="h-8 w-40 tabular-nums"
+              onChange={(event) => setConsignmentNo(event.target.value)}
+            />
+          </div>
+          <Button size="sm" type="submit" disabled={!linkValid || link.isPending}>
+            {ct('courier.booking.linkSave')}
+          </Button>
+        </form>
       ) : null}
       {mayBook ? (
         <Button size="sm" variant="outline" disabled={book.isPending} onClick={() => book.mutate()}>
