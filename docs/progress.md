@@ -4686,4 +4686,11 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   (`labels.e2e`, `handover.e2e`, `camera.e2e`, `pack-station.e2e`), none new. Console orders and
   courier 74/74. Typecheck, lint, format (changed files), routes, i18n, api-client, migrations,
   bundle: PASS.
+- **Deployed 2026-11-14** to both brands (`deploy.sh … all e1da3814`; the first try at 85dbd8a2
+  stopped in Beownz's release step, before any swap, on pg-boss refusing `retryDelayMax` without
+  `retryBackoff` in the new queue update; fixed with a test that restarts on changed settings).
+  `delivery.book_parcel` now retries after 30 s on both; APIs healthy; the new route answers.
+- **Owner to do in Steadfast's panel:** cancel the duplicates of ELY-2611-00249 (keep 320547653)
+  and -00242 (keep 320547643), and check -00233, -00250, -00251, -00255, -00258 and -00259 (keep
+  the consignment the ERP shows).
 - **New dependencies:** none.
