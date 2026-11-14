@@ -546,13 +546,6 @@ export const PALETTE_PAGES: readonly PalettePage[] = [
     required: { action: 'read', subject: 'CourierSettlement' },
   },
   {
-    to: '/courier/returns',
-    labelKey: 'courier.nav.returns',
-    parentKey: 'nav.courier',
-    icon: PackageSearch,
-    required: { action: 'read', subject: 'Order' },
-  },
-  {
     to: '/catalog/structure',
     labelKey: 'catalog.structure',
     parentKey: 'nav.catalog',

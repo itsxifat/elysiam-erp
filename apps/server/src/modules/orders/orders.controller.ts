@@ -59,7 +59,6 @@ import {
   reengagementExportQuerySchema,
   reengagementQuerySchema,
   replaceOrderSchema,
-  returnOrderSchema,
   shipOrderSchema,
   startReturnSchema,
   updateCustomerSchema,
@@ -489,32 +488,6 @@ export class OrdersController {
       parse(orderIdSchema, id),
       'start_return',
       { reason: input.reason ?? null },
-    );
-  }
-
-  @RequireAbility('update', 'Order')
-  @Post(':id/receive-return')
-  async receiveReturn(
-    @Req() request: FastifyRequest,
-    @Param('id') id: string,
-    @Body() body: unknown,
-  ) {
-    const input = parse(returnOrderSchema, body);
-    return this.orders.transition(
-      requireContext(request),
-      auditable(request),
-      parse(orderIdSchema, id),
-      'receive_return',
-      {
-        reason: input.reason,
-        returnReason: input.returnReason,
-        ret: {
-          reason: input.reason,
-          locationId: input.locationId,
-          damaged: input.damaged,
-        },
-        ...(at(input.occurredAt) === undefined ? {} : { occurredAt: at(input.occurredAt) }),
-      },
     );
   }
 

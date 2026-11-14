@@ -4694,3 +4694,51 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   and -00242 (keep 320547643), and check -00233, -00250, -00251, -00255, -00258 and -00259 (keep
   the consignment the ERP shows).
 - **New dependencies:** none.
+
+## 2026-11-14 · Returns: the terminal only, by hand, and partial deliveries (D-1027 to D-1031)
+
+- **Asked by the owner:** keep the return terminal as the only way to receive a return; let staff
+  receive a parcel whose order label and piece stickers the buyer tore off; check what returns do
+  to the books; make a partly delivered order's returned pieces receivable with the order value and
+  accounts adjusted.
+- **One way in (D-1027):** Courier → Returns, its dialog, the order page's receive dialog and their
+  three routes are gone (`/courier/returns` redirects to Packaging → Returns); the order page's
+  Receive return opens the order at the station, for roles that can open Packaging.
+- **By hand (D-1027):** the station lists the orders on their way back or partly delivered
+  (search by order number, name or phone; a consignment ID still goes in the scan box). Open bag
+  without label / Close bag (`POST /v1/packing/returns/:id/bag`) start and stop the recording as a
+  label would; Add by hand (`…/additions`) counts a piece from the list, judged like a scan. The
+  condition is the receipt's damaged count per item. The log says "by hand".
+- **What was wrong in the books, found on production (Elysiam, read-only):** 42 orders are
+  partially delivered and every one counts all its pieces delivered, because a courier's partial
+  names only money; their returned pieces could not be received at all (the station expected 0),
+  so they would have stayed out of stock and in COGS. And a short receipt left the missing pieces
+  in 1310 Goods in transit for good (D-940).
+- **Fixed (D-1028 to D-1030):** the receipt splits each item into back from transit (§7's return),
+  back from what was counted as kept (`orderPartialReturnDraft`: Dr Sales revenue / Cr Sales
+  discounts at the value the delivery gave them, Dr Inventory / Cr COGS at dispatch cost, any
+  advance no longer applying owed to the buyer in Other payables; `delivered_qty` and the buyer's
+  lifetime value lowered) and missing (`returnShortDraft`: Dr Other receivables, a courier claim /
+  Cr Goods in transit). The courier's collected figure is untouched.
+- **Open (D-1031):** 41 of Elysiam's 42 Steadfast partials carry the full COD as collected, and 23
+  are single-piece orders. Either riders mark full deliveries partial or Steadfast's `cod_amount`
+  is not the cash collected; no payment statement has been imported to check.
+- **Ledger audit (1 critical, 3 warnings):** C1 fixed: the advance keep cap read the lowered
+  `delivered_qty`, so an order whose kept pieces all came back could keep the delivery charge a
+  second time from the advance; it now reads `delivered_at`. W2: the claim's memo names the
+  courier. W3: real-Postgres cases added (a mixed receipt, an advance released). N1: the receipt
+  checks inventory's value against the journals'; N4: a repeated Close bag is a no-op and the
+  audit names the bag; N6: another brand refused on both new routes. W1 (no check against the
+  courier's figure), N2, N3 are follow-ups in D-1028.
+- **Tests:** domain +15 (`return-split.test.ts`, `order-partial-return.test.ts`: worked examples,
+  balance for any amounts, and a fast-check property that booked-as-kept + the correction equals the
+  true delivery + its return on every account). `return-station.db.test.ts` 20/20 on real
+  Postgres (+8: by hand, a courier partial with one piece back and with both back, a person's
+  partial with pieces from transit and from kept, an advance released with the keep cap at 0, the
+  courier claim, the routes over HTTP as the warehouse with the old ones 404). Console: the station's
+  browser spec 10/10 (+2: the label-missing journey and the partly delivered screen), order actions
+  5/5. The courier, orders, advances, offers and m15 suites: the same 18 failures as `main`,
+  compared test by test (stale D-927/D-928 fixtures), none new; `domain.test.ts`'s self-approval
+  test fails on `main` too (stale since 7db191e8). Route matrix suite PASS. Screenshots in
+  `docs/review/returns-by-hand/`, the station's in `docs/review/M51/`.
+- **New dependencies:** none.

@@ -220,6 +220,15 @@ export const PACKING_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call>
     url: `/v1/packing/returns/${randomUUID()}/removals`,
     body: { scanId: randomUUID(), skuId: randomUUID() },
   }),
+  // D-1027: a bag and a piece by hand, on a return that does not exist.
+  'POST /v1/packing/returns/:id/bag': () => ({
+    url: `/v1/packing/returns/${randomUUID()}/bag`,
+    body: { scanId: randomUUID(), action: 'open' },
+  }),
+  'POST /v1/packing/returns/:id/additions': () => ({
+    url: `/v1/packing/returns/${randomUUID()}/additions`,
+    body: { scanId: randomUUID(), skuId: randomUUID() },
+  }),
   'POST /v1/packing/returns/:id/receive': () => ({
     url: `/v1/packing/returns/${randomUUID()}/receive`,
     body: { returnReason: 'customer_refused', reason: 'Matrix' },

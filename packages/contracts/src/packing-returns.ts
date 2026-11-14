@@ -39,3 +39,24 @@ export const packingReturnReceiveSchema = z
   })
   .strict();
 export type PackingReturnReceiveInput = z.infer<typeof packingReturnReceiveSchema>;
+
+/**
+ * A bag opened or closed by hand (D-1027), for a parcel whose label is gone: `open` names the bag
+ * (or the first not opened yet), `close` stops the one being opened. `scanId` is the press's own
+ * key, so a retry is the same press.
+ */
+export const packingReturnBagSchema = z.union([
+  z
+    .object({
+      scanId: uuid,
+      action: z.literal('open'),
+      lot: z.number().int().min(1).max(20).optional(),
+    })
+    .strict(),
+  z.object({ scanId: uuid, action: z.literal('close') }).strict(),
+]);
+export type PackingReturnBagInput = z.infer<typeof packingReturnBagSchema>;
+
+/** One piece counted by hand (D-1027): its sticker is gone, so it is picked from the list. */
+export const packingReturnAdditionSchema = z.object({ scanId: uuid, skuId: uuid }).strict();
+export type PackingReturnAdditionInput = z.infer<typeof packingReturnAdditionSchema>;

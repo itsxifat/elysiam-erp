@@ -48,36 +48,6 @@ export class ReturnsService {
     private readonly audit: AuditService,
   ) {}
 
-  /** What can still come back off a parcel, for the receiving screen. */
-  async inspectable(context: ActiveContext, request: object, consignmentId: string) {
-    return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-      const consignment = await repo.consignmentById(tx, context.orgId, consignmentId);
-      if (consignment === undefined) {
-        throw new CourierError('CONSIGNMENT_NOT_FOUND', 'No such consignment.');
-      }
-      assertInScope(request, { branchId: consignment.branch_id });
-
-      const lines = await this.orders.returnableLines(tx, context.orgId, consignment.order_id);
-      const already = await repo.returnReceiptFor(tx, context.orgId, consignmentId);
-
-      return {
-        consignmentId,
-        orderId: consignment.order_id,
-        orderNo: consignment.reference,
-        status: consignment.status,
-        alreadyReceivedId: already?.id ?? null,
-        // No cost field. The value a returned unit re-enters stock at is
-        // `sales.order_lines.dispatch_unit_cost_poisha`, which the orders module holds and
-        // which `applyTrigger` uses — it never travels to a screen (invariant 5).
-        lines: lines.map((line) => ({
-          skuId: line.skuId,
-          skuCode: line.skuCode,
-          outstandingQty: line.outstandingQty,
-        })),
-      };
-    });
-  }
-
   /**
    * Receive and inspect a returned parcel.
    *
@@ -148,7 +118,8 @@ export class ReturnsService {
     }
 
     const returnable = await this.orders.returnableLines(tx, context.orgId, consignment.order_id);
-    const outstanding = new Map(returnable.map((line) => [line.skuId, line.outstandingQty]));
+    // On a partly delivered order the pieces counted as kept may be in the parcel (D-1028).
+    const outstanding = new Map(returnable.map((line) => [line.skuId, line.returnableQty]));
     for (const line of input.lines) {
       const limit = outstanding.get(line.skuId);
       if (limit === undefined) {
@@ -165,7 +136,7 @@ export class ReturnsService {
          */
         throw new CourierError(
           'RETURN_RECEIPT_INVALID',
-          `More units came back for one SKU than went out (${String(limit)} outstanding).`,
+          `More units came back for one SKU than may come back (${String(limit)}).`,
         );
       }
     }

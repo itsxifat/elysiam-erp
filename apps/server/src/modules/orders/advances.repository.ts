@@ -325,13 +325,17 @@ export async function markVoided(
 
 /**
  * The most a brand may still keep of this order's advances (D-232): the delivery charge, less
- * what its advances already kept, and nothing at all once any unit was delivered (the
+ * what its advances already kept, and nothing at all once a delivery was booked (the
  * delivery journal earned the charge).
+ *
+ * "Booked" is `delivered_at`, which stays once set, and not a delivered line: a partly delivered
+ * order whose kept pieces all came back has no delivered line any more (D-1028), yet its delivery
+ * journal still earned the charge, and keeping it again from the advance would take it twice.
  */
 export async function keepCap(tx: Tx, orgId: string, orderId: string): Promise<bigint> {
   const rows = await tx.execute<{ cap: string }>(sql`
     select greatest(
-      case when exists (
+      case when o.delivered_at is not null or exists (
              select 1 from sales.order_lines l
              where l.org_id = o.org_id and l.order_id = o.id and l.delivered_qty > 0
            ) then 0

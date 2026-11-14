@@ -276,10 +276,18 @@ export function ScanTimeline({
               </div>
               <p className="truncate">
                 {entry.name === null ? (
-                  <span className="font-mono">{entry.code}</span>
+                  entry.outcome === 'label' && entry.code === '' ? (
+                    // D-1027: a return's bag opened without its label.
+                    <span className="text-muted-foreground">{t('rs.log.openedByHand')}</span>
+                  ) : (
+                    <span className="font-mono">{entry.code}</span>
+                  )
                 ) : (
                   `${entry.name}${entry.variant === null || entry.variant === '' ? '' : `, ${entry.variant}`}`
                 )}
+                {entry.outcome === 'accepted' && entry.code === '' ? (
+                  <span className="text-muted-foreground">{` · ${t('rs.log.byHand')}`}</span>
+                ) : null}
               </p>
             </li>
           ))}

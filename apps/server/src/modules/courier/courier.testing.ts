@@ -256,6 +256,8 @@ export async function seedShippedOrder(
     unitPricePoisha?: bigint;
     deliveryChargePoisha?: bigint;
     dispatchUnitCostPoisha?: bigint;
+    /** An advance the buyer paid (an advance column with no advance rows, as M10's was). */
+    advancePaidPoisha?: bigint;
     status?: OrderStatus;
     orgCode?: string;
   } = {},
@@ -265,7 +267,8 @@ export async function seedShippedOrder(
   const deliveryChargePoisha = options.deliveryChargePoisha ?? 8_000n;
   const dispatchUnitCostPoisha = options.dispatchUnitCostPoisha ?? 60_000n;
   const itemsPoisha = unitPricePoisha * BigInt(qty);
-  const codAmountPoisha = itemsPoisha + deliveryChargePoisha;
+  const advancePaidPoisha = options.advancePaidPoisha ?? 0n;
+  const codAmountPoisha = itemsPoisha + deliveryChargePoisha - advancePaidPoisha;
   const status = options.status ?? 'shipped';
 
   orderSequence += 1;
@@ -341,14 +344,14 @@ export async function seedShippedOrder(
         insert into sales.orders
           (org_id, branch_id, order_no, channel, customer_id, ship_name, ship_phone_e164,
            ship_district_id, ship_thana_id, ship_area, ship_address_line, location_id,
-           items_poisha, delivery_charge_poisha, cod_amount_poisha, status, handed_over_at,
-           created_by)
+           items_poisha, delivery_charge_poisha, advance_paid_poisha, cod_amount_poisha, status,
+           handed_over_at, created_by)
         values (
           ${orgId}, ${branchId}, ${orderNo}, 'phone', ${customerId}, 'Rahim Uddin',
           ${`+88017${String(10_000_000 + sequence)}`}, ${district[0]?.id ?? 1},
           ${thana[0]?.id ?? 1}, 'Niketan', 'House 12, Road 3', ${locationId},
           ${itemsPoisha.toString()}, ${deliveryChargePoisha.toString()},
-          ${codAmountPoisha.toString()}, ${status}::sales.order_status,
+          ${advancePaidPoisha.toString()}, ${codAmountPoisha.toString()}, ${status}::sales.order_status,
           -- Set by §9's ship transition. Migration 0052 refuses a recorded collection
           -- without it: it is the database's evidence that the units left.
           ${SHIPPED_OR_LATER.includes(status) ? sql`now()` : sql`null`},
@@ -745,6 +748,8 @@ export class TestOrdersPort implements OrdersPort {
       skuId: row.sku_id,
       skuCode: row.sku_code,
       outstandingQty: row.qty - row.delivered_qty - row.returned_qty,
+      // The fake orders module never delivers in part, so nothing kept can come back.
+      returnableQty: row.qty - row.delivered_qty - row.returned_qty,
       dispatchUnitCostPoisha: poisha(BigInt(row.dispatch_unit_cost_poisha ?? '0')),
     }));
   }

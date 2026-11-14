@@ -6,6 +6,8 @@ import {
   type PackingSessionsQuery,
 } from '@elysium/contracts';
 import type {
+  PackingReturnAdditionInput,
+  PackingReturnBagInput,
   PackingReturnOpenInput,
   PackingReturnReceiveInput,
 } from '@elysium/contracts/packing-returns';
@@ -136,7 +138,7 @@ export class ReturnStationService {
           if ((await this.courier.parcelOfOrder(tx, context.orgId, orderId)) === null) {
             throw new PackingError(
               'PACKING_NOT_RETURNABLE',
-              `Order ${facts.orderNo} has no courier parcel to receive back. Receive it from its own page.`,
+              `Order ${facts.orderNo} has no courier parcel to receive back here.`,
             );
           }
           const settings = await repo.settingsOf(tx, context.orgId);
@@ -246,7 +248,7 @@ export class ReturnStationService {
           code === '' ? undefined : await this.catalog.lookupCode(tx, context.orgId, code);
         const earlier = await repo.scansOf(tx, context.orgId, sessionId);
         const outcome = judgePackScan({
-          needs: await this.needsOf(tx, context.orgId, facts),
+          needs: (await this.needsOf(tx, context.orgId, facts)).needs,
           packed: packedCounts(
             earlier.map((row) => ({ skuId: row.sku_id, outcome: row.outcome as PackScanOutcome })),
           ),
@@ -351,6 +353,171 @@ export class ReturnStationService {
   }
 
   /**
+   * A bag opened or closed by hand (D-1027): the buyer tore the parcel's label off with the
+   * packet, so there is nothing to scan. Opening starts the bag's recording as its label would
+   * (a `label` row with no code: "opened by hand"), in the order the labels would (the bag named,
+   * else the first not opened yet); closing stops it.
+   */
+  async bag(
+    context: ActiveContext,
+    request: AuditableRequest,
+    sessionId: string,
+    input: PackingReturnBagInput,
+  ) {
+    return mapPackingErrors(() =>
+      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        const { session, facts } = await this.locked(tx, context.orgId, request, sessionId);
+        const again = await repo.scanByScanId(tx, context.orgId, sessionId, input.scanId);
+        if (again !== undefined) return this.view(tx, context.orgId, session, context.userId);
+        this.assertOpen(session);
+        this.assertReturnable(facts);
+        const lotCount = await labels.lotCountOf(tx, context.orgId, session.order_id);
+        const recordings = await rec.recordingsOf(tx, context.orgId, sessionId);
+        const running = recordings.find((row) => row.stopped_at === null)?.lot_no ?? null;
+        let lot: number | null = running;
+        if (input.action === 'close') {
+          // A press repeated after the bag closed (a retry writes no row to find): nothing to do.
+          if (running === null) return this.view(tx, context.orgId, session, context.userId);
+          await stopLotIfRunning(tx, this.audit, {
+            orgId: context.orgId,
+            userId: context.userId,
+            request,
+            session,
+            lot: running,
+            reason: 'closed',
+          });
+        } else {
+          const verdict = judgeReturnLabelScan({
+            lotCount,
+            scannedLot: input.lot ?? null,
+            recordingLot: running,
+            doneLots: new Set(
+              recordings.filter((row) => row.stopped_at !== null).map((row) => row.lot_no),
+            ),
+          });
+          if (verdict.kind === 'stop') {
+            throw new PackingError(
+              'CONFLICT',
+              `Bag ${String(verdict.lot)} is open: close it before opening another.`,
+            );
+          }
+          if (verdict.kind === 'refused') {
+            throw new PackingError(
+              'CONFLICT',
+              verdict.reason === 'all_done'
+                ? 'Every bag of this parcel is done: receive the return, or choose a bag to open again.'
+                : returnRefusal(verdict, lotCount),
+            );
+          }
+          lot = verdict.lot;
+          const written = await repo.insertScan(tx, {
+            orgId: context.orgId,
+            sessionId,
+            scanId: input.scanId,
+            code: '',
+            skuId: null,
+            outcome: 'label',
+            scannedBy: context.userId,
+            lotNo: verdict.lot,
+          });
+          await startLotRecording(tx, this.audit, {
+            orgId: context.orgId,
+            userId: context.userId,
+            request,
+            session,
+            lot: verdict.lot,
+            labelScan: written,
+          });
+        }
+        await this.audit.record(tx, {
+          orgId: context.orgId,
+          actorUserId: context.userId,
+          operation: 'update',
+          action:
+            input.action === 'open'
+              ? 'packing.return_bag_opened_by_hand'
+              : 'packing.return_bag_closed_by_hand',
+          entityType: 'packing_session',
+          entityId: sessionId,
+          after: { orderId: session.order_id, lot },
+          request,
+        });
+        return this.view(tx, context.orgId, session, context.userId);
+      }),
+    );
+  }
+
+  /**
+   * One piece counted by hand (D-1027): its sticker is gone, so the person picks the item from
+   * the parcel's list instead of scanning it. Judged by the scan's own rule (no more of an item
+   * than may come back) and recorded as an accepted piece with no code, in the bag being opened,
+   * so the video, the count and the receipt treat it as a scan. A piece the rule refuses is not
+   * recorded: the button is the person's own choice, not a code the scanner read.
+   */
+  async addByHand(
+    context: ActiveContext,
+    request: AuditableRequest,
+    sessionId: string,
+    input: PackingReturnAdditionInput,
+  ) {
+    return mapPackingErrors(() =>
+      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        const { session, facts } = await this.locked(tx, context.orgId, request, sessionId);
+        const again = await repo.scanByScanId(tx, context.orgId, sessionId, input.scanId);
+        if (again !== undefined) return this.view(tx, context.orgId, session, context.userId);
+        this.assertOpen(session);
+        this.assertReturnable(facts);
+        const running = (await rec.recordingsOf(tx, context.orgId, sessionId)).find(
+          (row) => row.stopped_at === null,
+        );
+        if (running === undefined) {
+          throw new PackingError(
+            'PACKING_LABEL_FIRST',
+            'Open the bag first: scan its label, or open it without the label.',
+          );
+        }
+        const earlier = await repo.scansOf(tx, context.orgId, sessionId);
+        const { needs } = await this.needsOf(tx, context.orgId, facts);
+        const need = needs.find((entry) => entry.skuId === input.skuId);
+        const outcome = judgePackScan({
+          needs,
+          packed: packedCounts(
+            earlier.map((row) => ({ skuId: row.sku_id, outcome: row.outcome as PackScanOutcome })),
+          ),
+          scanned: { skuId: input.skuId, productId: need?.productId ?? null },
+        });
+        if (outcome !== 'accepted') {
+          throw new PackingError(
+            'CONFLICT',
+            REFUSAL_WORDS[outcome] ?? 'That piece cannot be added to this return.',
+          );
+        }
+        await repo.insertScan(tx, {
+          orgId: context.orgId,
+          sessionId,
+          scanId: input.scanId,
+          code: '',
+          skuId: input.skuId,
+          outcome,
+          scannedBy: context.userId,
+          lotNo: running.lot_no,
+        });
+        await this.audit.record(tx, {
+          orgId: context.orgId,
+          actorUserId: context.userId,
+          operation: 'update',
+          action: 'packing.return_piece_added_by_hand',
+          entityType: 'packing_session',
+          entityId: sessionId,
+          after: { orderId: session.order_id, skuId: input.skuId, lot: running.lot_no },
+          request,
+        });
+        return this.view(tx, context.orgId, session, context.userId);
+      }),
+    );
+  }
+
+  /**
    * Receive the return into stock: the pieces scanned back, sellable but for the ones marked
    * damaged, with the reason. The courier module's receipt and the order's `receive_return`
    * (stock back, the journal) run in this transaction, and the session completes with them.
@@ -391,7 +558,7 @@ export class ReturnStationService {
         if (back.size === 0) {
           throw new PackingError(
             'RETURN_RECEIPT_INVALID',
-            'Scan at least one piece that came back before receiving the return.',
+            'Scan or add at least one piece that came back before receiving the return.',
           );
         }
         const damaged = new Map<string, number>();
@@ -759,7 +926,10 @@ export class ReturnStationService {
     }
   }
 
-  /** What can still come back, per SKU, with each SKU's product (to tell a wrong size). */
+  /**
+   * What may come back, per SKU, with each SKU's product (to tell a wrong size): the pieces still
+   * with the courier, and on a partly delivered order the ones counted as kept too (D-1028).
+   */
   private async needsOf(tx: Tx, orgId: string, facts: PackingFacts) {
     const returnable = await this.orders.returnableLines(tx, orgId, facts.id);
     const skuFacts = await this.catalog.webSkuFacts(
@@ -769,13 +939,17 @@ export class ReturnStationService {
     );
     const productOf = new Map(skuFacts.map((fact) => [fact.id, fact.productId]));
     // Quantities only: the dispatch cost on these lines never leaves this function (invariant 5).
-    return packNeeds(
-      returnable.map((line) => ({
-        skuId: line.skuId,
-        productId: productOf.get(line.skuId) ?? null,
-        qty: line.outstandingQty,
-      })),
-    );
+    return {
+      needs: packNeeds(
+        returnable.map((line) => ({
+          skuId: line.skuId,
+          productId: productOf.get(line.skuId) ?? null,
+          qty: line.returnableQty,
+        })),
+      ),
+      /** What should come back: the pieces still with the courier. */
+      expected: new Map(returnable.map((line) => [line.skuId, line.outstandingQty])),
+    };
   }
 
   /** "Not in the parcel: 1 × SKU" for the receipt's note, when pieces did not come back. */
@@ -785,13 +959,12 @@ export class ReturnStationService {
     facts: PackingFacts,
     back: ReadonlyMap<string, number>,
   ): Promise<string> {
-    const needs = await this.needsOf(tx, orgId, facts);
+    const { expected } = await this.needsOf(tx, orgId, facts);
     const codeOf = new Map(facts.lines.map((line) => [line.skuId, line.skuCode]));
-    const missing = needs
-      .filter((need) => need.required > (back.get(need.skuId) ?? 0))
+    const missing = [...expected]
+      .filter(([skuId, qty]) => qty > (back.get(skuId) ?? 0))
       .map(
-        (need) =>
-          `${String(need.required - (back.get(need.skuId) ?? 0))} × ${codeOf.get(need.skuId) ?? need.skuId}`,
+        ([skuId, qty]) => `${String(qty - (back.get(skuId) ?? 0))} × ${codeOf.get(skuId) ?? skuId}`,
       );
     return missing.length === 0 ? '' : `Not in the parcel: ${missing.join(', ')}`;
   }
@@ -831,7 +1004,9 @@ export class ReturnStationService {
       ]);
     const names = new Map(nameBook);
     const open = session.status === 'open';
-    const needs = open ? await this.needsOf(tx, orgId, facts) : [];
+    const { needs, expected: stillOut } = open
+      ? await this.needsOf(tx, orgId, facts)
+      : { needs: [], expected: new Map<string, number>() };
     const back = packedCounts(
       scans.map((row) => ({ skuId: row.sku_id, outcome: row.outcome as PackScanOutcome })),
     );
@@ -846,15 +1021,17 @@ export class ReturnStationService {
     );
     const items = new Map<string, (typeof list.items)[number]>();
     for (const item of list.items) if (!items.has(item.skuId)) items.set(item.skuId, item);
-    const expectedOf = new Map(needs.map((need) => [need.skuId, need.required]));
+    const maxOf = new Map(needs.map((need) => [need.skuId, need.required]));
     const skuIds = [...new Set([...items.keys()])].filter(
-      (skuId) => (expectedOf.get(skuId) ?? 0) > 0 || (back.get(skuId) ?? 0) > 0,
+      (skuId) => (maxOf.get(skuId) ?? 0) > 0 || (back.get(skuId) ?? 0) > 0,
     );
     const lines = skuIds.map((skuId) => {
       const item = items.get(skuId);
       const got = back.get(skuId) ?? 0;
       // Once received, what came back is what was expected of this parcel.
-      const expected = open ? (expectedOf.get(skuId) ?? 0) : got;
+      const expected = open ? (stillOut.get(skuId) ?? 0) : got;
+      // D-1028: on a partly delivered order the pieces counted as kept may come back too.
+      const max = open ? Math.max(maxOf.get(skuId) ?? 0, expected) : got;
       return {
         skuId,
         name: item?.name ?? words.get(skuId)?.name ?? '',
@@ -864,11 +1041,12 @@ export class ReturnStationService {
         size: item?.size ?? '',
         color: item?.color ?? '',
         expected,
+        max,
         back: got,
         state:
-          got > expected
+          got > max
             ? ('over' as const)
-            : got === expected
+            : got >= expected
               ? ('done' as const)
               : got === 0
                 ? ('todo' as const)

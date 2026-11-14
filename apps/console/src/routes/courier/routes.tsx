@@ -1,4 +1,4 @@
-import { createRoute, lazyRouteComponent, type AnyRoute } from '@tanstack/react-router';
+import { createRoute, lazyRouteComponent, redirect, type AnyRoute } from '@tanstack/react-router';
 
 /**
  * M15's courier routes, as a factory the router calls.
@@ -48,10 +48,15 @@ export function courierRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     component: lazyRouteComponent(() => import('./settlement-detail.js'), 'SettlementDetailPage'),
   });
 
+  // D-1027: returns are received at Packaging → Returns only; an old bookmark lands there.
   const returns = createRoute({
     getParentRoute: () => rootRoute,
     path: '/courier/returns',
-    component: lazyRouteComponent(() => import('./returns.js'), 'CourierReturnsPage'),
+    beforeLoad: () => {
+      // TanStack Router's documented way to redirect: throw what `redirect()` returns.
+      // eslint-disable-next-line @typescript-eslint/only-throw-error
+      throw redirect({ to: '/packaging', search: { tab: 'returns' } as never });
+    },
   });
 
   const parcel = createRoute({

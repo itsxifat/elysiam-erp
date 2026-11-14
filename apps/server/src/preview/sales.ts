@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { poisha, sub, takaParts, type Poisha } from '@elysium/domain';
 
 import { itemsOf, type Context } from './context.js';
@@ -543,14 +545,27 @@ async function moveOrders(ctx: Context, placed: Placed[]): Promise<void> {
             rawStatus: 'Returning to merchant',
             reason: 'Buyer refused at the door',
           });
-          await warehouse.post(`/v1/courier/parcels/${parcel}/receive-return`, {
+          // Received at the return station, the one way a return comes in (D-1027): the bag
+          // opened and its pieces counted by hand, as for a parcel whose labels were torn off.
+          const { session } = await warehouse.post<{ session: { id: string } }>(
+            '/v1/packing/returns',
+            { orderId: order.id },
+          );
+          await warehouse.post(`/v1/packing/returns/${session.id}/bag`, {
+            scanId: randomUUID(),
+            action: 'open',
+          });
+          for (const [slug, size, qty] of order.plan.items) {
+            for (let piece = 0; piece < qty; piece += 1) {
+              await warehouse.post(`/v1/packing/returns/${session.id}/additions`, {
+                scanId: randomUUID(),
+                skuId: ctx.sku(slug, size).id,
+              });
+            }
+          }
+          await warehouse.post(`/v1/packing/returns/${session.id}/receive`, {
             reason: 'Parcel came back unopened',
             returnReason: 'customer_refused',
-            lines: order.plan.items.map(([slug, size, qty]) => ({
-              skuId: ctx.sku(slug, size).id,
-              sellableQty: qty,
-              damagedQty: 0,
-            })),
           });
         }
         break;

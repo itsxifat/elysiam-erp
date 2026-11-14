@@ -538,20 +538,6 @@ export type DeliverOrderInput = z.infer<typeof deliverOrderSchema>;
 /** Why the goods came back, from the fixed list (M17, D-234). Required on every return. */
 const returnReason = z.enum(RETURN_REASON_CODES);
 
-export const returnOrderSchema = z
-  .object({
-    reason,
-    returnReason,
-    /** Where the units go back to. Left out, the order's own location. */
-    locationId: uuid.optional(),
-    /** Units that came back damaged go to the `damaged` location instead (§8). */
-    damaged: z.boolean().optional(),
-    occurredAt: z.string().datetime().optional(),
-  })
-  .strict();
-
-export type ReturnOrderInput = z.infer<typeof returnOrderSchema>;
-
 export const startReturnSchema = z.object({ reason: reason.optional() }).strict();
 
 export const exchangeOrderSchema = z

@@ -248,13 +248,6 @@ export interface ParcelTimeline {
   }[];
 }
 
-export interface Returnable {
-  readonly consignmentId: string;
-  readonly orderNo: string;
-  readonly alreadyReceivedId: string | null;
-  readonly lines: readonly { skuId: string; skuCode: string; outstandingQty: number }[];
-}
-
 export interface Location {
   readonly id: string;
   readonly code: string;
@@ -503,24 +496,6 @@ export function fetchSettlements(courierId: string): Promise<{ queued: boolean }
 
 export function fetchRuns(): Promise<{ items: readonly FetchRun[] }> {
   return api.get('/v1/courier/settlements/fetch-runs');
-}
-
-export function returnable(consignmentId: string): Promise<Returnable> {
-  return api.get(`/v1/courier/parcels/${consignmentId}/returnable`);
-}
-
-export function receiveReturn(
-  consignmentId: string,
-  input: {
-    reason: string;
-    /** M17 (D-234): the fixed list's code. */
-    returnReason: string;
-    inspectionNote?: string;
-    damagedLocationId?: string;
-    lines: readonly { skuId: string; sellableQty: number; damagedQty: number }[];
-  },
-): Promise<unknown> {
-  return api.post(`/v1/courier/parcels/${consignmentId}/receive-return`, input);
 }
 
 export function listLocations(): Promise<{ items: readonly Location[] }> {

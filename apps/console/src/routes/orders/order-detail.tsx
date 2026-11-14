@@ -228,7 +228,11 @@ function Loaded({ order }: { readonly order: OrderDetail }) {
                 {tw('oe.detail.return')}
               </Link>
             ) : null}
-            <OrderActions order={order} mayUpdate={mayUpdate} />
+            <OrderActions
+              order={order}
+              mayUpdate={mayUpdate}
+              mayOpenReturns={ability.can('read', 'PackingTerminal')}
+            />
             <a
               href={documentUrl(order.id, 'invoice')}
               target="_blank"

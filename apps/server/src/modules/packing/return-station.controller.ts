@@ -16,6 +16,8 @@ import {
   packingSessionsQuerySchema,
 } from '@elysium/contracts';
 import {
+  packingReturnAdditionSchema,
+  packingReturnBagSchema,
   packingReturnOpenSchema,
   packingReturnReceiveSchema,
 } from '@elysium/contracts/packing-returns';
@@ -114,6 +116,34 @@ export class ReturnStationController {
   async remove(@Req() request: FastifyRequest, @Param('id') id: string, @Body() body: unknown) {
     const input = parse(packingRemovalSchema, body);
     return this.returns.remove(
+      requireContext(request),
+      auditable(request),
+      parse(idSchema, id),
+      input,
+    );
+  }
+
+  /** D-1027: open or close a bag by hand, for a parcel whose label is gone. */
+  @RequireAbility('update', 'Order')
+  @Post(':id/bag')
+  @HttpCode(200)
+  async bag(@Req() request: FastifyRequest, @Param('id') id: string, @Body() body: unknown) {
+    const input = parse(packingReturnBagSchema, body);
+    return this.returns.bag(
+      requireContext(request),
+      auditable(request),
+      parse(idSchema, id),
+      input,
+    );
+  }
+
+  /** D-1027: count one piece by hand, for a piece whose sticker is gone. */
+  @RequireAbility('update', 'Order')
+  @Post(':id/additions')
+  @HttpCode(200)
+  async add(@Req() request: FastifyRequest, @Param('id') id: string, @Body() body: unknown) {
+    const input = parse(packingReturnAdditionSchema, body);
+    return this.returns.addByHand(
       requireContext(request),
       auditable(request),
       parse(idSchema, id),

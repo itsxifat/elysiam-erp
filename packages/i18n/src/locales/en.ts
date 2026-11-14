@@ -1732,7 +1732,6 @@ const en = {
   'courier.nav.stuck': 'Stuck parcels',
   'courier.nav.performance': 'Performance',
   'courier.nav.settlements': 'Settlements',
-  'courier.nav.returns': 'Returns',
 
   // The public tracking page in the portal (M15). Customer-facing, in English (D-750).
   'tracking.title': 'Track your order',
@@ -2852,13 +2851,7 @@ const en = {
   'orders.action.startReturnDetail':
     'Nothing moves in stock or the books until the warehouse receives it.',
   'orders.action.receiveReturn': 'Receive return',
-  'orders.action.receiveTitle': 'Receive the returned parcel',
-  'orders.action.receiveDetail': 'Puts the units back in stock once you have inspected them.',
-  'orders.action.inspection': 'What you found',
-  'orders.action.returnReason': 'Return reason',
-  'orders.action.damaged': 'The units came back damaged',
   'orders.action.note': 'Note (optional)',
-  'orders.action.choose': 'Choose…',
   'orders.action.reasonNeeded': 'Write a reason of at least three characters.',
   'orders.action.partialLots': 'Lots delivered',
   'orders.action.partialLot': 'Lot',
@@ -2875,7 +2868,6 @@ const en = {
   'orders.action.amountNeeded': 'Enter the amount in taka.',
   'orders.action.differenceNeeded': 'Say why the amount differs from the COD.',
   'orders.action.qtyNeeded': 'Each line needs a whole number between zero and what was ordered.',
-  'orders.action.returnReasonNeeded': 'Choose the return reason.',
   'orders.bulk.pack': 'Pack selected',
   'orders.bulk.ship': 'Hand selected to courier',
   'orders.bulk.movedCount': 'moved',

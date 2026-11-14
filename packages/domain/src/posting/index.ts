@@ -32,6 +32,7 @@ export * from './supplier-payment.js';
 // credit, and the advance a low-trust buyer pays before the parcel moves.
 export * from './order-delivered.js';
 export * from './order-return.js';
+export * from './order-partial-return.js';
 export * from './order-exchange.js';
 export * from './customer-advance.js';
 // The aggregator, not the three files individually: exporting both would give the

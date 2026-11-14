@@ -1,7 +1,16 @@
-import { Button, Checkbox, EmptyState, Select, Skeleton, StatusBadge, cn } from '@elysium/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Button,
+  Checkbox,
+  EmptyState,
+  SearchInput,
+  Select,
+  Skeleton,
+  StatusBadge,
+  cn,
+} from '@elysium/ui';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Minus, PackageOpen, Plus, TriangleAlert, Undo2 } from 'lucide-react';
+import { Hand, Info, Minus, PackageOpen, PackageX, Plus, TriangleAlert, Undo2 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 
 import { ApiError } from '../../api.js';
@@ -43,7 +52,10 @@ import {
   type LotState,
   type StepState,
 } from './pack-stage.js';
+import { listOrders } from './api.js';
 import {
+  addReturnByHand,
+  bagReturn,
   openReturn,
   receiveReturnInspection,
   recentReturns,
@@ -68,6 +80,11 @@ import { ProductImage } from '../../ui/product-image.js';
  * Ten seconds with no scan pauses the video (D-931). The bags of an order in several lots come
  * back in any order, one video each. Then the receipt: how many of each item are damaged, why it
  * came back, a note; Receive into stock books it, the stock back and the journal, in one go.
+ *
+ * D-1027: it is the one place a return is received, and a parcel whose label and stickers the
+ * buyer tore off is received here too: found in the list of orders on their way back, its bag
+ * opened and closed by hand, each piece added from the list. A partly delivered order's pieces
+ * may all come back (D-1028): the courier named only the money.
  */
 export function ReturnStation({
   order,
@@ -121,8 +138,115 @@ export function ReturnStation({
           onOpened={(view) => onOrder(view.session.orderId)}
         />
       )}
+      {order === undefined ? <WaitingReturns onOpen={(id) => onOrder(id)} /> : null}
       <RecentReturns />
     </div>
+  );
+}
+
+/**
+ * The orders on their way back or partly delivered (D-1027): a parcel whose label the buyer tore
+ * off is found here by its order number, the buyer's name or phone, and opened by its order.
+ */
+function WaitingReturns({ onOpen }: { readonly onOpen: (orderId: string) => void }) {
+  const t = useT();
+  const id = useId();
+  const [find, setFind] = useState('');
+  const q = find.trim().length >= 2 ? find.trim() : undefined;
+  const returning = useQuery({
+    queryKey: ['orders', 'returns-waiting', 'return_in_transit', q ?? ''],
+    queryFn: () => listOrders({ status: 'return_in_transit', q, limit: 50, offset: 0 }),
+    placeholderData: keepPreviousData,
+  });
+  const partly = useQuery({
+    queryKey: ['orders', 'returns-waiting', 'partially_delivered', q ?? ''],
+    queryFn: () => listOrders({ status: 'partially_delivered', q, limit: 50, offset: 0 }),
+    placeholderData: keepPreviousData,
+  });
+  const rows = [...(returning.data?.items ?? []), ...(partly.data?.items ?? [])];
+  return (
+    <section
+      aria-labelledby={id}
+      className="rounded-lg border border-border bg-card"
+      data-testid="returns-waiting"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-3">
+        <div className="min-w-0 space-y-0.5">
+          <h2 id={id} className="text-base font-semibold tracking-tight">
+            {t('rs.waiting.title')}
+          </h2>
+          <p className="text-sm text-muted-foreground">{t('rs.waiting.detail')}</p>
+        </div>
+        <SearchInput
+          aria-label={t('rs.waiting.search')}
+          placeholder={t('rs.waiting.search')}
+          value={find}
+          scanTarget={false}
+          onChange={(event) => setFind(event.target.value)}
+          onClear={() => setFind('')}
+          clearLabel={t('rs.waiting.search')}
+        />
+      </div>
+      {returning.isPending || partly.isPending ? (
+        <div className="p-4">
+          <Skeleton className="h-24 w-full" />
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="px-5 py-4 text-sm text-muted-foreground">
+          {q === undefined ? t('rs.waiting.none') : t('rs.waiting.noMatch')}
+        </p>
+      ) : (
+        <div className="max-h-96 overflow-auto">
+          <table className="w-full text-sm">
+            <caption className="sr-only">{t('rs.waiting.title')}</caption>
+            <thead>
+              <tr className="border-b border-border bg-muted text-left text-xs text-muted-foreground">
+                <th scope="col" className="px-3 py-2 font-medium">
+                  {t('rs.waiting.colOrder')}
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  {t('rs.waiting.colBuyer')}
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  {t('rs.waiting.colStatus')}
+                </th>
+                <th scope="col" className="px-3 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id} className="h-row border-b border-border last:border-0">
+                  <td className="px-3 font-medium tabular-nums">{row.orderNo}</td>
+                  <td className="px-3">
+                    <span className="block truncate">{row.shipTo.name}</span>
+                    <span className="block text-xs text-muted-foreground tabular-nums">
+                      {[row.shipTo.phone, row.shipTo.area ?? '']
+                        .filter((part) => part !== '')
+                        .join(' · ')}
+                    </span>
+                  </td>
+                  <td className="px-3">
+                    <StatusBadge tone={row.status === 'partially_delivered' ? 'info' : 'warning'}>
+                      {t(
+                        row.status === 'partially_delivered'
+                          ? 'rs.waiting.partly'
+                          : 'rs.waiting.returning',
+                      )}
+                    </StatusBadge>
+                  </td>
+                  <td className="px-3 py-1 text-right">
+                    <Button size="sm" variant="outline" onClick={() => onOpen(row.id)}>
+                      <PackageOpen aria-hidden />
+                      {t('rs.waiting.open')}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -272,7 +396,7 @@ function Station({
         tone,
         text:
           result.outcome === 'accepted' && added !== undefined
-            ? `${t('rs.outcome.accepted')}: ${describeLine(added)} (${String(added.back)}/${String(added.expected)})`
+            ? `${t('rs.outcome.accepted')}: ${describeLine(added)} (${backOf(added)})`
             : (result.message ?? t(`ps.outcome.${result.outcome}` as ConsoleT)),
       });
     },
@@ -319,6 +443,50 @@ function Station({
     onError: refused,
   });
 
+  // D-1027: a bag and its pieces by hand, for a parcel whose label and stickers are gone.
+  const hand = useMutation({
+    mutationFn: (
+      step:
+        | { sessionId: string; kind: 'open'; lot?: number }
+        | { sessionId: string; kind: 'close' }
+        | { sessionId: string; kind: 'add'; skuId: string },
+    ) =>
+      step.kind === 'add'
+        ? addReturnByHand(step.sessionId, crypto.randomUUID(), step.skuId)
+        : bagReturn(
+            step.sessionId,
+            step.kind === 'open'
+              ? {
+                  scanId: crypto.randomUUID(),
+                  action: 'open',
+                  ...(step.lot === undefined ? {} : { lot: step.lot }),
+                }
+              : { scanId: crypto.randomUUID(), action: 'close' },
+          ),
+    onMutate: () => setLocalActivityAt(Date.now()),
+    onSuccess: (next, step) => {
+      keep(next);
+      if (step.kind === 'add') {
+        playScanSound('accepted');
+        const added = next.lines.find((line) => line.skuId === step.skuId);
+        setAnswer({
+          tone: 'success',
+          text:
+            added === undefined
+              ? t('rs.hand.addedOne')
+              : `${t('rs.hand.addedOne')}: ${describeLine(added)} (${String(added.back)})`,
+        });
+      } else if (step.kind === 'open') {
+        playScanSound('accepted');
+        setAnswer({ tone: 'info', text: t('rs.hand.opened') });
+      } else {
+        playScanSound('done');
+        setAnswer({ tone: 'success', text: t('rs.hand.closed') });
+      }
+    },
+    onError: refused,
+  });
+
   if (session.isPending) {
     return (
       <div className="ps-grid">
@@ -360,7 +528,7 @@ function Station({
     {
       state: !open ? 'done' : running === null ? (anyDone ? 'done' : 'todo') : 'current',
       title: t('rs.step.pieces'),
-      detail: `${String(view.progress.unitsBack)} ${t('ps.of')} ${String(view.progress.unitsExpected)} ${t('rs.step.piecesBack')}`,
+      detail: `${progressOf(view, t('ps.of'))} ${t('rs.step.piecesBack')}`,
     },
     {
       state: !open ? 'done' : running !== null && inBag > 0 ? 'current' : anyDone ? 'done' : 'todo',
@@ -398,6 +566,7 @@ function Station({
     <div className="ps-grid">
       <div className="min-w-0 space-y-5">
         <ReturnHeader view={view} onClose={onClose} />
+        {open && view.order.status === 'partially_delivered' ? <PartlyDelivered /> : null}
         {open ? (
           <section
             aria-label={t('rs.scan.label')}
@@ -425,6 +594,19 @@ function Station({
               className="max-w-xl"
             />
             <AnswerBanner answer={answer} />
+            <ByHandPanel
+              lotCount={lotCount}
+              running={bag}
+              busy={hand.isPending}
+              onOpenBag={(lot) =>
+                hand.mutate({
+                  sessionId: view.session.id,
+                  kind: 'open',
+                  ...(lot === undefined ? {} : { lot }),
+                })
+              }
+              onCloseBag={() => hand.mutate({ sessionId: view.session.id, kind: 'close' })}
+            />
           </section>
         ) : (
           <ReceivedPanel
@@ -439,6 +621,11 @@ function Station({
           view={view}
           onTakeOut={
             open ? (skuId) => remove.mutate({ sessionId: view.session.id, skuId }) : undefined
+          }
+          onAdd={
+            open && running !== null && !hand.isPending
+              ? (skuId) => hand.mutate({ sessionId: view.session.id, kind: 'add', skuId })
+              : undefined
           }
         />
         {open && running === null && view.progress.unitsBack > 0 ? (
@@ -489,6 +676,23 @@ function Station({
       </aside>
     </div>
   );
+}
+
+/**
+ * "2/3" back of what is expected, or just "1" where more may come back than is expected: a partly
+ * delivered order expects nothing and takes back what the buyer did not keep (D-1028).
+ */
+function backOf(line: ReturnLine): string {
+  return line.max > line.expected
+    ? String(line.back)
+    : `${String(line.back)}/${String(line.expected)}`;
+}
+
+/** "2 of 3" for the whole parcel, or just "1" on a partly delivered order. */
+function progressOf(view: ReturnView, of: string): string {
+  return view.lines.some((line) => line.max > line.expected)
+    ? String(view.progress.unitsBack)
+    : `${String(view.progress.unitsBack)} ${of} ${String(view.progress.unitsExpected)}`;
 }
 
 function describeLine(line: ReturnLine): string {
@@ -543,9 +747,12 @@ function ReturnHeader({
 function ReturnLines({
   view,
   onTakeOut,
+  onAdd,
 }: {
   readonly view: ReturnView;
   readonly onTakeOut: ((skuId: string) => void) | undefined;
+  /** D-1027: a piece added by hand, while a bag is open. */
+  readonly onAdd: ((skuId: string) => void) | undefined;
 }) {
   const t = useT();
   const id = useId();
@@ -556,7 +763,7 @@ function ReturnLines({
           {t('rs.lines.title')}
         </h2>
         <p className="text-sm text-muted-foreground tabular-nums" data-testid="return-progress">
-          {`${String(view.progress.unitsBack)} ${t('ps.of')} ${String(view.progress.unitsExpected)} ${t('rs.step.piecesBack')}`}
+          {`${progressOf(view, t('ps.of'))} ${t('rs.step.piecesBack')}`}
         </p>
       </div>
       <ul className="divide-y divide-border" data-testid="return-lines">
@@ -576,31 +783,54 @@ function ReturnLines({
                 {line.sku}
                 {line.barcode === null ? '' : ` · ${line.barcode}`}
               </p>
-              <ProgressBar value={line.back} of={line.expected} state={line.state} />
+              <ProgressBar
+                value={line.back}
+                of={Math.max(line.expected, line.max > line.expected ? line.max : 0)}
+                state={line.state}
+              />
+              {line.max > line.expected ? (
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {`${t('rs.lines.upTo')} ${String(line.max)} ${t('rs.lines.upToDetail')}`}
+                </p>
+              ) : null}
             </div>
             <div className="flex items-center gap-3">
               <StatusBadge
                 tone={
-                  line.state === 'done'
-                    ? 'success'
-                    : line.state === 'partial'
-                      ? 'warning'
-                      : line.state === 'over'
-                        ? 'danger'
-                        : 'neutral'
+                  line.expected === 0 && line.back === 0
+                    ? 'neutral'
+                    : line.state === 'done'
+                      ? 'success'
+                      : line.state === 'partial'
+                        ? 'warning'
+                        : line.state === 'over'
+                          ? 'danger'
+                          : 'neutral'
                 }
               >
                 {t(
-                  line.state === 'done'
-                    ? 'rs.lines.back'
-                    : line.state === 'todo'
-                      ? 'rs.lines.notBack'
-                      : 'rs.lines.partial',
+                  line.expected === 0 && line.back === 0
+                    ? 'rs.lines.kept'
+                    : line.state === 'done'
+                      ? 'rs.lines.back'
+                      : line.state === 'todo'
+                        ? 'rs.lines.notBack'
+                        : 'rs.lines.partial',
                 )}
               </StatusBadge>
-              <p className="w-16 text-right text-2xl font-semibold tabular-nums">
-                {`${String(line.back)}/${String(line.expected)}`}
-              </p>
+              <p className="w-16 text-right text-2xl font-semibold tabular-nums">{backOf(line)}</p>
+              {onAdd === undefined ? null : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`${t('rs.hand.addOne')}: ${describeLine(line)}`}
+                  disabled={line.back >= line.max}
+                  onClick={() => onAdd(line.skuId)}
+                >
+                  <Plus aria-hidden />
+                  {t('rs.hand.add')}
+                </Button>
+              )}
               {onTakeOut !== undefined && line.back > 0 ? (
                 <Button
                   size="sm"
@@ -617,6 +847,84 @@ function ReturnLines({
         ))}
       </ul>
     </section>
+  );
+}
+
+/**
+ * D-1027: the bag opened or closed by hand, for a parcel whose label is gone. One button for a
+ * one-bag parcel; a button per bag otherwise, since there is no label to say which one this is.
+ */
+function ByHandPanel({
+  lotCount,
+  running,
+  busy,
+  onOpenBag,
+  onCloseBag,
+}: {
+  readonly lotCount: number;
+  readonly running: number | null;
+  readonly busy: boolean;
+  readonly onOpenBag: (lot: number | undefined) => void;
+  readonly onCloseBag: () => void;
+}) {
+  const t = useT();
+  return (
+    <div
+      className="space-y-3 rounded-md border border-border bg-muted/40 px-4 py-3"
+      data-testid="return-by-hand"
+    >
+      <div className="flex items-start gap-2">
+        <Hand aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="space-y-0.5 text-sm">
+          <p className="font-medium">{t('rs.hand.title')}</p>
+          <p className="text-muted-foreground">{t('rs.hand.detail')}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {running !== null ? (
+          <Button size="sm" variant="outline" disabled={busy} onClick={onCloseBag}>
+            <PackageX aria-hidden />
+            {lotCount > 1 ? `${t('rs.hand.close')} ${String(running)}` : t('rs.hand.close')}
+          </Button>
+        ) : lotCount > 1 ? (
+          Array.from({ length: lotCount }, (_, index) => index + 1).map((lot) => (
+            <Button
+              key={lot}
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => onOpenBag(lot)}
+            >
+              <PackageOpen aria-hidden />
+              {`${t('rs.hand.openLot')} ${String(lot)}`}
+            </Button>
+          ))
+        ) : (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onOpenBag(undefined)}>
+            <PackageOpen aria-hidden />
+            {t('rs.hand.open')}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** D-1028: what a partly delivered order's return does, said before anyone counts. */
+function PartlyDelivered() {
+  const t = useT();
+  return (
+    <div
+      role="note"
+      className="flex items-start gap-2 rounded-lg border border-info bg-info-subtle px-4 py-3 text-sm text-info-subtle-foreground"
+      data-testid="return-partly-delivered"
+    >
+      <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <div className="space-y-0.5">
+        <p className="font-medium">{t('rs.partial.title')}</p>
+        <p>{t('rs.partial.detail')}</p>
+      </div>
+    </div>
   );
 }
 

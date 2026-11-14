@@ -26,7 +26,6 @@ import { DeliveryRecordService } from './delivery-record.service.js';
 import { courierHttpError, mapCourierErrors } from './courier.errors.js';
 import { CourierLabelsService } from './labels.service.js';
 import { CourierReportsService } from './reports.service.js';
-import { ReturnsService } from './returns.service.js';
 import { CourierSelectionService } from './selection.service.js';
 import { SettlementsService } from './settlements.service.js';
 import { StuckParcelsService } from './stuck.service.js';
@@ -45,7 +44,6 @@ import {
   manualStatusSchema,
   parcelListSchema,
   performanceQuerySchema,
-  receiveReturnSchema,
   reconciliationQuerySchema,
   rejectSettlementSchema,
   replaceSelectionRulesSchema,
@@ -103,7 +101,6 @@ export class CourierController {
     private readonly accounts: CourierAccountsService,
     private readonly booking: BookingService,
     private readonly sync: CourierSyncService,
-    private readonly returns: ReturnsService,
     private readonly settlements: SettlementsService,
     private readonly reports: CourierReportsService,
     private readonly stuck: StuckParcelsService,
@@ -413,31 +410,6 @@ export class CourierController {
         consignmentId,
         input,
       ),
-    );
-  }
-
-  // --- returns ------------------------------------------------------------------
-
-  @RequireAbility('read', 'Order')
-  @Get('parcels/:id/returnable')
-  async returnable(@Req() request: FastifyRequest, @Param('id') id: string) {
-    const consignmentId = parse(consignmentIdParamSchema, id);
-    return mapCourierErrors(() =>
-      this.returns.inspectable(requireContext(request), request, consignmentId),
-    );
-  }
-
-  @RequireAbility('update', 'Order')
-  @Post('parcels/:id/receive-return')
-  async receiveReturn(
-    @Req() request: FastifyRequest,
-    @Param('id') id: string,
-    @Body() body: unknown,
-  ) {
-    const consignmentId = parse(consignmentIdParamSchema, id);
-    const input = parse(receiveReturnSchema, body);
-    return mapCourierErrors(() =>
-      this.returns.receive(requireContext(request), auditable(request), consignmentId, input),
     );
   }
 

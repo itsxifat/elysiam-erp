@@ -34,6 +34,7 @@ import { CourierSyncService } from '../courier/sync.service.js';
 import { seedProductWithSkus } from '../inventory/inventory.testing.js';
 import { seedCustomer, seedOrder } from '../orders/orders.testing.js';
 import { PACKING_QUEUE_DEFINITIONS } from './packing.queues.js';
+import { keepCap } from '../orders/advances.repository.js';
 import { ReturnStationService } from './return-station.service.js';
 
 /**
@@ -626,6 +627,322 @@ describe('received from another page (D-938)', () => {
   }, 120_000);
 });
 
+/** A shipped order booked with the fake courier: its parcel and number. */
+async function booked(options: Parameters<typeof seedShippedOrder>[1]) {
+  const order = await seedShippedOrder(ORG_A, options);
+  await withSystem(
+    (tx) =>
+      tx.execute(
+        sql`update sales.orders set courier_id = ${courierId} where id = ${order.orderId}`,
+      ),
+    { orgId: ORG_A },
+  );
+  const reserved = await withOrg({ orgId: ORG_A, userId: ACTOR }, (tx) =>
+    booking.reserveConsignment(tx, { orgId: ORG_A, userId: ACTOR }, { orderId: order.orderId }),
+  );
+  await booking.runBooking({
+    orgId: ORG_A,
+    payload: { consignmentId: reserved.consignmentId, orderId: order.orderId, actorUserId: ACTOR },
+  });
+  const { consignment_no: consignmentNo } = await one<{ consignment_no: string }>(sql`
+    select consignment_no from courier.consignments where id = ${reserved.consignmentId}
+  `);
+  return { order, consignmentId: reserved.consignmentId, consignmentNo };
+}
+
+/** A shipped order the courier says it delivered in part, with only the money named. */
+async function partlyDelivered(
+  qty: number,
+  collectedPoisha: bigint,
+  options: Parameters<typeof seedShippedOrder>[1] = {},
+) {
+  const { order, consignmentId, consignmentNo } = await booked({ ...options, qty });
+  fake.advance(consignmentNo, 'part_handed', { collectedPoisha: collectedPoisha.toString() });
+  const accepted = await sync.acceptWebhook({
+    orgId: ORG_A,
+    providerCode: 'fake',
+    headers: { 'x-fake-courier-secret': WEBHOOK_SECRET, 'content-type': 'application/json' },
+    raw: Buffer.from(JSON.stringify(fake.webhookBody(consignmentNo)), 'utf8'),
+  });
+  if (accepted.deliveryId === null) throw new Error('the webhook was not accepted');
+  await sync.runWebhook({
+    orgId: ORG_A,
+    payload: { deliveryId: accepted.deliveryId, courierAccountId: accountId },
+  });
+  expect(await orderStatus(order.orderId)).toBe('partially_delivered');
+  return { ...order, consignmentId, barcode: await barcodeFor(order.skuId) };
+}
+
+/** Debits less credits per account subtype, over one journal event of an order. */
+async function eventNet(orderId: string, event: string): Promise<Map<string, bigint>> {
+  const rows = await withSystem(
+    async (tx) => [
+      ...(await tx.execute<{ subtype: string; net: string }>(sql`
+        select a.subtype, sum(l.debit_poisha - l.credit_poisha)::text as net
+        from ledger.journals j
+        join ledger.journal_lines l on l.org_id = j.org_id and l.journal_id = j.id
+        join ledger.accounts a on a.org_id = l.org_id and a.id = l.account_id
+        where j.source_type = 'order' and j.source_id = ${orderId}
+          and j.idempotency_key = ${`order:${orderId}:${event}`}
+        group by a.subtype
+      `)),
+    ],
+    { orgId: ORG_A },
+  );
+  return new Map(rows.map((row) => [row.subtype, BigInt(row.net)]));
+}
+
+const lineCounts = (orderId: string) =>
+  one<{ delivered: number; returned: number }>(sql`
+    select sum(delivered_qty)::int as delivered, sum(returned_qty)::int as returned
+    from sales.order_lines where order_id = ${orderId}
+  `);
+
+const ltvOf = async (customerId: string) =>
+  BigInt(
+    (
+      await one<{ ltv: string }>(
+        sql`select ltv_poisha::text as ltv from sales.customers where id = ${customerId}`,
+      )
+    ).ltv,
+  );
+
+const bag = (sessionId: string, action: 'open' | 'close', lot?: number) =>
+  returns.bag(
+    context(),
+    request(),
+    sessionId,
+    action === 'open'
+      ? { scanId: randomUUID(), action, ...(lot === undefined ? {} : { lot }) }
+      : { scanId: randomUUID(), action },
+  );
+
+const addByHand = (sessionId: string, skuId: string) =>
+  returns.addByHand(context(), request(), sessionId, { scanId: randomUUID(), skuId });
+
+describe('labels and stickers gone: by hand (D-1027)', () => {
+  it('opens the bag, counts the pieces and closes it without a scan, and receives them', async () => {
+    const parcel = await comingBack(2);
+    const before = await onHand(parcel.skuId, parcel.locationId);
+    // Found from the list by its order, not by a label.
+    const opened = await returns.open(context(), request(), { orderId: parcel.orderId });
+    const id = opened.session.id;
+    expect(opened.recordings).toHaveLength(0);
+    expect(opened.lines[0]).toMatchObject({ expected: 2, max: 2, back: 0 });
+
+    expect(await words(addByHand(id, parcel.skuId))).toContain('PACKING_LABEL_FIRST');
+    // Closing with nothing open changes nothing (a retried press after the bag closed).
+    expect((await bag(id, 'close')).recordings).toHaveLength(0);
+    const open = await bag(id, 'open');
+    expect(open.recordings).toHaveLength(1);
+    expect(open.lots.recording).toBe(1);
+    expect(await words(bag(id, 'open'))).toMatch(/Bag 1 is open/);
+
+    await addByHand(id, parcel.skuId);
+    const two = await addByHand(id, parcel.skuId);
+    expect(two.lines[0]).toMatchObject({ back: 2, state: 'done' });
+    expect(await words(addByHand(id, parcel.skuId))).toMatch(/One too many/);
+    // By hand is written as such: a piece with no code, and the bag's label row with none.
+    expect(two.scans.filter((row) => row.outcome === 'accepted' && row.code === '')).toHaveLength(
+      2,
+    );
+    expect(two.scans.some((row) => row.outcome === 'label' && row.code === '')).toBe(true);
+
+    const closed = await bag(id, 'close');
+    expect(closed.recordings[0]).toMatchObject({ state: 'stopped', stopReason: 'closed' });
+    const done = await returns.receive(context(), request(), id, { ...REASON, damaged: [] });
+    expect(done.session.status).toBe('completed');
+    expect(await orderStatus(parcel.orderId)).toBe('returned');
+    expect(await onHand(parcel.skuId, parcel.locationId)).toBe(before + 2);
+    expect(BigInt((await returnJournals(parcel.orderId)).inventory)).toBe(
+      2n * parcel.dispatchUnitCostPoisha,
+    );
+    // Invariant 5 holds at the hand route too.
+    expect(JSON.stringify(done).toLowerCase()).not.toMatch(/cost|poisha/);
+  });
+});
+
+describe('the one way in, over HTTP (D-1027)', () => {
+  it('receives by hand through the station routes; the old receive routes are gone', async () => {
+    const parcel = await comingBack(1);
+    const warehouse = await harness.asRole('warehouse');
+    const post = (path: string, body: unknown) => warehouse.client.request('POST', path, { body });
+
+    const opened = await post('/v1/packing/returns', { orderId: parcel.orderId });
+    expect(opened.statusCode, opened.body).toBe(200);
+    const id = (JSON.parse(opened.body) as { session: { id: string } }).session.id;
+    const open = await post(`/v1/packing/returns/${id}/bag`, {
+      scanId: randomUUID(),
+      action: 'open',
+    });
+    expect(open.statusCode, open.body).toBe(200);
+    const added = await post(`/v1/packing/returns/${id}/additions`, {
+      scanId: randomUUID(),
+      skuId: parcel.skuId,
+    });
+    expect(added.statusCode, added.body).toBe(200);
+    const over = await post(`/v1/packing/returns/${id}/additions`, {
+      scanId: randomUUID(),
+      skuId: parcel.skuId,
+    });
+    expect(over.statusCode).toBe(409);
+    const received = await post(`/v1/packing/returns/${id}/receive`, REASON);
+    expect(received.statusCode, received.body).toBe(200);
+    expect(await orderStatus(parcel.orderId)).toBe('returned');
+
+    for (const [method, path] of [
+      ['POST', `/v1/courier/parcels/${parcel.consignmentId}/receive-return`],
+      ['GET', `/v1/courier/parcels/${parcel.consignmentId}/returnable`],
+      ['POST', `/v1/orders/${parcel.orderId}/receive-return`],
+    ] as const) {
+      expect((await warehouse.client.request(method, path, { body: REASON })).statusCode).toBe(404);
+    }
+  });
+});
+
+describe('a courier partial, pieces back (D-1028)', () => {
+  it('takes the pieces that came back off the delivered count, with the sale', async () => {
+    // Two at Tk 1,200 with Tk 80 delivery; the courier says partly delivered, Tk 1,280 collected
+    // (one kept). It names no pieces, so the delivery was booked as both kept, Tk 1,200 short.
+    const parcel = await partlyDelivered(2, 128_000n);
+    expect(await lineCounts(parcel.orderId)).toEqual({ delivered: 2, returned: 0 });
+    const delivered = await eventNet(parcel.orderId, 'partially_delivered');
+    expect(delivered.get('sales_revenue')).toBe(-240_000n);
+    expect(delivered.get('sales_discounts')).toBe(120_000n);
+    const ltvBefore = await ltvOf(parcel.customerId);
+    const before = await onHand(parcel.skuId, parcel.locationId);
+
+    const opened = await returns.open(context(), request(), { code: parcel.orderNo });
+    // Nothing is expected back, and both may come back.
+    expect(opened.lines[0]).toMatchObject({ expected: 0, max: 2, back: 0 });
+    const id = opened.session.id;
+    expect((await scan(id, parcel.barcode)).outcome).toBe('accepted');
+
+    const done = await returns.receive(context(), request(), id, { ...REASON, damaged: [] });
+    expect(done.session.status).toBe('completed');
+    expect(await orderStatus(parcel.orderId)).toBe('returned');
+    expect(await lineCounts(parcel.orderId)).toEqual({ delivered: 1, returned: 1 });
+    expect(await onHand(parcel.skuId, parcel.locationId)).toBe(before + 1);
+
+    // The sale of one piece taken back, the shortfall with it, its cost back on the shelf.
+    const fix = await eventNet(parcel.orderId, 'partial_returned');
+    expect(fix.get('sales_revenue')).toBe(120_000n);
+    expect(fix.get('sales_discounts')).toBe(-120_000n);
+    expect(fix.get('inventory')).toBe(parcel.dispatchUnitCostPoisha);
+    expect(fix.get('cogs')).toBe(-parcel.dispatchUnitCostPoisha);
+    expect(fix.has('courier_receivable')).toBe(false);
+    // Nothing was still with the courier, so nothing left Goods in transit and no claim.
+    expect((await eventNet(parcel.orderId, 'returned')).size).toBe(0);
+    expect((await eventNet(parcel.orderId, 'return_short')).size).toBe(0);
+    expect(await ltvOf(parcel.customerId)).toBe(ltvBefore - 120_000n);
+    expect(JSON.stringify(done).toLowerCase()).not.toMatch(/cost|poisha/);
+  });
+
+  it('never takes back more than went out, nor needs a short receipt for what was kept', async () => {
+    const parcel = await partlyDelivered(2, 8_000n);
+    const { session } = await returns.open(context(), request(), { orderId: parcel.orderId });
+    await bag(session.id, 'open');
+    await addByHand(session.id, parcel.skuId);
+    await addByHand(session.id, parcel.skuId);
+    expect(await words(addByHand(session.id, parcel.skuId))).toMatch(/One too many/);
+    // Both back, the buyer paid only the delivery: the whole sale is taken back.
+    await returns.receive(context(), request(), session.id, { ...REASON, damaged: [] });
+    expect(await lineCounts(parcel.orderId)).toEqual({ delivered: 0, returned: 2 });
+    const fix = await eventNet(parcel.orderId, 'partial_returned');
+    expect(fix.get('sales_revenue')).toBe(240_000n);
+    expect(fix.get('sales_discounts')).toBe(-240_000n);
+    // The delivery charge stands: the rider made the trip and collected it.
+    expect(
+      (await eventNet(parcel.orderId, 'partially_delivered')).get('delivery_charge_income'),
+    ).toBe(-8_000n);
+  });
+});
+
+describe('a partial a person recorded, and an advance (D-1028, D-1029)', () => {
+  it('takes back the expected piece from transit first, then one counted as kept', async () => {
+    // Three at Tk 1,200, Tk 80 delivery; a person records two kept and Tk 2,480 collected.
+    const { order, consignmentId } = await booked({ qty: 3 });
+    await sync.setStatusManually(context(), request(), consignmentId, {
+      status: 'partial_delivered',
+      rawStatus: 'Set from the order detail',
+      reason: 'The buyer kept two.',
+      collectedPoisha: '248000',
+      deliveredLines: [{ skuId: order.skuId, deliveredQty: 2 }],
+    });
+    expect(await lineCounts(order.orderId)).toEqual({ delivered: 2, returned: 0 });
+    const barcode = await barcodeFor(order.skuId);
+
+    const opened = await returns.open(context(), request(), { code: order.orderNo });
+    expect(opened.lines[0]).toMatchObject({ expected: 1, max: 3 });
+    await scan(opened.session.id, barcode);
+    await scan(opened.session.id, barcode);
+    await returns.receive(context(), request(), opened.session.id, { ...REASON, damaged: [] });
+
+    expect(await lineCounts(order.orderId)).toEqual({ delivered: 1, returned: 2 });
+    // One from transit: §7's return. One from what was kept: its sale and cost taken back.
+    expect((await eventNet(order.orderId, 'returned')).get('inventory')).toBe(
+      order.dispatchUnitCostPoisha,
+    );
+    const fix = await eventNet(order.orderId, 'partial_returned');
+    expect(fix.get('sales_revenue')).toBe(120_000n);
+    expect(fix.get('sales_discounts')).toBe(-120_000n);
+    expect(fix.get('cogs')).toBe(-order.dispatchUnitCostPoisha);
+    expect((await eventNet(order.orderId, 'return_short')).size).toBe(0);
+  });
+
+  it('owes back the advance the smaller delivery no longer uses, and keeps no charge twice', async () => {
+    // Two at Tk 1,000, Tk 100 delivery, Tk 1,500 prepaid: the rider collects nothing, and the
+    // courier says partly delivered, so both count as kept and Tk 1,500 of the advance applies.
+    const parcel = await partlyDelivered(2, 0n, {
+      unitPricePoisha: 100_000n,
+      deliveryChargePoisha: 10_000n,
+      advancePaidPoisha: 150_000n,
+    });
+    expect((await eventNet(parcel.orderId, 'partially_delivered')).get('customer_advance')).toBe(
+      150_000n,
+    );
+    const { session } = await returns.open(context(), request(), { orderId: parcel.orderId });
+    await bag(session.id, 'open');
+    await addByHand(session.id, parcel.skuId);
+    await addByHand(session.id, parcel.skuId);
+    await returns.receive(context(), request(), session.id, { ...REASON, damaged: [] });
+
+    // Kept nothing: only the Tk 100 trip uses the advance now, so Tk 1,400 is the buyer's.
+    const fix = await eventNet(parcel.orderId, 'partial_returned');
+    expect(fix.get('sales_revenue')).toBe(200_000n);
+    expect(fix.get('other_payable')).toBe(-140_000n);
+    expect(fix.get('sales_discounts')).toBe(-60_000n);
+    // The delivery charge stays earned once: no advance ending may keep it again (C1).
+    const cap = await withOrg({ orgId: ORG_A, userId: ACTOR }, (tx) =>
+      keepCap(tx, ORG_A, parcel.orderId),
+    );
+    expect(cap).toBe(0n);
+  });
+});
+
+describe('pieces not in the parcel are claimed from the courier (D-1030)', () => {
+  it('moves what did not come back from Goods in transit to Other receivables', async () => {
+    const parcel = await comingBack(3);
+    const { session } = await returns.open(context(), request(), { code: parcel.orderNo });
+    await scan(session.id, parcel.barcode);
+    await returns.receive(context(), request(), session.id, {
+      ...REASON,
+      damaged: [],
+      acknowledgeShort: true,
+    });
+    const back = await eventNet(parcel.orderId, 'returned');
+    expect(back.get('inventory')).toBe(parcel.dispatchUnitCostPoisha);
+    const claim = await eventNet(parcel.orderId, 'return_short');
+    expect(claim.get('other_receivable')).toBe(2n * parcel.dispatchUnitCostPoisha);
+    expect(claim.get('goods_in_transit')).toBe(-2n * parcel.dispatchUnitCostPoisha);
+    const { memo } = await one<{ memo: string }>(sql`
+      select memo from ledger.journals
+       where idempotency_key = ${`order:${parcel.orderId}:return_short`}
+    `);
+    expect(memo).toContain('2 × ');
+  });
+});
+
 describe('another brand', () => {
   it('sees nothing of a return, and cannot delete a recording', async () => {
     const parcel = await comingBack(1);
@@ -633,6 +950,23 @@ describe('another brand', () => {
     expect(await words(returns.get(context(ORG_B), request(), session.id))).toContain(
       'No such return',
     );
+    // D-1027's by-hand routes are the same lock and scope: another brand opens and adds nothing.
+    expect(
+      await words(
+        returns.bag(context(ORG_B), request(), session.id, {
+          scanId: randomUUID(),
+          action: 'open',
+        }),
+      ),
+    ).toContain('No such return');
+    expect(
+      await words(
+        returns.addByHand(context(ORG_B), request(), session.id, {
+          scanId: randomUUID(),
+          skuId: parcel.skuId,
+        }),
+      ),
+    ).toContain('No such return');
     const seen = await withOrg({ orgId: ORG_B, userId: ACTOR }, (tx) =>
       tx.execute(sql`select id from packing.recordings where session_id = ${session.id}`),
     );

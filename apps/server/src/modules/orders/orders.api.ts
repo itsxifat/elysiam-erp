@@ -19,6 +19,8 @@ import {
   orderPrefixFor,
   parcelWeightGrams,
   poisha,
+  returnableQty,
+  stillOutQty,
   TRANSITIONS,
   transitionFor,
   type OrderStatus,
@@ -186,8 +188,13 @@ export interface OrderBookingSnapshot {
 export interface ReturnableLine {
   readonly skuId: string;
   readonly skuCode: string;
-  /** Dispatched minus already returned: the most that can still come back. */
+  /** Still with the courier: dispatched less delivered and returned. What should come back. */
   readonly outstandingQty: number;
+  /**
+   * The most that may come back (D-1028): the outstanding pieces, and on a partly delivered order
+   * also the pieces counted as kept, since a courier's partial names no pieces.
+   */
+  readonly returnableQty: number;
   readonly dispatchUnitCostPoisha: Poisha;
 }
 
@@ -2142,13 +2149,24 @@ export class OrdersApiService implements OrdersApi {
     orgId: string,
     orderId: string,
   ): Promise<readonly ReturnableLine[]> {
+    const order = await repo.orderById(tx, orgId, orderId);
+    const partly = order?.status === 'partially_delivered';
     const lines = await repo.orderLines(tx, orgId, orderId);
-    return lines.map((line) => ({
-      skuId: line.sku_id,
-      skuCode: line.sku_code,
-      outstandingQty: line.qty - line.delivered_qty - line.returned_qty,
-      dispatchUnitCostPoisha: poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0')),
-    }));
+    return lines.map((line) => {
+      const counts = {
+        skuId: line.sku_id,
+        qty: line.qty,
+        deliveredQty: line.delivered_qty,
+        returnedQty: line.returned_qty,
+      };
+      return {
+        skuId: line.sku_id,
+        skuCode: line.sku_code,
+        outstandingQty: stillOutQty(counts),
+        returnableQty: returnableQty(counts, partly),
+        dispatchUnitCostPoisha: poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0')),
+      };
+    });
   }
 
   async marketingFacts(
@@ -2930,7 +2948,8 @@ export class OrdersApiService implements OrdersApi {
    * unit arrived, and the collection was short" — the short amount lands on Sales
    * discounts through `orderDeliveredDraft`'s difference branch, which is exactly what a
    * haggled COD is. A genuinely partial *parcel* comes back to the warehouse, is inspected
-   * there, and reaches this module through `receive_return` with real quantities.
+   * there, and reaches this module through `receive_return` with real quantities: the pieces
+   * in it come off the delivered count and their sale is taken back (D-1028).
    */
   private async deliveredLinesFor(
     tx: Tx,

@@ -22,6 +22,8 @@ const SHOTS = '../../docs/review/M51';
 /** The brand's shortest idle time, so a test waits three seconds for the pause, not ten. */
 const IDLE_MS = 3_000;
 const LOT_SHOTS = '../../docs/review/M52';
+/** D-1027, D-1028: a return received by hand, and a partly delivered one. */
+const HAND_SHOTS = '../../docs/review/returns-by-hand';
 
 const SHIRT = { skuId: '55555555-5555-4555-8555-555555555551', code: '2000000000015' };
 const CAP = { skuId: '55555555-5555-4555-8555-555555555552', code: '2000000000022' };
@@ -69,7 +71,12 @@ function line(sku: typeof SHIRT, name: string, size: string, qty: number) {
 }
 
 /** A model of one order at one station: what the server would answer as scans come in. */
-function makeModel(kind: 'pack' | 'return', startingLots: number) {
+function makeModel(
+  kind: 'pack' | 'return',
+  startingLots: number,
+  options: { readonly partly?: boolean } = {},
+) {
+  const partly = options.partly === true;
   let lotCount = startingLots;
   // M52 (D-942): the lots a revised count's new labels are still to print for.
   let awaited: number[] = [];
@@ -149,7 +156,7 @@ function makeModel(kind: 'pack' | 'return', startingLots: number) {
   const order = {
     id: ORDER_ID,
     orderNumber: ORDER_NO,
-    status: kind === 'pack' ? 'confirmed' : 'return_in_transit',
+    status: kind === 'pack' ? 'confirmed' : partly ? 'partially_delivered' : 'return_in_transit',
     channel: 'website',
     paid: false,
     cod: { poisha: '295000', taka: '2950.00' },
@@ -222,16 +229,21 @@ function makeModel(kind: 'pack' | 'return', startingLots: number) {
       you: person,
       session: session(),
       order,
-      lines: lines.map(({ qty, done, ...entry }) => ({
-        ...entry,
-        expected: qty,
-        back: done,
-        state: stateOf({ qty, done }),
-      })),
+      // D-1028: a partly delivered order expects nothing back, and every piece may come back.
+      lines: lines.map(({ qty, done, ...entry }) => {
+        const expected = partly ? 0 : qty;
+        return {
+          ...entry,
+          expected,
+          max: qty,
+          back: done,
+          state: done > qty ? 'over' : done >= expected ? 'done' : done === 0 ? 'todo' : 'partial',
+        };
+      }),
       progress: {
-        unitsExpected: wanted(),
+        unitsExpected: partly ? 0 : wanted(),
         unitsBack: counted(),
-        missing: wanted() - counted(),
+        missing: partly ? 0 : wanted() - counted(),
       },
       scans,
       videos,
@@ -361,9 +373,40 @@ function makeModel(kind: 'pack' | 'return', startingLots: number) {
     return answer({ outcome: 'accepted', accepted: true, skuId: entry.skuId });
   };
 
+  /** D-1027: a bag opened or closed by hand, as the server would answer it. */
+  const bag = (action: 'open' | 'close', lot?: number) => {
+    const current = running();
+    if (action === 'close') {
+      if (current !== undefined) stop(current.lot, 'closed');
+      return view();
+    }
+    const opening =
+      lot ??
+      Array.from({ length: lotCount }, (_, index) => index + 1).find(
+        (entry) => !recordings.some((row) => row.lot === entry),
+      ) ??
+      1;
+    log('label', '', opening);
+    start(opening);
+    return view();
+  };
+  /** D-1027: one piece added by hand. */
+  const addByHand = (skuId: string) => {
+    const current = running();
+    const entry = lines.find((candidate) => candidate.skuId === skuId);
+    if (current !== undefined && entry !== undefined && entry.done < entry.qty) {
+      entry.done += 1;
+      pieces.set(current.lot, (pieces.get(current.lot) ?? 0) + 1);
+      log('accepted', '', current.lot, entry.name);
+    }
+    return view();
+  };
+
   return {
     view,
     scan,
+    bag,
+    addByHand,
     complete: () => {
       completed = true;
     },
@@ -469,6 +512,53 @@ async function stubApi(page: Page, model: ReturnType<typeof makeModel>): Promise
       const { code } = request.postDataJSON() as { code: string };
       const answer = model.scan(code);
       return json(answer.body, answer.status);
+    }
+    if (/^\/v1\/packing\/returns\/[^/]+\/bag$/.test(path)) {
+      const { action, lot } = request.postDataJSON() as { action: 'open' | 'close'; lot?: number };
+      return json(model.bag(action, lot));
+    }
+    if (/^\/v1\/packing\/returns\/[^/]+\/additions$/.test(path)) {
+      const { skuId } = request.postDataJSON() as { skuId: string };
+      return json(model.addByHand(skuId));
+    }
+    // D-1027: the orders on their way back, for a parcel with no label to scan.
+    if (method === 'GET' && path === '/v1/orders') {
+      const status = new URL(request.url()).searchParams.get('status');
+      const row = (id: string, orderNo: string, name: string, phone: string) => ({
+        id,
+        orderNo,
+        status,
+        shipTo: {
+          name,
+          phone,
+          area: 'Dhanmondi',
+          addressLine: '',
+          districtId: null,
+          thanaId: null,
+        },
+      });
+      return json({
+        items:
+          status === 'return_in_transit'
+            ? [
+                row(ORDER_ID, ORDER_NO, 'Nusrat Jahan', '+8801711000042'),
+                row(
+                  '33333333-3333-4333-8333-333333333335',
+                  'ELY-2611-00051',
+                  'Sadia Islam',
+                  '+8801811000051',
+                ),
+              ]
+            : [
+                row(
+                  '33333333-3333-4333-8333-333333333336',
+                  'ELY-2611-00130',
+                  'Tanvir Ahmed',
+                  '+8801911000130',
+                ),
+              ],
+        hasNext: false,
+      });
     }
     if (/^\/v1\/packing\/returns\/[^/]+\/receive$/.test(path)) {
       calls.received.push(request.postDataJSON());
@@ -804,7 +894,7 @@ test.describe('the return station', () => {
     await page.getByRole('option', { name: /Damaged shelf/ }).click();
     // A receipt short of what went out is said out loud before it can be booked.
     await expect(page.getByTestId('return-receive-button')).toBeDisabled();
-    await receipt.getByRole('checkbox', { name: /receive only what was scanned/ }).click();
+    await receipt.getByRole('checkbox', { name: /receive only what was counted/ }).click();
     await expect(page.getByTestId('return-receive-button')).toBeEnabled();
     await shoot(page, 'j-return-receipt');
     await page.getByTestId('return-receive-button').click();
@@ -820,6 +910,82 @@ test.describe('the return station', () => {
     await shoot(page, 'k-return-received');
   });
 
+  test('no label and no stickers: found in the list, opened and counted by hand', async ({
+    page,
+  }) => {
+    const model = makeModel('return', 1);
+    const calls = await stubApi(page, model);
+    await page.goto('/packaging?tab=returns');
+
+    const waiting = page.getByTestId('returns-waiting');
+    await expect(waiting).toContainText(ORDER_NO);
+    await expect(waiting).toContainText('Partly delivered');
+    await shoot(page, 'a-waiting-to-come-back', HAND_SHOTS);
+    await waiting
+      .getByRole('row', { name: new RegExp(ORDER_NO) })
+      .getByRole('button')
+      .click();
+
+    const byHand = page.getByTestId('return-by-hand');
+    await expect(byHand).toBeVisible();
+    // No bag open: nothing can be added yet.
+    await expect(page.getByRole('button', { name: /Add one piece by hand/ })).toHaveCount(0);
+    await byHand.getByRole('button', { name: 'Open bag without label' }).click();
+    await expect(page.getByTestId('pack-answer')).toContainText('opened without its label');
+
+    const shirt = page.getByRole('button', { name: /Add one piece by hand: Linen shirt/ });
+    await shirt.click();
+    await expect(page.getByTestId('return-progress')).toContainText('1 of 3');
+    await shirt.click();
+    await expect(page.getByTestId('return-progress')).toContainText('2 of 3');
+    // Both shirts are back: a third cannot be added.
+    await expect(shirt).toBeDisabled();
+    await page.getByRole('button', { name: /Add one piece by hand: Canvas cap/ }).click();
+    await expect(page.getByTestId('return-progress')).toContainText('3 of 3');
+    await expect(page.getByTestId('pack-log')).toContainText('by hand');
+    await expect(page.getByTestId('pack-log')).toContainText('Opened without label');
+    await shoot(page, 'b-counted-by-hand', HAND_SHOTS);
+
+    await byHand.getByRole('button', { name: 'Close bag' }).click();
+    const receipt = page.getByTestId('return-receive');
+    await expect(receipt).toBeVisible();
+    await receipt.getByRole('button', { name: /One more damaged: Canvas cap/ }).click();
+    await receipt.getByRole('combobox', { name: 'Why it came back' }).click();
+    await page.getByRole('option', { name: 'Buyer refused it' }).click();
+    await receipt.getByLabel('What happened').fill('Opened by the buyer, labels torn off.');
+    await receipt.getByRole('combobox', { name: 'Damaged shelf' }).click();
+    await page.getByRole('option', { name: /Damaged shelf/ }).click();
+    // Everything that went out is back, so nothing short needs saying.
+    await expect(receipt.getByRole('checkbox')).toHaveCount(0);
+    await expect(page.getByTestId('return-receive-button')).toBeEnabled();
+    await shoot(page, 'c-receipt-by-hand', HAND_SHOTS);
+    await page.getByTestId('return-receive-button').click();
+    await expect(page.getByTestId('return-received')).toBeVisible();
+    expect(calls.received[0]).toEqual({
+      damaged: [{ skuId: CAP.skuId, qty: 1 }],
+      returnReason: 'customer_refused',
+      reason: 'Opened by the buyer, labels torn off.',
+      damagedLocationId: 'loc-damaged',
+    });
+  });
+
+  test('partly delivered: count what came back, the rest the buyer kept', async ({ page }) => {
+    await stubApi(page, makeModel('return', 1, { partly: true }));
+    await page.goto(`/packaging?tab=returns&ret=${ORDER_ID}`);
+    await expect(page.getByTestId('return-partly-delivered')).toContainText('did not say which');
+    await expect(page.getByTestId('return-lines')).toContainText('Kept by buyer');
+    await scanCode(page, ORDER_NO);
+    await scanCode(page, SHIRT.code);
+    await expect(page.getByTestId('pack-answer')).toContainText('Linen shirt');
+    await expect(page.getByTestId('return-lines')).toContainText('Up to 2 can come back');
+    await shoot(page, 'd-partly-delivered', HAND_SHOTS);
+    await scanCode(page, ORDER_NO);
+    const receipt = page.getByTestId('return-receive');
+    await expect(receipt).toBeVisible();
+    // What the buyer kept is not short: no acknowledgement is asked.
+    await expect(receipt.getByRole('checkbox')).toHaveCount(0);
+  });
+
   test('reads right in the dark', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await stubApi(page, makeModel('return', 2));
@@ -828,5 +994,7 @@ test.describe('the return station', () => {
     await scanCode(page, SHIRT.code);
     await expect(page.getByTestId('pack-answer')).toContainText('Linen shirt');
     await shoot(page, 'l-return-dark');
+    await page.getByTestId('return-by-hand').scrollIntoViewIfNeeded();
+    await shoot(page, 'e-by-hand-dark', HAND_SHOTS);
   });
 });

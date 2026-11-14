@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { daysBefore, percentOfBps, quantity, receiptProblem, todayInDhaka } from './courier-ui.js';
+import { daysBefore, percentOfBps, todayInDhaka } from './courier-ui.js';
 import { courierEn, courierMessages } from './messages.js';
 
 /**
@@ -73,32 +73,5 @@ describe('courier screen helpers', () => {
     // 20:00 UTC on the 1st is 02:00 on the 2nd in Dhaka.
     expect(todayInDhaka(new Date('2026-03-01T20:00:00Z'))).toBe('2026-03-02');
     expect(daysBefore('2026-03-02', 29)).toBe('2026-02-01');
-  });
-
-  it('refuses an inspection that is empty, too large, or damaged with nowhere to go', () => {
-    const lines = [
-      { skuId: 'a', outstandingQty: 2 },
-      { skuId: 'b', outstandingQty: 1 },
-    ];
-    expect(receiptProblem(lines, {}, '')).toBe('nothing');
-    expect(receiptProblem(lines, { a: { sellableQty: 2, damagedQty: 1 } }, 'loc')).toBe('too_many');
-    expect(receiptProblem(lines, { b: { sellableQty: 0, damagedQty: 1 } }, '')).toBe(
-      'needs_damaged_location',
-    );
-    expect(
-      receiptProblem(
-        lines,
-        { a: { sellableQty: 2, damagedQty: 0 }, b: { sellableQty: 0, damagedQty: 1 } },
-        'loc',
-      ),
-    ).toBeNull();
-  });
-
-  it('reads a quantity field strictly', () => {
-    expect(quantity('3')).toBe(3);
-    expect(quantity(' 12 ')).toBe(12);
-    expect(quantity('-1')).toBe(0);
-    expect(quantity('1.5')).toBe(0);
-    expect(quantity('')).toBe(0);
   });
 });

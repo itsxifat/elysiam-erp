@@ -75,14 +75,14 @@ async function settle(): Promise<void> {
   }
 }
 
-async function render(): Promise<void> {
+async function render(order: OrderDetail = ORDER): Promise<void> {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   act(() => {
     root ??= createRoot(host);
     root.render(
       <LocaleProvider>
         <QueryClientProvider client={queryClient}>
-          <OrderActions order={ORDER} mayUpdate />
+          <OrderActions order={order} mayUpdate />
         </QueryClientProvider>
       </LocaleProvider>,
     );
@@ -171,5 +171,17 @@ describe('Confirm', () => {
     await pressConfirm();
     expect(document.querySelector('[data-testid="confirm-lots"]')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('not enough stock');
+  });
+});
+
+describe('Receive return (D-1027)', () => {
+  it('is no dialog here: it opens the return station, and only for who may open it', async () => {
+    await render({
+      ...ORDER,
+      transitions: [{ trigger: 'receive_return' }],
+    } as unknown as OrderDetail);
+    // Without the packing terminals' read there is no way to the station, so nothing is offered.
+    expect(host.textContent).not.toContain('Receive return');
+    expect(host.querySelector('button')).toBeNull();
   });
 });

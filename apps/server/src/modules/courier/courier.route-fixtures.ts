@@ -189,17 +189,6 @@ export const COURIER_ROUTE_FIXTURES: Readonly<Record<string, () => Call>> = {
       reason: 'The courier sync has not caught up.',
     },
   }),
-  'GET /v1/courier/parcels/:id/returnable': () => ({
-    url: `/v1/courier/parcels/${fixtures().consignmentId}/returnable`,
-  }),
-  'POST /v1/courier/parcels/:id/receive-return': () => ({
-    url: `/v1/courier/parcels/${fixtures().consignmentId}/receive-return`,
-    body: {
-      reason: 'Customer refused at the door.',
-      returnReason: 'customer_refused',
-      lines: [{ skuId: fixtures().skuId, sellableQty: 1, damagedQty: 0 }],
-    },
-  }),
 
   'GET /v1/courier/settlements': () => ({ url: '/v1/courier/settlements' }),
   'GET /v1/courier/settlements/:id': () => ({

@@ -66,8 +66,13 @@ export interface OrderBookingSnapshot {
 export interface ReturnableLine {
   readonly skuId: string;
   readonly skuCode: string;
-  /** Dispatched minus already returned: the most that can still come back. */
+  /** Still with the courier: dispatched less delivered and returned. What should come back. */
   readonly outstandingQty: number;
+  /**
+   * The most that may come back (D-1028): the outstanding pieces, and on a partly delivered order
+   * also the pieces counted as kept, since a courier's partial names no pieces.
+   */
+  readonly returnableQty: number;
   /** §8: the cost the dispatch movement recorded. Cost — see the note above. */
   readonly dispatchUnitCostPoisha: Poisha;
 }

@@ -26,3 +26,5 @@ export * from './ownership.js';
 export * from './buyers.js';
 // M50: what the rider collects when the buyer keeps part of a parcel, re-priced (D-924).
 export * from './return-reprice.js';
+// D-1028 to D-1030: what a returned parcel's receipt does to each item.
+export * from './return-split.js';

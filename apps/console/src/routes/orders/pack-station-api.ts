@@ -421,8 +421,13 @@ export interface ReturnLine {
   readonly barcode: string | null;
   readonly size: string;
   readonly color: string;
-  /** How many can still come back (what went out less what was delivered or returned). */
+  /** How many should come back: what is still with the courier. */
   readonly expected: number;
+  /**
+   * How many may come back (D-1028): more than `expected` on a partly delivered order, whose
+   * courier named no pieces, so what the buyer kept is known only when the parcel is opened.
+   */
+  readonly max: number;
   /** How many were scanned back. */
   readonly back: number;
   readonly state: PackLineState;
@@ -529,6 +534,25 @@ export function takeOutReturn(
   skuId: string,
 ): Promise<ReturnView> {
   return api.post(`/v1/packing/returns/${sessionId}/removals`, { scanId, skuId });
+}
+
+/** D-1027: open or close a bag by hand, for a parcel whose label is gone. */
+export function bagReturn(
+  sessionId: string,
+  input: { readonly scanId: string } & (
+    { readonly action: 'open'; readonly lot?: number } | { readonly action: 'close' }
+  ),
+): Promise<ReturnView> {
+  return api.post(`/v1/packing/returns/${sessionId}/bag`, input);
+}
+
+/** D-1027: one piece counted by hand, for a piece whose sticker is gone. */
+export function addReturnByHand(
+  sessionId: string,
+  scanId: string,
+  skuId: string,
+): Promise<ReturnView> {
+  return api.post(`/v1/packing/returns/${sessionId}/additions`, { scanId, skuId });
 }
 
 export function receiveReturnInspection(

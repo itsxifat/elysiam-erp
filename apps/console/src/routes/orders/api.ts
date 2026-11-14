@@ -3,7 +3,6 @@ import type { BuyerCandidateView } from '@elysium/contracts/customers';
 import { api } from '../../api.js';
 import { env } from '../../env.js';
 import { ackHeaders } from './owner-ack.js';
-import type { ReturnReason } from './returns-logic.js';
 
 /**
  * `/v1/orders`, `/v1/customers`, `/v1/delivery-zones`, `/v1/catalog/skus` and
@@ -337,15 +336,6 @@ export const deliverPartially = (
 
 export const startReturn = (id: string, reason?: string) =>
   api.post<OrderRow>(`/v1/orders/${id}/start-return`, reason === undefined ? {} : { reason });
-
-export const receiveReturn = (
-  id: string,
-  input: {
-    readonly reason: string;
-    readonly returnReason: ReturnReason;
-    readonly damaged?: boolean;
-  },
-) => api.post<OrderRow>(`/v1/orders/${id}/receive-return`, input);
 
 export interface BulkTransitionResult {
   readonly moved: number;

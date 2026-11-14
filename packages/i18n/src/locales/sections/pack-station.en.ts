@@ -249,7 +249,7 @@ const en = {
     'Open a parcel that came back on camera: its label starts the recording, every piece is checked against what went out, the label again stops it.',
   'rs.find.label': 'Returned parcel label',
   'rs.find.hint':
-    'Scan the label on the parcel that came back, or type the order number and press Enter.',
+    'Scan the label on the parcel that came back, or type the order number or the courier’s consignment ID and press Enter.',
   'rs.find.notFound': 'No returning order you can receive has this code:',
   'rs.order': 'Return of order',
   'rs.from': 'From',
@@ -280,12 +280,12 @@ const en = {
   'rs.lines.partial': 'Some back',
   'rs.receive.title': 'Receive into stock',
   'rs.receive.detail':
-    'Every piece scanned back goes to stock. Mark the damaged ones: they go to the damaged shelf.',
+    'Every piece scanned or added back goes to stock. Mark the damaged ones: they go to the damaged shelf.',
   'rs.receive.missing': 'Pieces that went out and did not come back',
   'rs.receive.missingNote':
-    'A parcel has one receipt, so what it leaves out cannot be booked in later. Scan the label to reopen a bag if anything is still inside.',
+    'A parcel has one receipt, so what it leaves out cannot be booked in later: it is booked as a claim on the courier. Reopen a bag if anything is still inside.',
   'rs.receive.unopened': 'Bags not opened',
-  'rs.receive.acknowledge': 'I checked: receive only what was scanned',
+  'rs.receive.acknowledge': 'I checked: receive only what was counted',
   'rs.receive.damaged': 'Damaged',
   'rs.receive.lessDamaged': 'One fewer damaged',
   'rs.receive.moreDamaged': 'One more damaged',
@@ -312,6 +312,38 @@ const en = {
   'rs.panel.received': 'Received',
   'rs.panel.pieces': 'Pieces back',
   'rs.panel.video': 'Return video',
+  // D-1027: a parcel whose labels and stickers were torn off, received by hand.
+  'rs.waiting.title': 'Waiting to come back',
+  'rs.waiting.detail':
+    'Label torn off? Find the parcel by its order number, the buyer’s name or phone. The consignment ID from the courier’s return list goes in the box above.',
+  'rs.waiting.search': 'Find a returning order',
+  'rs.waiting.none': 'No parcel is on its way back.',
+  'rs.waiting.noMatch': 'No returning order matches this search.',
+  'rs.waiting.open': 'Open',
+  'rs.waiting.returning': 'On its way back',
+  'rs.waiting.partly': 'Partly delivered',
+  'rs.waiting.colOrder': 'Order',
+  'rs.waiting.colBuyer': 'Buyer',
+  'rs.waiting.colStatus': 'Status',
+  'rs.hand.title': 'No label or stickers?',
+  'rs.hand.detail':
+    'Open the bag without its label, add each piece that comes out from the list, then close the bag. The recording runs as it would for a scan.',
+  'rs.hand.open': 'Open bag without label',
+  'rs.hand.openLot': 'Open bag',
+  'rs.hand.close': 'Close bag',
+  'rs.hand.add': 'Add by hand',
+  'rs.hand.addOne': 'Add one piece by hand',
+  'rs.hand.opened': 'Bag opened without its label. Add each piece that comes out.',
+  'rs.hand.closed': 'Bag closed. Mark anything damaged and receive the return.',
+  'rs.hand.addedOne': 'Added by hand',
+  'rs.log.byHand': 'by hand',
+  'rs.log.openedByHand': 'Opened without label',
+  'rs.lines.kept': 'Kept by buyer',
+  'rs.lines.upTo': 'Up to',
+  'rs.lines.upToDetail': 'can come back',
+  'rs.partial.title': 'Partly delivered',
+  'rs.partial.detail':
+    'The buyer kept part of this parcel, and the courier did not say which pieces. Count only what came back: those pieces come off what the buyer kept, go back to stock, and their sale is taken back in the books.',
 } as const;
 
 /** The keys of this section. */

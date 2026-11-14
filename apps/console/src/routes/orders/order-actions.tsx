@@ -3,17 +3,17 @@ import {
   Button,
   Checkbox,
   Dialog,
-  Select,
+  buttonVariants,
   controlClassName,
   poishaToTaka,
   takaToPoisha,
 } from '@elysium/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useId, useState, type ReactNode } from 'react';
 
 import { ApiError } from '../../api.js';
 import { setParcelStatus, type ParcelRow } from '../courier/api.js';
-import { ReceiveDialog } from '../courier/returns.js';
 import { orderPrints } from '../labels/api.js';
 import {
   cancelOrder,
@@ -22,7 +22,6 @@ import {
   deliverPartially,
   holdOrder,
   packOrder,
-  receiveReturn,
   releaseHold,
   shipOrder,
   startReturn,
@@ -34,7 +33,6 @@ import { useOrdersT, type OrdersMessageKey } from './messages.js';
 import { offeredActions } from './order-actions-logic.js';
 import { useOwnerGuard } from './owner-guard.js';
 import { liveParcelOf, useOrderParcels } from './parcel-panel.js';
-import { RETURN_REASONS, type ReturnReason } from './returns-logic.js';
 import { ProductImage } from '../../ui/product-image.js';
 
 /**
@@ -53,8 +51,8 @@ import { ProductImage } from '../../ui/product-image.js';
  * delivered and Partial delivery then go through the parcel's own status route, which writes
  * the parcel's collection beside the order's journals — the order routes do not, and the
  * server refuses them for an order with a live parcel. Start return moves the parcel's tracking
- * with the order, and Receive return opens the courier's per-line inspection for this parcel
- * (ledger audit of D-392, W2, and its re-audit's W-A).
+ * with the order (ledger audit of D-392, W2). Receive return opens the order at the return
+ * station, Packaging → Returns, the one place a return is received (D-1027).
  */
 
 const LABEL: Readonly<Record<OrderTrigger, OrdersMessageKey | null>> = {
@@ -92,9 +90,12 @@ const area =
 export function OrderActions({
   order,
   mayUpdate,
+  mayOpenReturns,
 }: {
   readonly order: OrderDetail;
   readonly mayUpdate: boolean;
+  /** D-1027: a return is received at Packaging → Returns, which needs `read PackingTerminal`. */
+  readonly mayOpenReturns?: boolean;
 }) {
   const t = useOrdersT();
   const queryClient = useQueryClient();
@@ -140,6 +141,20 @@ export function OrderActions({
         if (label === null) return null;
         const primary = trigger === 'confirm' || trigger === 'pack' || trigger === 'ship';
         const quiet = trigger === 'cancel' || trigger === 'hold';
+        if (trigger === 'receive_return') {
+          // D-1027: received at the return station only, on camera, piece by piece or by hand.
+          if (mayOpenReturns !== true) return null;
+          return (
+            <Link
+              key={trigger}
+              to="/packaging"
+              search={{ tab: 'returns', ret: order.id }}
+              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+            >
+              {t(label)}
+            </Link>
+          );
+        }
         return (
           <Button
             key={trigger}
@@ -178,16 +193,7 @@ export function OrderActions({
           }}
         />
       )}
-      {open?.trigger === 'receive_return' && parcel !== null ? (
-        <ReceiveDialog
-          parcel={parcel}
-          onClose={() => setOpen(null)}
-          onReceived={() => {
-            setOpen(null);
-            void queryClient.invalidateQueries({ queryKey: ['orders'] });
-          }}
-        />
-      ) : open === null ? null : (
+      {open === null ? null : (
         <ActionDialog
           order={order}
           trigger={open.trigger}
@@ -228,8 +234,6 @@ function ActionDialog({
   const [collected, setCollected] = useState(
     trigger === 'deliver_partially' ? '' : poishaToTaka(cod),
   );
-  const [returnReason, setReturnReason] = useState<ReturnReason | ''>('');
-  const [damaged, setDamaged] = useState(false);
   const [delivered, setDelivered] = useState<Record<string, string>>(() =>
     Object.fromEntries(order.lines.map((line) => [line.skuId, String(line.qty)])),
   );
@@ -334,14 +338,12 @@ function ActionDialog({
         }
         return () => startReturn(order.id, reason.trim().length >= 3 ? reason.trim() : undefined);
       case 'receive_return':
-        if (reason.trim().length < 3) return t('orders.action.reasonNeeded');
-        if (returnReason === '') return t('orders.action.returnReasonNeeded');
-        return () => receiveReturn(order.id, { reason: reason.trim(), returnReason, damaged });
       case 'confirm':
       case 'pack':
       case 'release_hold':
       case 'exchange':
-        // Immediate moves never open this dialog, and exchange has its own form.
+        // Immediate moves never open this dialog, exchange has its own form, and a return is
+        // received at the return station (D-1027).
         return t('orders.errorDetail');
     }
   }
@@ -483,23 +485,6 @@ function ActionDialog({
           </fieldset>
         ) : null}
 
-        {trigger === 'receive_return'
-          ? field(
-              'code',
-              t('orders.action.returnReason'),
-              <Select
-                id={`${id}-code`}
-                value={returnReason}
-                placeholder={t('orders.action.choose')}
-                onValueChange={(value) => setReturnReason(value as ReturnReason | '')}
-                options={RETURN_REASONS.map((code) => ({
-                  value: code,
-                  label: t(`orders.reason.${code}` as OrdersMessageKey),
-                }))}
-              />,
-            )
-          : null}
-
         {trigger === 'ship' || (trigger === 'deliver' && !differs)
           ? null
           : field(
@@ -514,19 +499,6 @@ function ActionDialog({
                 onChange={(event) => setReason(event.target.value)}
               />,
             )}
-
-        {trigger === 'receive_return' ? (
-          <label className="flex items-center gap-2 text-sm" htmlFor={`${id}-damaged`}>
-            <input
-              id={`${id}-damaged`}
-              type="checkbox"
-              checked={damaged}
-              className="size-4 rounded border-border focus-visible:ring-2 focus-visible:ring-ring"
-              onChange={(event) => setDamaged(event.target.checked)}
-            />
-            {t('orders.action.damaged')}
-          </label>
-        ) : null}
       </div>
       {problem === null ? null : (
         <p role="alert" className="mt-3 text-sm text-destructive">
@@ -554,7 +526,6 @@ function reasonLabel(trigger: OrderTrigger): OrdersMessageKey {
     case 'deliver_partially':
       return 'orders.action.differenceReason';
     case 'receive_return':
-      return 'orders.action.inspection';
     case 'start_return':
     case 'ship':
     case 'confirm':
@@ -592,10 +563,5 @@ const DIALOG_COPY: Partial<
     title: 'orders.action.startReturnTitle',
     detail: 'orders.action.startReturnDetail',
     submit: 'orders.action.startReturn',
-  },
-  receive_return: {
-    title: 'orders.action.receiveTitle',
-    detail: 'orders.action.receiveDetail',
-    submit: 'orders.action.receiveReturn',
   },
 };

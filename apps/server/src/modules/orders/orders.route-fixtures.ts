@@ -321,21 +321,6 @@ export const ORDERS_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call> 
     body: { reason: 'Buyer refused the parcel' },
   }),
 
-  'POST /v1/orders/:id/receive-return': async () => {
-    const orderId = await freshOrder('return_in_transit', {
-      lines: [dispatched(0)],
-      withCourier: true,
-    });
-    return {
-      url: `/v1/orders/${orderId}/receive-return`,
-      body: {
-        reason: 'Came back unopened',
-        returnReason: 'customer_refused',
-        locationId: state().location,
-      },
-    };
-  },
-
   'POST /v1/orders/:id/assign': async () => ({
     // M41 (D-712): a queued order routed to an agent, which only a supervisor may do; everyone
     // else admitted is refused by the rule, not by the guard.

@@ -461,7 +461,7 @@ describe('a person’s status and delivery go through the parcel (ledger audit W
 });
 
 describe('the ledger re-audit of D-392 (W-A, W-B, N-B)', () => {
-  it('receives a parcel the courier cancelled after pickup, on the parcel’s own route', async () => {
+  it('receives a parcel the courier cancelled after pickup, at the return station', async () => {
     const order = await orderAt('packed');
     const parcel = await bookedParcel(order.id, order.cod);
     await courierSays(parcel, 'collected');
@@ -469,18 +469,29 @@ describe('the ledger re-audit of D-392 (W-A, W-B, N-B)', () => {
     // §9: once shipped, a cancellation is a return; the tracking now reads `cancelled`.
     expect(await orderStatus(order.id)).toBe('return_in_transit');
 
+    // D-1027: the return station is the one way in, here by hand (no label on the parcel).
+    const opened = await admin.client.request('POST', '/v1/packing/returns', {
+      body: { orderId: order.id },
+    });
+    expect(opened.statusCode, opened.body).toBe(200);
+    const sessionId = (JSON.parse(opened.body) as { session: { id: string } }).session.id;
+    for (const body of [
+      { url: 'bag', body: { scanId: randomUUID(), action: 'open' } },
+      { url: 'additions', body: { scanId: randomUUID(), skuId } },
+    ]) {
+      const step = await admin.client.request(
+        'POST',
+        `/v1/packing/returns/${sessionId}/${body.url}`,
+        { body: body.body },
+      );
+      expect(step.statusCode, step.body).toBe(200);
+    }
     const received = await admin.client.request(
       'POST',
-      `/v1/courier/parcels/${parcel}/receive-return`,
-      {
-        body: {
-          reason: 'Came back unopened.',
-          returnReason: 'customer_refused',
-          lines: [{ skuId, sellableQty: 1, damagedQty: 0 }],
-        },
-      },
+      `/v1/packing/returns/${sessionId}/receive`,
+      { body: { reason: 'Came back unopened.', returnReason: 'customer_refused' } },
     );
-    expect(received.statusCode, received.body).toBe(201);
+    expect(received.statusCode, received.body).toBe(200);
     expect(await orderStatus(order.id)).toBe('returned');
     // Back on the shelf: nothing is left in transit for this order.
     expect((await netBySubtype(order.id)).get('goods_in_transit') ?? 0n).toBe(0n);

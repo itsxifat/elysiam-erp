@@ -545,11 +545,6 @@ export const OPERATIONS = {
     path: '/v1/courier/parcels/{id}',
     ability: 'read:Order',
   },
-  getV1CourierParcelsByIdReturnable: {
-    method: 'GET',
-    path: '/v1/courier/parcels/{id}/returnable',
-    ability: 'read:Order',
-  },
   getV1CourierProviders: {
     method: 'GET',
     path: '/v1/courier/providers',
@@ -1666,11 +1661,6 @@ export const OPERATIONS = {
     path: '/v1/courier/parcels/{id}/handover',
     ability: 'update:Order',
   },
-  postV1CourierParcelsByIdReceiveReturn: {
-    method: 'POST',
-    path: '/v1/courier/parcels/{id}/receive-return',
-    ability: 'update:Order',
-  },
   postV1CourierParcelsByIdStatus: {
     method: 'POST',
     path: '/v1/courier/parcels/{id}/status',
@@ -2101,11 +2091,6 @@ export const OPERATIONS = {
     path: '/v1/orders/{id}/partial-delivery',
     ability: 'update:Order',
   },
-  postV1OrdersByIdReceiveReturn: {
-    method: 'POST',
-    path: '/v1/orders/{id}/receive-return',
-    ability: 'update:Order',
-  },
   postV1OrdersByIdReleaseHold: {
     method: 'POST',
     path: '/v1/orders/{id}/release-hold',
@@ -2130,6 +2115,16 @@ export const OPERATIONS = {
   },
   postV1PackingLabels: { method: 'POST', path: '/v1/packing/labels', ability: 'read:Order' },
   postV1PackingReturns: { method: 'POST', path: '/v1/packing/returns', ability: 'update:Order' },
+  postV1PackingReturnsByIdAdditions: {
+    method: 'POST',
+    path: '/v1/packing/returns/{id}/additions',
+    ability: 'update:Order',
+  },
+  postV1PackingReturnsByIdBag: {
+    method: 'POST',
+    path: '/v1/packing/returns/{id}/bag',
+    ability: 'update:Order',
+  },
   postV1PackingReturnsByIdReceive: {
     method: 'POST',
     path: '/v1/packing/returns/{id}/receive',
@@ -3326,12 +3321,6 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.getV1CourierParcelsById, input, options),
-    /** GET /v1/courier/parcels/:id/returnable */
-    getV1CourierParcelsByIdReturnable: (
-      input: { readonly path: { readonly id: string } },
-      options?: RequestOptions,
-    ): Promise<unknown> =>
-      request(runtime, OPERATIONS.getV1CourierParcelsByIdReturnable, input, options),
     /** GET /v1/courier/providers */
     getV1CourierProviders: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1CourierProviders, undefined, options),
@@ -4616,12 +4605,6 @@ export function createApiClient(runtime: ApiRuntime) {
       options?: RequestOptions,
     ): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1CourierParcelsByIdHandover, input, options),
-    /** POST /v1/courier/parcels/:id/receive-return */
-    postV1CourierParcelsByIdReceiveReturn: (
-      input: { readonly path: { readonly id: string } },
-      options?: RequestOptions,
-    ): Promise<unknown> =>
-      request(runtime, OPERATIONS.postV1CourierParcelsByIdReceiveReturn, input, options),
     /** POST /v1/courier/parcels/:id/status */
     postV1CourierParcelsByIdStatus: (
       input: { readonly path: { readonly id: string } },
@@ -5088,12 +5071,6 @@ export function createApiClient(runtime: ApiRuntime) {
       options?: RequestOptions,
     ): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1OrdersByIdPartialDelivery, input, options),
-    /** POST /v1/orders/:id/receive-return */
-    postV1OrdersByIdReceiveReturn: (
-      input: { readonly path: { readonly id: string } },
-      options?: RequestOptions,
-    ): Promise<unknown> =>
-      request(runtime, OPERATIONS.postV1OrdersByIdReceiveReturn, input, options),
     /** POST /v1/orders/:id/release-hold */
     postV1OrdersByIdReleaseHold: (
       input: { readonly path: { readonly id: string } },
@@ -5126,6 +5103,17 @@ export function createApiClient(runtime: ApiRuntime) {
     /** POST /v1/packing/returns */
     postV1PackingReturns: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1PackingReturns, undefined, options),
+    /** POST /v1/packing/returns/:id/additions */
+    postV1PackingReturnsByIdAdditions: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1PackingReturnsByIdAdditions, input, options),
+    /** POST /v1/packing/returns/:id/bag */
+    postV1PackingReturnsByIdBag: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.postV1PackingReturnsByIdBag, input, options),
     /** POST /v1/packing/returns/:id/receive */
     postV1PackingReturnsByIdReceive: (
       input: { readonly path: { readonly id: string } },

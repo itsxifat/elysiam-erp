@@ -65,11 +65,6 @@ export function CourierNav() {
       label: t('courier.nav.settlements'),
       show: ability.can('read', 'CourierSettlement'),
     },
-    {
-      path: '/courier/returns',
-      label: t('courier.nav.returns'),
-      show: ability.can('read', 'Order'),
-    },
   ];
 
   return (

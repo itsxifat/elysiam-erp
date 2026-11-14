@@ -5,8 +5,14 @@ import {
   computePartialDelivery,
   dispatchValue,
   orderDeliveredDraft,
+  orderPartialReturnDraft,
   orderReturnDraft,
+  partialReturnAmounts,
   poisha,
+  returnableQty,
+  returnShortDraft,
+  splitReturn,
+  stillOutQty,
   transition,
   type AccountSubtype,
   type OrderEffect,
@@ -127,7 +133,8 @@ export interface ReturnOptions {
   readonly reason: string;
   readonly locationId?: string | undefined;
   /**
-   * The whole parcel is damaged, for the desk's own receive-return route.
+   * The whole parcel is damaged, for a caller with no inspection to report (the service-level
+   * tests; every person's receipt is the return station's inspection since D-1027).
    *
    * Kept for the caller that has no inspection to report — a box that came back soaked.
    * It cannot express the ordinary case, which is why `receipt` exists.
@@ -836,9 +843,17 @@ export class TransitionsService {
   ): Promise<void> {
     const occurredAt = options.occurredAt ?? new Date();
     const lines = await repo.orderLines(tx, context.orgId, order.id);
-    const outstanding = new Map(
-      lines.map((line) => [line.sku_id, line.qty - line.delivered_qty - line.returned_qty]),
-    );
+    // D-1028: a courier's partial names no pieces, so on a partly delivered order the pieces
+    // counted as kept may be in the parcel too.
+    const partly = order.status === 'partially_delivered';
+    const counts = lines.map((line) => ({
+      skuId: line.sku_id,
+      qty: line.qty,
+      deliveredQty: line.delivered_qty,
+      returnedQty: line.returned_qty,
+    }));
+    const outstanding = new Map(counts.map((line) => [line.skuId, stillOutQty(line)]));
+    const limits = new Map(counts.map((line) => [line.skuId, returnableQty(line, partly)]));
     const costs = new Map(
       lines.map((line) => [line.sku_id, poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0'))]),
     );
@@ -861,7 +876,15 @@ export class TransitionsService {
      * the control: a return that could write off in one step would be a way to make stock
      * disappear without one.
      */
-    const batches = await this.returnBatches(tx, context, order, options, outstanding, costs);
+    const batches = await this.returnBatches(
+      tx,
+      context,
+      order,
+      options,
+      outstanding,
+      limits,
+      costs,
+    );
     const usable = batches.filter((batch) => batch.lines.length > 0);
 
     if (usable.length === 0) {
@@ -871,8 +894,34 @@ export class TransitionsService {
       );
     }
 
-    let valuePoisha = 0n;
-    const returned = new Map<string, number>();
+    const back = new Map<string, number>();
+    for (const batch of usable) {
+      for (const line of batch.lines) {
+        back.set(line.skuId, (back.get(line.skuId) ?? 0) + line.qty);
+      }
+    }
+    // Each piece back is one still with the courier or one counted as kept, and each piece still
+    // with the courier that is not here is missing (D-1028 to D-1030).
+    let split: ReturnType<typeof splitReturn>;
+    try {
+      split = splitReturn({ lines: counts, partlyDelivered: partly, back });
+    } catch (error) {
+      throw new OrdersError(
+        'ORDER_LINES_INVALID',
+        error instanceof Error ? error.message : 'Those pieces do not fit this order.',
+      );
+    }
+    const valueOf = (pick: (entry: (typeof split)[number]) => number): bigint =>
+      BigInt(
+        dispatchValue(
+          split.map((entry) => ({
+            qty: pick(entry),
+            unitCostPoisha: costs.get(entry.skuId) ?? poisha(0n),
+          })),
+        ),
+      );
+
+    let receivedValue = 0n;
     for (const batch of usable) {
       const received = await this.inventory.receiveCustomerReturn(
         tx,
@@ -885,16 +934,24 @@ export class TransitionsService {
           memo: `Order ${order.order_no} return (${batch.condition})`,
         },
       );
-      valuePoisha += BigInt(received.valuePoisha);
-      for (const line of batch.lines) {
-        returned.set(line.skuId, (returned.get(line.skuId) ?? 0) + line.qty);
-      }
+      receivedValue += BigInt(received.valuePoisha);
+    }
+    // What the shelves took is what the journals below post, or 1300 and 1310 stop agreeing.
+    if (
+      receivedValue !==
+      valueOf((entry) => entry.fromTransit) + valueOf((entry) => entry.fromDelivered)
+    ) {
+      throw new OrdersError(
+        'ORDER_COST_MOVED',
+        'The returned pieces were valued differently from their dispatch; try again.',
+      );
     }
 
-    // §7's return journal is `Dr Inventory / Cr Goods in transit` at the dispatch value.
-    // Inventory records the movements and deliberately leaves the journal to whoever knows
-    // whether the parcel was refused, partly delivered or sent back — which is this module.
-    if (valuePoisha > 0n) {
+    // §7's return journal is `Dr Inventory / Cr Goods in transit` at the dispatch value, for the
+    // pieces that were still with the courier. Inventory records the movements and leaves the
+    // journal to whoever knows whether the parcel was refused, partly delivered or sent back.
+    const transitValue = valueOf((entry) => entry.fromTransit);
+    if (transitValue > 0n) {
       const accounts = await this.accounts(tx, context.orgId, ['inventory', 'goods_in_transit']);
       const journal = await this.ledger.post(
         tx,
@@ -904,7 +961,7 @@ export class TransitionsService {
           occurredAt,
           inventory: pick(accounts, 'inventory'),
           goodsInTransit: pick(accounts, 'goods_in_transit'),
-          valuePoisha: poisha(valuePoisha),
+          valuePoisha: poisha(transitValue),
           branchId: order.branch_id,
           memo: `Order ${order.order_no} return`,
         }),
@@ -912,24 +969,141 @@ export class TransitionsService {
       posted.journalId = journal.journalId;
     }
 
-    for (const line of lines) {
-      const back = returned.get(line.sku_id) ?? 0;
-      if (back === 0) continue;
+    // D-1028: pieces the delivery counted as kept came back; the delivery was worth less.
+    if (split.some((entry) => entry.fromDelivered > 0)) {
+      const journalId = await this.takeBackDelivered(tx, context, order, lines, split, {
+        occurredAt,
+        costPoisha: valueOf((entry) => entry.fromDelivered),
+      });
+      posted.journalId ??= journalId;
+    }
+
+    // D-1030: pieces still with the courier and not in the parcel are a claim on the courier. A
+    // receipt that has no inspection sends every outstanding piece back, so it has none missing.
+    const missingValue = valueOf((entry) => entry.missing);
+    if (options.ret?.receipt !== undefined && missingValue > 0n) {
+      const codeOf = new Map(lines.map((line) => [line.sku_id, line.sku_code]));
+      // Other receivables carries no party, so the claim's courier is named in its memo.
+      const courier =
+        order.courier_id === null
+          ? undefined
+          : (await repo.couriersByIds(tx, context.orgId, [order.courier_id]))[0];
+      const missing = split
+        .filter((entry) => entry.missing > 0)
+        .map((entry) => `${String(entry.missing)} × ${codeOf.get(entry.skuId) ?? entry.skuId}`)
+        .join(', ');
+      const accounts = await this.accounts(tx, context.orgId, [
+        'other_receivable',
+        'goods_in_transit',
+      ]);
+      const journal = await this.ledger.post(
+        tx,
+        { orgId: context.orgId, userId: context.userId },
+        returnShortDraft({
+          orderId: order.id,
+          occurredAt,
+          otherReceivable: pick(accounts, 'other_receivable'),
+          goodsInTransit: pick(accounts, 'goods_in_transit'),
+          valuePoisha: poisha(missingValue),
+          branchId: order.branch_id,
+          memo: `Order ${order.order_no}${courier === undefined ? '' : ` (${courier.name})`}: not in the returned parcel: ${missing}`.slice(
+            0,
+            500,
+          ),
+        }),
+      );
+      posted.journalId ??= journal.journalId;
+    }
+
+    for (const entry of split) {
+      const line = lines.find((candidate) => candidate.sku_id === entry.skuId);
+      const got = entry.fromTransit + entry.fromDelivered;
+      if (line === undefined || got === 0) continue;
       await repo.setLineFulfilment(tx, {
         orgId: context.orgId,
         orderId: order.id,
         skuId: line.sku_id,
-        returnedQty: line.returned_qty + back,
+        returnedQty: line.returned_qty + got,
+        ...(entry.fromDelivered > 0
+          ? { deliveredQty: line.delivered_qty - entry.fromDelivered }
+          : {}),
       });
     }
+  }
+
+  /**
+   * Pieces a partly delivered order counted as kept that came back (D-1028): the sale of them is
+   * taken back at the value the delivery journal gave it, the advance the smaller delivery no
+   * longer uses is owed to the buyer, the pieces' cost leaves COGS for the shelf, and the buyer's
+   * lifetime value falls by the same net value. The courier's collected figure is untouched.
+   * Returns the journal's id, or null when the pieces carried no price and no cost.
+   */
+  private async takeBackDelivered(
+    tx: Tx,
+    context: ActiveContext,
+    order: repo.OrderRow,
+    lines: readonly repo.OrderLineRow[],
+    split: ReturnType<typeof splitReturn>,
+    input: { readonly occurredAt: Date; readonly costPoisha: bigint },
+  ): Promise<string | null> {
+    const fromDelivered = new Map(split.map((entry) => [entry.skuId, entry.fromDelivered]));
+    const amounts = partialReturnAmounts({
+      lines: lines.map((line) => ({
+        qty: line.qty,
+        unitPricePoisha: poisha(BigInt(line.unit_price_poisha)),
+        lineDiscountPoisha: poisha(BigInt(line.discount_poisha)),
+        deliveredBefore: line.delivered_qty,
+        deliveredAfter: line.delivered_qty - (fromDelivered.get(line.sku_id) ?? 0),
+      })),
+      orderDiscountPoisha: poisha(this.orderLevelDiscount(order, lines)),
+      deliveryChargePoisha: poisha(BigInt(order.delivery_charge_poisha)),
+      advancePoisha: poisha(BigInt(order.advance_paid_poisha)),
+    });
+    const revenue = BigInt(amounts.netBeforePoisha) - BigInt(amounts.netAfterPoisha);
+    if (revenue !== 0n) {
+      await this.customers.applyStats(tx, context.orgId, order.customer_id, {
+        ltvPoisha: -revenue,
+      });
+    }
+    if (revenue === 0n && amounts.advanceReleasedPoisha === 0n && input.costPoisha === 0n) {
+      return null;
+    }
+    const accounts = await this.accounts(tx, context.orgId, [
+      'sales_revenue',
+      'sales_discounts',
+      'inventory',
+      'cogs',
+      ...(amounts.advanceReleasedPoisha > 0n ? (['other_payable'] as const) : []),
+    ]);
+    const journal = await this.ledger.post(
+      tx,
+      { orgId: context.orgId, userId: context.userId },
+      orderPartialReturnDraft({
+        orderId: order.id,
+        occurredAt: input.occurredAt,
+        salesRevenue: pick(accounts, 'sales_revenue'),
+        salesDiscounts: pick(accounts, 'sales_discounts'),
+        inventory: pick(accounts, 'inventory'),
+        cogs: pick(accounts, 'cogs'),
+        otherPayable:
+          amounts.advanceReleasedPoisha > 0n ? pick(accounts, 'other_payable') : undefined,
+        netBeforePoisha: amounts.netBeforePoisha,
+        netAfterPoisha: amounts.netAfterPoisha,
+        advanceReleasedPoisha: amounts.advanceReleasedPoisha,
+        costPoisha: poisha(input.costPoisha),
+        branchId: order.branch_id,
+        memo: `Order ${order.order_no}: pieces of a partial delivery came back`,
+      }),
+    );
+    return journal.journalId;
   }
 
   /**
    * The movements a return makes, grouped by the location they land in.
    *
    * Two shapes of caller, one set of batches. The courier module and the warehouse screen
-   * send `receipt` — an inspection, per SKU, split into sellable and damaged. The desk's own
-   * receive-return route has no inspection and sends every outstanding unit to one place,
+   * send `receipt` — an inspection, per SKU, split into sellable and damaged. A caller with no
+   * inspection (the service-level tests) sends every outstanding unit to one place,
    * optionally the damaged shelf. Both end up here so there is exactly one place that
    * decides how many units of what cost go where.
    */
@@ -939,6 +1113,8 @@ export class TransitionsService {
     order: repo.OrderRow,
     options: MoveOptions,
     outstanding: ReadonlyMap<string, number>,
+    /** The most of each SKU that may come back (D-1028); what is outstanding but on a partial. */
+    limits: ReadonlyMap<string, number>,
     costs: ReadonlyMap<string, Poisha>,
   ): Promise<
     readonly {
@@ -967,7 +1143,7 @@ export class TransitionsService {
     }
 
     for (const line of receipt.lines) {
-      const limit = outstanding.get(line.skuId);
+      const limit = limits.get(line.skuId);
       if (limit === undefined || line.sellableQty + line.damagedQty > limit) {
         /*
          * More back than went out, refused rather than clamped.
@@ -979,7 +1155,7 @@ export class TransitionsService {
          */
         throw new OrdersError(
           'ORDER_LINES_INVALID',
-          'More units came back for one SKU than are still outstanding on this order.',
+          'More units came back for one SKU than may come back on this order.',
         );
       }
     }
