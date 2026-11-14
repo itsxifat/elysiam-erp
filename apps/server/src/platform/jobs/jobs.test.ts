@@ -507,6 +507,39 @@ describe('a singleton key (D-207)', () => {
     expect(runtime.policyDrift()).toEqual([]);
   });
 
+  it('brings an existing queue’s retry settings into line with its definition (D-1026, W1)', async () => {
+    // `createQueue` leaves a queue that exists alone, so a release that changes a retry delay
+    // must update it, or the brands keep the old one (and pg-boss refuses `retryDelayMax`
+    // without `retryBackoff`, which only this path meets: a fresh database never does).
+    const readQueue = async () =>
+      withSystem(async (tx) =>
+        tx.execute<{
+          retry_delay: number;
+          retry_delay_max: number | null;
+          retry_backoff: boolean;
+        }>(sql`
+          select retry_delay, retry_delay_max, retry_backoff
+          from ${sql.raw(`${DEFAULT_JOBS_SCHEMA}.queue`)}
+          where name = ${KEYED_STANDARD.name}
+        `),
+      );
+    const later = await JobsRuntime.start({
+      role: 'worker',
+      connectionString: database.ownerUrl,
+      appRole: 'erp_app',
+      queues: [{ ...KEYED_STANDARD, retryDelaySeconds: 30, retryDelayMaxSeconds: 900 }],
+      logger: pino({ level: 'silent' }),
+    });
+    try {
+      const [row] = [...(await readQueue())];
+      expect(row?.retry_delay).toBe(30);
+      expect(row?.retry_delay_max).toBe(900);
+      expect(row?.retry_backoff).toBe(true);
+    } finally {
+      await later.stop();
+    }
+  });
+
   it('enforces nothing on a standard queue: both jobs are written', async () => {
     // Not a behaviour anybody wants — the reason `policy` exists. Kept as a test so the
     // day a pg-boss upgrade changes it, the comments that rely on it are found.

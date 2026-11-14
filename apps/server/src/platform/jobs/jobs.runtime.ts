@@ -356,14 +356,16 @@ export class JobsRuntime {
        * booking's 30 s first retry stayed 5 s on the brands). Brought into line here, on every boot;
        * the policy cannot be (below).
        */
+      // `retryBackoff` too: pg-boss refuses `retryDelayMax` without it, as `createQueue` sets it.
       const wanted = {
+        retryBackoff: true,
         retryLimit: definition.retryLimit ?? QUEUE_DEFAULTS.retryLimit,
         retryDelay: definition.retryDelaySeconds ?? QUEUE_DEFAULTS.retryDelaySeconds,
         retryDelayMax: definition.retryDelayMaxSeconds ?? QUEUE_DEFAULTS.retryDelayMaxSeconds,
         expireInSeconds: definition.expireInSeconds ?? QUEUE_DEFAULTS.expireInSeconds,
       };
       const current = (await this.boss.getQueue(definition.name)) as Partial<
-        Record<keyof typeof wanted, number | null>
+        Record<keyof typeof wanted, number | boolean | null>
       > | null;
       if (
         current !== null &&
