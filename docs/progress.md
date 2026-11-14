@@ -4741,4 +4741,8 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   compared test by test (stale D-927/D-928 fixtures), none new; `domain.test.ts`'s self-approval
   test fails on `main` too (stale since 7db191e8). Route matrix suite PASS. Screenshots in
   `docs/review/returns-by-hand/`, the station's in `docs/review/M51/`.
+- **Deployed 2026-11-14** to both brands (`deploy.sh … all 2c17afcb`, from the branch: `main` is
+  checked out in the m57 worktree and was not moved). No migration. API, worker and camera on
+  `erp-server:2c17afcb983d` on both; APIs healthy; the station's routes answer 401 signed out and the
+  removed courier route 404; no error logged since the start; erp.elysiam.bd and erp.beownz.com 200.
 - **New dependencies:** none.
