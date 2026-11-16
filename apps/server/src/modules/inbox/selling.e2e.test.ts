@@ -274,17 +274,8 @@ describe('placing the panel’s draft (M44b check 5, D-773)', () => {
     };
   };
 
-  it('refuses a typed price deeper than the agent’s ceiling, as the desk does', async () => {
-    const refused = await sales.client.request('POST', '/v1/orders', {
-      body: await bodyFor([{ skuId: skuL, qty: 1, unitPricePoisha: '100000' }]),
-    });
-    expect(refused.statusCode).toBeGreaterThanOrEqual(400);
-    expect(refused.statusCode).toBeLessThan(500);
-    expect(json<{ code: string }>(refused).code).toBe('ORDER_DISCOUNT_ABOVE_CEILING');
-  });
-
   it('comes out at the panel’s totals, pending, nothing reserved, once for a retried key; the verified advance lowers the COD', async () => {
-    // A typed price within the ceiling (160,000 → 150,000) and a list price.
+    // A typed price below the list (160,000 → 150,000) and a list price.
     const lines = [
       { skuId: skuL, qty: 2, unitPricePoisha: '150000' },
       { skuId: skuM, qty: 1, unitPricePoisha: '150000' },

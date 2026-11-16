@@ -165,8 +165,8 @@ export const ERROR_CODES = [
   'ORDER_LINES_INVALID',
   'ORDER_PHONE_INVALID',
   /**
-   * M30: the order is priced further below the catalogue than the caller's role may go
-   * (D-364). An org admin enters it, or the agent asks for less.
+   * M30: a short collection typed at the door is more than the caller's role may write off
+   * (D-365). An org admin records it. (The order desk's price ceiling, D-364, is gone: D-1033.)
    */
   'ORDER_DISCOUNT_ABOVE_CEILING',
   /** An order number, or an order's org, cannot change once written (0041). */

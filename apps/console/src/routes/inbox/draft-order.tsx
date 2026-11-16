@@ -81,8 +81,8 @@ export interface DraftOrderProps {
  * and price (each editable where it stands), the delivery name, phone and address, the delivery
  * charge (the zone's unless typed), a discount and a promo code as the order desk takes them, an
  * advance the customer says they paid, and the totals, moving on every key press. Place order
- * sends it through the order desk's own route (`POST /v1/orders`: its checks, its prices, its
- * discount ceiling), records the advance as a claim for accounts, and offers the summary to send.
+ * sends it through the order desk's own route (`POST /v1/orders`: its checks and its prices),
+ * records the advance as a claim for accounts, and offers the summary to send.
  * Ctrl+Enter places it from anywhere in the draft.
  */
 export function DraftOrder({ draft, update, conversation, me, picker }: DraftOrderProps) {

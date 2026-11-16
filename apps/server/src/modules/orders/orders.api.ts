@@ -933,7 +933,7 @@ export interface OrdersApi {
   /**
    * Change an order a server handed over and then changed (M35b: ncom.bd, D-556), through the
    * desk's own edit (`OrdersService.editIn`) in the caller's transaction: the same rules on
-   * what may still change, no person's scope and no agent's discount ceiling. Refuses with
+   * what may still change, and no person's scope. Refuses with
    * `ORDER_IMMUTABLE` once the order is past `on_hold`.
    */
   editOrder(tx: Tx, actor: OrdersActor, orderId: string, patch: UpdateOrderInput): Promise<void>;
@@ -1861,12 +1861,7 @@ export class OrdersApiService implements OrdersApi {
     input: CreateOrderInput,
     options: CreateOrderOptions = {},
   ): Promise<CreatedOrder> {
-    // System-authored prices (the intake, migrated history, the preview seed): the desk's
-    // discount ceiling is for people typing prices (D-364).
-    return this.orders.createIn(tx, workerContext(actor), NO_REQUEST, input, {
-      ...options,
-      systemPricing: true,
-    });
+    return this.orders.createIn(tx, workerContext(actor), NO_REQUEST, input, options);
   }
 
   async transition(
@@ -2696,8 +2691,8 @@ export class OrdersApiService implements OrdersApi {
     patch: UpdateOrderInput,
   ): Promise<void> {
     await mapOrderErrors(async () => {
-      // Defence in depth (M35b ledger audit, note 6): the system edit skips a person's scope and
-      // the discount ceiling, so it is for orders a server handed over, and nothing else.
+      // Defence in depth (M35b ledger audit, note 6): the system edit skips a person's scope, so
+      // it is for orders a server handed over, and nothing else.
       const row = await repo.orderById(tx, actor.orgId, orderId);
       if (row !== undefined && row.channel !== 'marketplace') {
         throw new OrdersError(

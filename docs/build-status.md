@@ -190,9 +190,10 @@ Nothing here blocks building; each one blocks going live.
    `decisions.md`.
 7. **The accountant**: review the chart of accounts, then sign the opening balances (M14a).
 8. **A staging server** for the deploy, backup and rollback drills (M14b and M30 part 2).
-9. **Two pricing calls:** is 20% the right most an agent may take off an order or write off at
-   the door (D-364, D-365), and should going over it wait for approval instead of being
-   refused? Also, should the login cookie be limited to the API's own address (M30 finding A4)?
+9. **Two pricing calls:** is 20% the right most an agent may write off at the door (D-365;
+   the order desk's own limit is gone, D-1033), and should going over it wait for approval
+   instead of being refused? Also, should the login cookie be limited to the API's own address
+   (M30 finding A4)?
 10. **Four rules set by default that you may want changed** (`decisions.md`):
     - adding someone who already works for another brand is the super admin's job (D-412);
     - a supplier bill that arrives late is entered with today's date (D-414);

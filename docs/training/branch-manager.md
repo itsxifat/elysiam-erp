@@ -100,8 +100,8 @@ apply: a reason, and at most 20% of the cash to collect.
 - In **Approvals** you decide stock write-offs, stock gains and closing differences for your
   branch, under the brand's threshold, that someone else raised. Larger ones go to an org
   admin.
-- Orders you take on the order desk follow the same 20% limit as sales agents
-  ([sales agent guide](sales-agent.md#your-discount-limit)).
+- On the order desk you give the discount you and the buyer agree, with no limit
+  ([sales agent guide](sales-agent.md#discounts)).
 
 ## If something goes wrong
 

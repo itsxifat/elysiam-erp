@@ -584,7 +584,7 @@ export function orderBody(
     },
     ...(zoneId === null ? {} : { deliveryZoneId: zoneId }),
     // Every line's price, always: the order charges exactly what the panel showed, even if the
-    // catalog moved since the item was picked (the discount ceiling still guards a lower one).
+    // catalog moved since the item was picked (a lower one is the agent's to type, D-1033).
     lines: draft.lines.map((line) => ({
       skuId: line.skuId,
       qty: line.qty,

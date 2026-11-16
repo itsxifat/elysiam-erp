@@ -38,24 +38,15 @@ the round button with your initials (see [Your account](README.md#your-account))
 If **Possible duplicate** appears, this number ordered the same item in the last 24 hours.
 Check with the buyer before you save. Press `?` on the desk to see every keyboard shortcut.
 
-## Your discount limit
+## Discounts
 
-You may price **each line, and the order as a whole, at most 20% below the catalogue**. A unit
-price you lower, a line discount and the **Discount (৳)** you type all count. A price above the
-catalogue on one line does not make room for a bigger discount on another. A promo code does
-not count toward the 20%.
+You may give the discount you and the buyer agree, on your own: lower a unit price, type a line
+discount, or type a **Discount (৳)** on the whole order. There is no limit and nobody has to
+approve it. Every order keeps the prices and discounts you saved, and your name on the change.
 
-When you edit an order an org admin priced more than 20% below the catalogue, you may take
-items or units off, but not change prices, swap items or make any line cheaper. If the order
-has a **Discount (৳)** on the whole order, lower it in step with the units you take off, or
-the save is refused.
-
-If an order needs more, the save is refused. Do not split the order or change prices to get
-round the limit. Ask an org admin: they may give a bigger discount.
-
-The same 20% applies at the door. If you mark an order delivered and the rider collected less
-than the cash to collect, say why in the difference reason. A shortfall of more than 20% is
-refused; an org admin records it.
+At the door it is different. If you mark an order delivered and the rider collected less than
+the cash to collect, say why in the difference reason. A shortfall of more than 20% of the cash
+to collect is refused; an org admin records it.
 
 ## Work the queue
 

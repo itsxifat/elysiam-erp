@@ -471,7 +471,7 @@ Each org configures its own thresholds. These actions go through approvals:
 
 **The permission is the rule (D-954).** Anyone whose role may decide a type decides it, within their scope, the person who raised it included; there is no "somebody else must" rule anywhere (approvals, advances, loans, staff loans, payout details, investor withdrawals, bonus rules, the till's review items). A trigger freezes a decided request's terms and decision and records the signed-in person as the decider.
 
-Separation of duties outside the approvals table (M30): an employee's payout details, linked login and leaving date are payroll's to change, not a branch manager's (D-363); a branch-scoped caller records no transfer charge (D-362); the order desk prices no line or order further below the catalogue than the caller's role ceiling (D-364); and a short collection a person types, at the desk or on a parcel, needs a reason and stays within a ceiling of its own (D-365).
+Separation of duties outside the approvals table (M30): an employee's payout details, linked login and leaving date are payroll's to change, not a branch manager's (D-363); a branch-scoped caller records no transfer charge (D-362); the order desk has no discount ceiling: whoever may work an order prices it (D-1033, replacing D-364); and a short collection a person types, at the desk or on a parcel, needs a reason and stays within a ceiling of its own (D-365).
 
 How thresholds behave (D-062, D-065, D-068):
 

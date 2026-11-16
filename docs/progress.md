@@ -4796,3 +4796,45 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   `preview:seed` stops at its first pack ("label not printed", since 347834ca enforced booked →
   labelled → packed), so `preview:local` cannot finish until the seed books and prints first.
 - **New dependencies:** none.
+
+## 2026-11-16 · Order desk: no discount ceiling (D-1033, replacing D-364)
+
+- **Asked:** the owner: "remove the rules for sales staff cannot add 20% or more discounts on any
+  order. let everyone give discount independently."
+- **Done:** whoever may create or edit an order prices it at any depth, up to free: a unit price
+  under the list, a line discount, the order discount, on create, on edit (no "only shrinks"
+  rule), on an exchange's replacement and on the inbox's draft order. Gone:
+  `ORDER_DISCOUNT_CEILING_BPS` and its functions, `OrdersService.assertDiscountCeiling` and
+  `createIn`'s `systemPricing` option. `packages/domain/src/orders/discount-ceiling.ts` is now
+  `short-collection.ts`, holding only the door's rule.
+- **Kept on purpose:** the door's short-collection ceiling (D-365: a reason, and at most 20% of
+  the cash on delivery for sales, branch_manager and warehouse, now its own literal table with
+  the same four values) and the till's ceilings (D-162). Training guides (sales agent, branch
+  manager, org admin), architecture §-line on separation of duties and build-status's open
+  question updated.
+- **Ledger audit** (ledger-auditor, on the diff): the removal itself is clean; the door's table and
+  callers are unchanged. It found two older defects that the 20% cap kept small and that a sales
+  agent can now reach at full size, both open, for the owner to decide:
+  - an exchange credits the buyer with each returned line's net but ignores the order-level
+    discount (`computeExchangeReturn`, `packages/domain/src/orders/totals.ts`), so a whole-order
+    discount comes back as store credit the buyer never paid;
+  - an order of ৳0 with a ৳0 delivery charge cannot be delivered: `orderDeliveredDraft` refuses a
+    delivery that earned nothing and no caller posts the cost-only journal its comment describes,
+    so the order stays shipped with its cost in goods in transit.
+    Also noted: per-order bonus tiers count ৳0 orders, and no report shows desk discounts by staff
+    (revenue is booked net of them).
+- **Tests:** domain `short-collection.test.ts` 3 (the door's allowance at the boundary, by role,
+  and the percent text). Server `orders.e2e.test.ts`: the M30 ceiling block replaced by three
+  D-1033 tests (a sales agent prices a line at half and at nothing; line and order discounts past
+  a fifth, with the COD checked; an edit deepening an admin's order), all passing on real
+  Postgres; the exchange in the short-collection test now expects a free replacement to be
+  accepted, but that test still stops earlier at "label not printed" (below), so that assertion
+  has not run. `inbox/selling.e2e.test.ts`: the refusal test removed, the rest pass.
+- **Gate:** format (outside `.claude/worktrees/`), lint, typecheck, build, check:bundle,
+  white-label, migrations, schema, routes, i18n and api-client pass. Full suite: 4,897 passed, 75
+  failed in 13 files, all the known "label not printed" / "label not booked" fixtures since
+  347834ca and the domain's self-approval check, plus `customer-card.e2e.test.ts`'s `afterAll`
+  timing out under load (passes alone). None new. Another session was editing this working tree
+  during the run.
+- **Not deployed.** No migration.
+- **New dependencies:** none.

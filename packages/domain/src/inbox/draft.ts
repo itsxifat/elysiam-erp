@@ -5,10 +5,10 @@ import { add, mulQty, poisha, sub, sum, ZERO, type Poisha } from '../money/index
  * money functions, so the panel's totals move on every key press without a round trip.
  *
  * A **preview**. The order's own transaction prices the lines from the catalog and computes the
- * totals with `computeOrderTotals` (the discount ceiling, the promo code and the zone's charge
- * included); the saved order's figures replace these the moment it exists. The advance is a
- * claim recorded after the order (M17, D-230): it lowers what is collected only once accounts
- * verifies it, so the preview shows it apart, as "to collect once the advance is verified".
+ * totals with `computeOrderTotals` (the promo code and the zone's charge included); the saved
+ * order's figures replace these the moment it exists. The advance is a claim recorded after the
+ * order (M17, D-230): it lowers what is collected only once accounts verifies it, so the preview
+ * shows it apart, as "to collect once the advance is verified".
  */
 
 export interface DraftLineMoney {

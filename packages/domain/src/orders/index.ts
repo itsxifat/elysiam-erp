@@ -18,8 +18,8 @@ export * from './numbering.js';
 // M17: advances that accounts verified, and why parcels come back (D-230 to D-234).
 export * from './advances.js';
 export * from './returns.js';
-// M30: how far below the catalogue an agent may price an order (D-364).
-export * from './discount-ceiling.js';
+// M30: how much cash a person may write off at the door (D-365; the desk has no ceiling, D-1033).
+export * from './short-collection.js';
 // M41: who handles an order, its verification calls and its stage at the hub (D-710 to D-719).
 export * from './ownership.js';
 // M48: a buyer's numbers, the people one number names, and orders for someone else (D-870 to D-889).

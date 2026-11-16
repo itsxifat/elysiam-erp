@@ -144,10 +144,10 @@ Only super admins see these buttons on **Staff**; everyone sees a pending vote's
 
 ## Discounts
 
-Sales agents and branch managers may price an order at most 20% below the catalogue. You may
-go further. When an agent asks, take the order yourself on the order desk. At the till, a
-sale above the seller's limit waits in **Branches** → **Held for review** for you to
-**Post** or **Void**.
+Anyone who may take or edit an order gives the discount they and the buyer agree, with no
+limit and no approval. Each order keeps its prices and discounts and who saved them. At the
+till, a sale above the seller's limit still waits in **Branches** → **Held for review** for you
+to **Post** or **Void**.
 
 ## Deleting and archiving
 
