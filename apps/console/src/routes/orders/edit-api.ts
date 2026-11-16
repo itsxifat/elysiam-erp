@@ -88,6 +88,23 @@ export interface AppliedOffer {
   readonly deliveryDiscountPoisha: string;
 }
 
+/** A flash price a line could have (D-1036). */
+export interface FlashRow {
+  readonly skuId: string;
+  readonly skuCode: string;
+  readonly flashSaleItemId: string;
+  readonly title: string;
+  readonly salePricePoisha: string;
+  readonly shelfPricePoisha: string;
+  /** Units left at this price; null when the sale offers all its stock. */
+  readonly unitsLeft: number | null;
+  /** It covers the line's whole quantity. */
+  readonly covers: boolean;
+  readonly endsAt: string | null;
+  /** The line is priced at it now. */
+  readonly applied: boolean;
+}
+
 interface QuoteBase {
   readonly offers: readonly OfferRow[];
   readonly applied: readonly AppliedOffer[];
@@ -97,6 +114,7 @@ interface QuoteBase {
 
 export interface EditQuote extends QuoteBase {
   readonly mode: 'edit';
+  readonly flash: readonly FlashRow[];
   readonly totals: {
     readonly itemsPoisha: string;
     readonly discountPoisha: string;
@@ -123,7 +141,32 @@ export interface EditLine {
   readonly qty: number;
   readonly unitPricePoisha?: string;
   readonly discountPoisha?: string;
+  /** D-1036: priced at its flash sale by the server. */
+  readonly flashSale?: true;
 }
+
+/** D-1036: the desk's offers for a basket that is not an order yet. */
+export interface DeskQuote {
+  readonly offers: readonly OfferRow[];
+  readonly flash: readonly FlashRow[];
+  readonly applied: readonly AppliedOffer[];
+  readonly lines: readonly { readonly skuId: string; readonly unitPricePoisha: string }[];
+  readonly totals: {
+    readonly itemsPoisha: string;
+    readonly discountPoisha: string;
+    readonly deliveryChargePoisha: string;
+    readonly codAmountPoisha: string;
+  };
+}
+
+export const quoteDesk = (body: {
+  readonly channel: string;
+  readonly customerId?: string;
+  readonly lines: readonly EditLine[];
+  readonly discountPoisha?: string;
+  readonly deliveryChargePoisha: string;
+  readonly discountIds: readonly string[];
+}) => api.post<DeskQuote>('/v1/orders/quote', body);
 
 export const quoteEdit = (
   orderId: string,

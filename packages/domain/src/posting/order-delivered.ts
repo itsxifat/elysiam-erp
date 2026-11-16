@@ -112,19 +112,18 @@ export function orderDeliveredDraft(input: OrderDeliveredInput): JournalDraft {
   }
 
   const earned = add(input.netItemsPoisha, input.deliveryChargePoisha);
-  if (earned <= 0n) {
-    /*
-     * A delivery worth nothing.
-     *
-     * Real — a free replacement, a warranty swap — but there is no revenue journal for
-     * it: §7's balance trigger needs two positive sides, and a journal of zero cannot
-     * exist. The cost side still has to post, so the caller handles that case by
-     * posting the return-style cost journal alone. Refusing here with a code lets it
-     * decide deliberately rather than catch a generic failure.
-     */
+  /*
+   * A delivery worth nothing (D-1033): a gift, a free replacement, both items and delivery at
+   * nothing. It has no revenue lines, but the units still left at their cost, so the journal
+   * is the cost pair alone (and whatever the rider collected regardless, as an over-collection
+   * to Sales discounts). It used to be refused, and the order stayed shipped with its cost in
+   * goods in transit for good. Only a delivery with nothing at all to say has no journal:
+   * `deliveryPostsNothing` tells the caller to skip it.
+   */
+  if (deliveryPostsNothing(input)) {
     throw new LedgerError(
       'POSTING_INPUT_INVALID',
-      'This delivery earned nothing, so there is no revenue journal to post.',
+      'This delivery earned, collected and cost nothing, so there is no journal to post.',
     );
   }
 
@@ -289,6 +288,30 @@ export function orderDeliveredDraft(input: OrderDeliveredInput): JournalDraft {
     reversesJournalId: null,
     lines,
   };
+}
+
+/**
+ * Whether a delivery has no journal at all: nothing earned, collected, applied or carried at a
+ * cost. A free order of units carried at no cost; its caller records the delivery and posts
+ * nothing.
+ */
+export function deliveryPostsNothing(
+  input: Pick<
+    OrderDeliveredInput,
+    | 'netItemsPoisha'
+    | 'deliveryChargePoisha'
+    | 'advanceAppliedPoisha'
+    | 'collectedPoisha'
+    | 'costPoisha'
+  >,
+): boolean {
+  return (
+    input.netItemsPoisha <= 0n &&
+    input.deliveryChargePoisha <= 0n &&
+    input.advanceAppliedPoisha <= 0n &&
+    input.collectedPoisha <= 0n &&
+    input.costPoisha <= 0n
+  );
 }
 
 /** Σ qty × dispatch cost, for a caller holding dispatch movements. */

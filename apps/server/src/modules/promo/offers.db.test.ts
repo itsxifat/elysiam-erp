@@ -1174,3 +1174,146 @@ describe('the website’s discounts, through the one engine (D-540, D-541)', () 
     }
   });
 });
+
+/*
+ * D-1036: the desk tells the agent which offers and flash prices a basket qualifies for, and
+ * the order takes the ones chosen, through the one engine and the flash claim the website uses.
+ */
+describe('the desk’s offers and flash prices (D-1036)', () => {
+  it('lists what the basket qualifies for, and the order takes what was chosen', async () => {
+    const [onSale, plain] = (await seedProductWithSkus(ORG_A, 'deskoffers', 2)).skus;
+    if (onSale === undefined || plain === undefined) throw new Error('no seeded SKUs');
+    const sale = await marketing.client.request('POST', '/v1/promo/flash-sales', {
+      body: {
+        title: 'Desk Flash',
+        enabled: true,
+        items: [{ skuId: onSale.id, salePricePoisha: '120000', unitLimit: 2 }],
+      },
+    });
+    expect(sale.statusCode, sale.body).toBe(201);
+    const discount = await marketing.client.request('POST', '/v1/promo/codes', {
+      body: {
+        method: 'automatic',
+        title: 'Desk ten',
+        kind: 'percent',
+        valueBps: 1_000,
+        allowStacking: true,
+      },
+    });
+    expect(discount.statusCode, discount.body).toBe(201);
+    const discountId = (JSON.parse(discount.body) as { id: string }).id;
+    const sales = await harness.asRole('sales', ORG_A);
+
+    const quoted = await sales.client.request('POST', '/v1/orders/quote', {
+      body: {
+        channel: 'phone',
+        lines: [
+          { skuId: onSale.id, qty: 1 },
+          { skuId: plain.id, qty: 1 },
+        ],
+        deliveryChargePoisha: '6000',
+      },
+    });
+    expect(quoted.statusCode, quoted.body).toBe(200);
+    const answer = JSON.parse(quoted.body) as {
+      offers: { discountId: string; qualifies: boolean; discountPoisha: string }[];
+      flash: Record<string, unknown>[];
+      totals: { codAmountPoisha: string };
+    };
+    // The flash price the first line could have, and the automatic discount, with what it gives.
+    expect(answer.flash).toEqual([
+      expect.objectContaining({
+        skuId: onSale.id,
+        title: 'Desk Flash',
+        salePricePoisha: '120000',
+        shelfPricePoisha: '150000',
+        unitsLeft: 2,
+        covers: true,
+        applied: false,
+      }),
+    ]);
+    expect(answer.offers.find((offer) => offer.discountId === discountId)).toMatchObject({
+      qualifies: true,
+      discountPoisha: '30000',
+    });
+    // Nothing chosen yet: the shelf prices and the delivery charge.
+    expect(answer.totals.codAmountPoisha).toBe('306000');
+
+    // Both chosen: ৳1,200 + ৳1,500 = ৳2,700, ten per cent off is ৳2,430, plus ৳60 delivery.
+    const lines = [
+      { skuId: onSale.id, qty: 1, flashSale: true },
+      { skuId: plain.id, qty: 1 },
+    ];
+    const chosenQuote = await sales.client.request('POST', '/v1/orders/quote', {
+      body: { channel: 'phone', lines, deliveryChargePoisha: '6000', discountIds: [discountId] },
+    });
+    expect(JSON.parse(chosenQuote.body)).toMatchObject({
+      totals: { codAmountPoisha: '249000' },
+      flash: [expect.objectContaining({ applied: true })],
+    });
+    const placed = await sales.client.request('POST', '/v1/orders', {
+      body: {
+        channel: 'phone',
+        customer: {
+          phone: '+8801711000361',
+          name: 'Desk Offer Buyer',
+          address: { districtId: 47, thanaId: 365, addressLine: 'House 3, Road 3, Savar' },
+        },
+        deliveryChargePoisha: '6000',
+        discountIds: [discountId],
+        lines,
+        assignedTo: sales.userId,
+      },
+    });
+    expect(placed.statusCode, placed.body).toBe(201);
+    const order = JSON.parse(placed.body) as { id: string; codAmountPoisha: string };
+    expect(order.codAmountPoisha).toBe('249000');
+
+    // The flash unit was taken for the order's line, and the discount's use recorded.
+    const taken = await withSystem(
+      async (tx) => {
+        const [row] = await tx.execute<{ sold: number; claims: number; uses: number }>(sql`
+        select
+          (select units_sold from promo.flash_sale_items
+            where org_id = ${ORG_A} and sku_id = ${onSale.id}) as sold,
+          (select count(*)::int from promo.flash_claims
+            where org_id = ${ORG_A} and order_id = ${order.id}) as claims,
+          (select count(*)::int from promo.redemptions
+            where org_id = ${ORG_A} and order_id = ${order.id} and code_id = ${discountId}) as uses
+      `);
+        return row;
+      },
+      { orgId: ORG_A },
+    );
+    expect(taken).toEqual({ sold: 1, claims: 1, uses: 1 });
+
+    // Two more at the flash price, with one left: refused rather than charged the shelf price.
+    const over = await sales.client.request('POST', '/v1/orders', {
+      body: {
+        channel: 'phone',
+        customer: {
+          phone: '+8801711000362',
+          name: 'Second Buyer',
+          address: { districtId: 47, thanaId: 365, addressLine: 'House 4, Road 4, Savar' },
+        },
+        deliveryChargePoisha: '6000',
+        lines: [{ skuId: onSale.id, qty: 2, flashSale: true }],
+        assignedTo: sales.userId,
+      },
+    });
+    expect(over.statusCode, over.body).toBe(409);
+    expect(JSON.parse(over.body)).toMatchObject({ code: 'FLASH_SALE_UNAVAILABLE' });
+
+    // A typed code and chosen offers together are refused at the edge.
+    const both = await sales.client.request('POST', '/v1/orders', {
+      body: {
+        channel: 'phone',
+        customer: { phone: '+8801711000363', name: 'Third Buyer' },
+        promoCode: 'ANYCODE',
+        discountIds: [discountId],
+        lines: [{ skuId: plain.id, qty: 1 }],
+      },
+    });
+    expect(both.statusCode).toBe(400);
+  });
+});

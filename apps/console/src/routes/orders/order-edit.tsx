@@ -23,6 +23,7 @@ import '../../i18n/workflow.js';
 import { useStaffNames } from '../../staff-names.js';
 import { getOrder, type OrderDetail } from './api.js';
 import { productsOfSkus, quoteEdit, replaceOrder, saveEdit } from './edit-api.js';
+import { FlashPanel, OffersNotice, unappliedCount } from './flash-panel.js';
 import { OffersPanel } from './offers-panel.js';
 import {
   addRow,
@@ -253,6 +254,9 @@ function Editor({ order }: { readonly order: OrderDetail }) {
 
   const onOrder = useMemo(() => new Set(rows.map((row) => row.skuId)), [rows]);
   const totals = quote.data?.totals;
+  // D-1036: the flash prices the lines could have, from the server's quote.
+  const flashRows = quote.data?.flash ?? [];
+  const flashOf = (skuId: string) => flashRows.find((entry) => entry.skuId === skuId);
 
   return (
     <div className="space-y-5">
@@ -312,7 +316,15 @@ function Editor({ order }: { readonly order: OrderDetail }) {
                           </span>
                         </td>
                         <td className="text-right">
-                          <Money poisha={row.unitPricePoisha} locale={locale} />
+                          {/* D-1036: a flash line shows the sale's price, as the server charges. */}
+                          <Money
+                            poisha={
+                              row.flashSale === true
+                                ? (flashOf(row.skuId)?.salePricePoisha ?? row.unitPricePoisha)
+                                : row.unitPricePoisha
+                            }
+                            locale={locale}
+                          />
                         </td>
                         <td className="text-right">
                           <span className="inline-flex items-center gap-1">
@@ -412,6 +424,17 @@ function Editor({ order }: { readonly order: OrderDetail }) {
         </div>
 
         <aside className="space-y-4">
+          <OffersNotice
+            count={unappliedCount({ offers: quote.data?.offers ?? [], flash: flashRows, selected })}
+          />
+          <FlashPanel
+            rows={flashRows}
+            onToggle={(skuId, use) =>
+              setRows((current) =>
+                current.map((row) => (row.skuId === skuId ? { ...row, flashSale: use } : row)),
+              )
+            }
+          />
           <OffersPanel
             offers={quote.data?.offers}
             applied={quote.data?.applied ?? []}

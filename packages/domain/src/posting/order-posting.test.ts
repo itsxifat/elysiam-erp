@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { validateJournalDraft, type JournalDraft } from '../ledger/index.js';
 import { poisha } from '../money/index.js';
 import { customerAdvanceDraft } from './customer-advance.js';
-import { dispatchValue, orderDeliveredDraft } from './order-delivered.js';
+import { deliveryPostsNothing, dispatchValue, orderDeliveredDraft } from './order-delivered.js';
 import { orderExchangeDraft } from './order-exchange.js';
 import { orderReturnDraft } from './order-return.js';
 import type { PostingAccount } from './supply-received.js';
@@ -204,6 +204,39 @@ describe('orderDeliveredDraft (§7, D-003)', () => {
     expect(net(draft, accountIdFor('sales_discounts'))).toBe(0n);
   });
 
+  it('posts a free delivery as its cost alone, and nothing for nothing (D-1033)', () => {
+    const free = {
+      orderId: ORDER_ID,
+      occurredAt: AT,
+      partial: false,
+      ...ACCOUNTS,
+      courierId: COURIER_ID,
+      netItemsPoisha: poisha(0),
+      deliveryChargePoisha: poisha(0),
+      advanceAppliedPoisha: poisha(0),
+      collectedPoisha: poisha(0),
+      costPoisha: poisha(70_000),
+      branchId: null,
+      memo: null,
+    };
+    const draft = orderDeliveredDraft(free);
+    validateJournalDraft(draft);
+    expect(draft.lines).toHaveLength(2);
+    expect(net(draft, accountIdFor('cogs'))).toBe(70_000n);
+    expect(net(draft, accountIdFor('goods_in_transit'))).toBe(-70_000n);
+    expect(net(draft, accountIdFor('sales_revenue'))).toBe(0n);
+
+    // The rider brought ৳60 back anyway: the over-collection goes to Sales discounts.
+    const over = orderDeliveredDraft({ ...free, collectedPoisha: poisha(6_000) });
+    validateJournalDraft(over);
+    expect(net(over, accountIdFor('sales_discounts'))).toBe(-6_000n);
+
+    // Units carried at nothing: there is no journal, and the caller skips it.
+    expect(deliveryPostsNothing({ ...free, costPoisha: poisha(0) })).toBe(true);
+    expect(deliveryPostsNothing(free)).toBe(false);
+    expect(() => orderDeliveredDraft({ ...free, costPoisha: poisha(0) })).toThrowError(/nothing/);
+  });
+
   it('refuses a difference with no Sales discounts account, rather than hiding it', () => {
     expect(() =>
       orderDeliveredDraft({
@@ -242,9 +275,8 @@ describe('orderDeliveredDraft (§7, D-003)', () => {
         fc.integer({ min: 0, max: 50_000_000 }),
         fc.boolean(),
         (netItems, delivery, advance, collected, cost, partial) => {
-          // `earned <= 0` is refused by design and has its own test: a delivery worth
-          // nothing has no revenue journal, and the caller posts the cost side alone.
-          if (netItems + delivery === 0) return;
+          // Nothing at all to post has no journal, and its own test.
+          if (netItems + delivery + advance + collected + cost === 0) return;
           const draft = orderDeliveredDraft({
             orderId: ORDER_ID,
             occurredAt: AT,

@@ -483,6 +483,15 @@ export const ORDERS_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call> 
     },
   }),
 
+  'POST /v1/orders/quote': () => ({
+    url: '/v1/orders/quote',
+    body: {
+      channel: 'phone',
+      lines: [{ skuId: sku(0).id, qty: 1 }],
+      deliveryChargePoisha: '6000',
+    },
+  }),
+
   'POST /v1/orders/:id/replace': async () => ({
     // Packed and still holding its units: the cancel releases them for the replacement.
     url: `/v1/orders/${await freshOrder('packed', { reserve: true })}/replace`,

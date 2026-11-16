@@ -1,11 +1,13 @@
 import type { Tx } from '@elysium/db';
 import type { Poisha } from '@elysium/domain';
+import type { FlashOffer } from '@elysium/domain/promo';
 
 import type { ActiveContext } from '../../../platform/http/context.js';
 import type {
   AppliedDiscountView,
   AppliedOnOrder,
   DiscountQuote,
+  FlashClaimLine,
   OfferView,
   OffersInput,
 } from '../../promo/promo.api.js';
@@ -76,6 +78,27 @@ export interface PromoPort {
     orderId: string,
     returned?: readonly { readonly orderLineId: string; readonly qty: number }[],
   ): Promise<number>;
+
+  /**
+   * The switched-on flash offers on these SKUs that have not ended (D-542), for the desk's and
+   * the editor's flash prices (D-1036). Which one prices a line is `planFlashLines`.
+   */
+  liveFlashOffers(
+    tx: Tx,
+    orgId: string,
+    skuIds: readonly string[],
+    now: Date,
+  ): Promise<readonly FlashOffer[]>;
+
+  /**
+   * Take the flash units the order's lines were priced with, all or nothing, after the lines
+   * exist (D-542). Refuses with `FLASH_SALE_UNAVAILABLE` when the units ran out since.
+   */
+  claimFlashUnits(
+    tx: Tx,
+    orgId: string,
+    input: { readonly orderId: string; readonly lines: readonly FlashClaimLine[] },
+  ): Promise<{ readonly claimIds: readonly string[] }>;
 
   /** Discounts applied and flash claims held on this order (M35a): an edit keeps its price. */
   holdsOnOrder(

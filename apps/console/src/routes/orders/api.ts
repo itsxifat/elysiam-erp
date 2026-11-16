@@ -245,6 +245,8 @@ export interface CreateOrderBody {
     readonly qty: number;
     /** M44b: a price the agent typed in the inbox's draft; left out, the list price. */
     readonly unitPricePoisha?: string;
+    /** D-1036: priced at its flash sale by the server. */
+    readonly flashSale?: true;
   }[];
   /** D-953: the delivery zone picked on the form; its charge applies unless one is typed. */
   readonly deliveryZoneId?: string;
@@ -252,6 +254,8 @@ export interface CreateOrderBody {
   readonly discountPoisha?: string;
   /** The word the buyer gave. Never an id or an amount: the server prices it (D-204). */
   readonly promoCode?: string;
+  /** D-1036: the offers chosen from the desk's panel; never with `promoCode`. */
+  readonly discountIds?: readonly string[];
   readonly notes?: string;
   readonly assignedTo?: string;
   /** §9's source block; the desk sends the inbox conversation an order came from (M42). */

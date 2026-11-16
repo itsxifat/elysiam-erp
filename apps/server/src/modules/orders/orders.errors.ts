@@ -57,6 +57,8 @@ const STATUS: Readonly<Partial<Record<ErrorCode, number>>> = {
   ADVANCE_SELF_VERIFY: 403,
   // M30 (D-365): about who is asking, not the body. An org admin may record the same shortfall.
   ORDER_DISCOUNT_ABOVE_CEILING: 403,
+  // D-1036: a line asked for a flash price that is no longer there; take the shelf price.
+  FLASH_SALE_UNAVAILABLE: 409,
   // M41 (D-710 to D-718). Somebody else has the order: send it again acknowledging them.
   ORDER_HANDLED_BY_OTHER: 409,
   // About who is asking: the owner or a supervisor moves an order on.

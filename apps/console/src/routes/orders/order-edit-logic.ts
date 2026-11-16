@@ -21,6 +21,8 @@ export interface EditRow {
   readonly originalQty: number | null;
   /** Units in hand where the order ships from, when known. */
   readonly available: number | null;
+  /** D-1036: priced at its flash sale; the server sets the price. */
+  readonly flashSale?: boolean;
 }
 
 /**
@@ -72,6 +74,8 @@ export function startingTerms(order: {
  */
 export function editLines(rows: readonly EditRow[]): EditLine[] {
   return rows.map((row) => {
+    // D-1036: the server prices a flash line at its sale; no typed price goes with it.
+    if (row.flashSale === true) return { skuId: row.skuId, qty: row.qty, flashSale: true };
     if (row.originalQty === null) return { skuId: row.skuId, qty: row.qty };
     const discount = BigInt(row.lineDiscountPoisha);
     // Fewer units keep their share of the line's discount, split by the money module.

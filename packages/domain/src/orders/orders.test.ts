@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { withinPostingWindow } from '../dates/index.js';
-import { poisha } from '../money/index.js';
+import { poisha, ZERO } from '../money/index.js';
 import { formatBdPhoneForDisplay, isE164Phone, normalizeBdPhone } from './phone.js';
 import { formatOrderNo, orderPeriodFor, orderPrefixFor, parseOrderNo } from './numbering.js';
 import {
@@ -659,6 +659,7 @@ describe('exchange returns (§9, check 7)', () => {
         { skuId: 'sku-a', qty: 1 },
         { skuId: 'sku-a', qty: 2 },
       ],
+      orderDiscountPoisha: ZERO,
     });
 
     expect(returned.lines).toHaveLength(1);
@@ -681,23 +682,133 @@ describe('exchange returns (§9, check 7)', () => {
           { skuId: 'sku-a', qty: 2 },
           { skuId: 'sku-a', qty: 2 },
         ],
+        orderDiscountPoisha: ZERO,
       }),
     ).toThrow(OrderError);
 
     expect(() =>
-      computeExchangeReturn({ lines: [line], returning: [{ skuId: 'sku-b', qty: 1 }] }),
+      computeExchangeReturn({
+        lines: [line],
+        returning: [{ skuId: 'sku-b', qty: 1 }],
+        orderDiscountPoisha: ZERO,
+      }),
     ).toThrow(/not on the delivered order/);
-    expect(() => computeExchangeReturn({ lines: [line], returning: [] })).toThrow(OrderError);
+    expect(() =>
+      computeExchangeReturn({ lines: [line], returning: [], orderDiscountPoisha: ZERO }),
+    ).toThrow(OrderError);
   });
 
-  it('apportions a part-line return with largest remainder rather than truncating', () => {
-    const two = computeExchangeReturn({ lines: [line], returning: [{ skuId: 'sku-a', qty: 2 }] });
-    const one = computeExchangeReturn({ lines: [line], returning: [{ skuId: 'sku-a', qty: 1 }] });
+  it('gives back exactly what was booked over two exchanges, to the poisha', () => {
+    // Two units back first, then the last one, off the state the first left.
+    const two = computeExchangeReturn({
+      lines: [line],
+      returning: [{ skuId: 'sku-a', qty: 2 }],
+      orderDiscountPoisha: ZERO,
+    });
+    const one = computeExchangeReturn({
+      lines: [{ ...line, deliveredQty: 1, returnedQty: 2 }],
+      returning: [{ skuId: 'sku-a', qty: 1 }],
+      orderDiscountPoisha: ZERO,
+    });
 
-    // 299,899 over three units does not divide. Truncating each share lost a poisha the
-    // buyer had paid; the two largest-remainder shares add back to the whole line.
+    // 299,899 over three units does not divide; the two credits still add back to the line.
     expect(BigInt(two.netItemsPoisha) + BigInt(one.netItemsPoisha)).toBe(299_899n);
     expect(two.costPoisha).toBe(80_000n);
+  });
+
+  it('takes the order-level discount off the credit, as the delivery took it off revenue', () => {
+    // One item at 1,500 with 600 off the whole order: the delivery booked 900, not 1,500.
+    const item = {
+      skuId: 'sku-a',
+      qty: 1,
+      deliveredQty: 1,
+      returnedQty: 0,
+      unitPricePoisha: poisha(150_000n),
+      dispatchUnitCostPoisha: poisha(70_000n),
+    };
+    const returned = computeExchangeReturn({
+      lines: [item],
+      returning: [{ skuId: 'sku-a', qty: 1 }],
+      orderDiscountPoisha: poisha(60_000n),
+    });
+    expect(returned.netItemsPoisha).toBe(90_000n);
+
+    // The whole order free: nothing was booked, so nothing comes back.
+    const free = computeExchangeReturn({
+      lines: [item],
+      returning: [{ skuId: 'sku-a', qty: 1 }],
+      orderDiscountPoisha: poisha(150_000n),
+    });
+    expect(free.netItemsPoisha).toBe(0n);
+  });
+
+  it('property: exchanges never give back more than the delivery booked, and add up to it', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            qty: fc.integer({ min: 1, max: 6 }),
+            price: fc.integer({ min: 0, max: 2_000_000 }),
+            discountBp: fc.integer({ min: 0, max: 10_000 }),
+          }),
+          { minLength: 1, maxLength: 4 },
+        ),
+        fc.integer({ min: 0, max: 10_000 }),
+        fc.array(fc.integer({ min: 0, max: 3 }), { minLength: 1, maxLength: 6 }),
+        (rows, orderBp, picks) => {
+          const lines = rows.map((row, index) => {
+            const gross = BigInt(row.price) * BigInt(row.qty);
+            return {
+              skuId: `sku-${String(index)}`,
+              qty: row.qty,
+              deliveredQty: row.qty,
+              returnedQty: 0,
+              unitPricePoisha: poisha(BigInt(row.price)),
+              lineDiscountPoisha: poisha((gross * BigInt(row.discountBp)) / 10_000n),
+              dispatchUnitCostPoisha: poisha(0n),
+            };
+          });
+          const net = lines.reduce(
+            (total, entry) =>
+              total +
+              BigInt(entry.unitPricePoisha) * BigInt(entry.qty) -
+              BigInt(entry.lineDiscountPoisha),
+            0n,
+          );
+          const orderDiscount = poisha((net * BigInt(orderBp)) / 10_000n);
+          const booked = net - BigInt(orderDiscount);
+
+          // Exchange one unit at a time, in the order `picks` names lines, until all are back.
+          let state = lines;
+          let credited = 0n;
+          let step = 0;
+          while (state.some((entry) => entry.deliveredQty > 0)) {
+            const open = state.filter((entry) => entry.deliveredQty > 0);
+            const target = open[(picks[step % picks.length] ?? 0) % open.length];
+            if (target === undefined) break;
+            const returned = computeExchangeReturn({
+              lines: state,
+              returning: [{ skuId: target.skuId, qty: 1 }],
+              orderDiscountPoisha: orderDiscount,
+            });
+            expect(BigInt(returned.netItemsPoisha) >= 0n).toBe(true);
+            credited += BigInt(returned.netItemsPoisha);
+            // Never more than the delivery booked, at any point.
+            expect(credited).toBeLessThanOrEqual(booked);
+            state = state.map((entry) => {
+              const moved = returned.lines.find((done) => done.skuId === entry.skuId);
+              return moved === undefined
+                ? entry
+                : { ...entry, deliveredQty: moved.deliveredQty, returnedQty: moved.returnedQty };
+            });
+            step += 1;
+          }
+          // Everything back: the credits add up to the revenue booked.
+          expect(credited).toBe(booked);
+        },
+      ),
+      { numRuns: 300 },
+    );
   });
 
   it('property: the credit is bounded by the line and the counters stay legal', () => {
@@ -723,7 +834,11 @@ describe('exchange returns (§9, check 7)', () => {
 
           if (wanted === 0 || wanted > qty) {
             expect(() =>
-              computeExchangeReturn({ lines: [state], returning: [{ skuId: 'sku', qty: wanted }] }),
+              computeExchangeReturn({
+                lines: [state],
+                returning: [{ skuId: 'sku', qty: wanted }],
+                orderDiscountPoisha: ZERO,
+              }),
             ).toThrow(OrderError);
             return;
           }
@@ -731,6 +846,7 @@ describe('exchange returns (§9, check 7)', () => {
           const returned = computeExchangeReturn({
             lines: [state],
             returning: [{ skuId: 'sku', qty: wanted }],
+            orderDiscountPoisha: ZERO,
           });
           const lineNet = gross - discount;
           // Never more than the line was sold for, and never negative.

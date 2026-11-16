@@ -3,6 +3,7 @@ import type { Tx } from '@elysium/db';
 import {
   applicableAdvance,
   computePartialDelivery,
+  deliveryPostsNothing,
   dispatchValue,
   orderDeliveredDraft,
   orderPartialReturnDraft,
@@ -795,33 +796,36 @@ export class TransitionsService {
       'sales_discounts',
     ]);
 
-    const journal = await this.ledger.post(
-      tx,
-      { orgId: context.orgId, userId: context.userId },
-      orderDeliveredDraft({
-        orderId: order.id,
-        occurredAt,
-        partial,
-        courierReceivable: pick(accounts, 'courier_receivable'),
-        courierId,
-        salesRevenue: pick(accounts, 'sales_revenue'),
-        deliveryIncome: pick(accounts, 'delivery_charge_income'),
-        cogs: pick(accounts, 'cogs'),
-        goodsInTransit: pick(accounts, 'goods_in_transit'),
-        customerAdvance: pick(accounts, 'customer_advance'),
-        salesDiscounts: pick(accounts, 'sales_discounts'),
-        netItemsPoisha: split.deliveredNetItemsPoisha,
-        deliveryChargePoisha: poisha(BigInt(order.delivery_charge_poisha)),
-        advanceAppliedPoisha: poisha(advanceApplied),
-        collectedPoisha: poisha(collected),
-        costPoisha,
-        differenceReason: options.deliver?.differenceReason ?? null,
-        branchId: order.branch_id,
-        memo: `Order ${order.order_no}`,
-      }),
-    );
-
-    posted.journalId = journal.journalId;
+    const delivered = {
+      orderId: order.id,
+      occurredAt,
+      partial,
+      courierReceivable: pick(accounts, 'courier_receivable'),
+      courierId,
+      salesRevenue: pick(accounts, 'sales_revenue'),
+      deliveryIncome: pick(accounts, 'delivery_charge_income'),
+      cogs: pick(accounts, 'cogs'),
+      goodsInTransit: pick(accounts, 'goods_in_transit'),
+      customerAdvance: pick(accounts, 'customer_advance'),
+      salesDiscounts: pick(accounts, 'sales_discounts'),
+      netItemsPoisha: split.deliveredNetItemsPoisha,
+      deliveryChargePoisha: poisha(BigInt(order.delivery_charge_poisha)),
+      advanceAppliedPoisha: poisha(advanceApplied),
+      collectedPoisha: poisha(collected),
+      costPoisha,
+      differenceReason: options.deliver?.differenceReason ?? null,
+      branchId: order.branch_id,
+      memo: `Order ${order.order_no}`,
+    };
+    // D-1033: a free order of units carried at nothing has no journal; it is still delivered.
+    if (!deliveryPostsNothing(delivered)) {
+      const journal = await this.ledger.post(
+        tx,
+        { orgId: context.orgId, userId: context.userId },
+        orderDeliveredDraft(delivered),
+      );
+      posted.journalId = journal.journalId;
+    }
     posted.advanceAppliedPoisha = advanceApplied;
 
     for (const line of lines) {

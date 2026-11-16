@@ -44,6 +44,13 @@ You may give the discount you and the buyer agree, on your own: lower a unit pri
 discount, or type a **Discount (৳)** on the whole order. There is no limit and nobody has to
 approve it. Every order keeps the prices and discounts you saved, and your name on the change.
 
+As you add products, the right-hand side lists the brand's offers for this order. A green line
+says how many it qualifies for that are not applied yet, including any the website did not
+apply. **Flash sale prices** shows items a flash sale sells for less, with how many are left:
+press **Use flash price** to charge it. **Offers and discounts** lists the running discounts:
+tick the ones to apply. The totals then show what the buyer pays. If you type a promo code, the
+offers list steps aside; clear the code to choose offers instead.
+
 At the door it is different. If you mark an order delivered and the rider collected less than
 the cash to collect, say why in the difference reason. A shortfall of more than 20% of the cash
 to collect is refused; an org admin records it.

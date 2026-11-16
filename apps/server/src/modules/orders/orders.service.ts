@@ -38,6 +38,7 @@ import {
   type OrderStatus,
   type OrderTrigger,
 } from '@elysium/domain';
+import { planFlashLines, type FlashOffer } from '@elysium/domain/promo';
 import { sql } from 'drizzle-orm';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
@@ -67,6 +68,7 @@ import { orderQueueSql } from './queues.js';
 import * as desk from './desk.repository.js';
 import { checkedArea } from './area.helpers.js';
 import * as repo from './orders.repository.js';
+import { orderLevelDiscount } from './revenue.js';
 import {
   deskActScopeFor,
   deskActScopeSql,
@@ -81,6 +83,7 @@ import type {
   CreateOrderInput,
   ExchangeOrderInput,
   OrderOffersInput,
+  OrderQuoteInput,
   OrderQuery,
   ReplaceOrderInput,
   UpdateOrderInput,
@@ -347,6 +350,27 @@ interface PricedLine {
   readonly qty: number;
   readonly unitPricePoisha: bigint;
   readonly discountPoisha: bigint;
+  /** The catalogue's price, when the line was priced from the catalogue now. */
+  readonly listPricePoisha?: bigint;
+  /** The person asked for the line's flash price (D-1036). */
+  readonly flashSale?: boolean;
+}
+
+/** A flash price a line could have, for the desk's and the editor's panel (D-1036). */
+export interface FlashSuggestion {
+  readonly skuId: string;
+  readonly skuCode: string;
+  readonly flashSaleItemId: string;
+  readonly title: string;
+  readonly salePricePoisha: string;
+  readonly shelfPricePoisha: string;
+  /** Units left at this price; null when the sale offers all its stock. */
+  readonly unitsLeft: number | null;
+  /** Whether it covers the line's whole quantity: a flash price is for whole lines only. */
+  readonly covers: boolean;
+  readonly endsAt: string | null;
+  /** The line is priced at it now. */
+  readonly applied: boolean;
 }
 
 /** What `createIn` needs beyond the request body. */
@@ -745,8 +769,15 @@ export class OrdersService {
     const behalf = await this.resolveRecipient(tx, context, input, buyer, shipTo);
     const zone = await this.resolveZone(tx, context, input, shipTo, options);
     // Whoever may place the order prices it: a typed price, line discount or order discount
-    // has no role ceiling (D-1033, replacing D-364).
-    const lines = await this.priceLines(tx, context, input.lines);
+    // has no role ceiling (D-1033, replacing D-364). A line asked for at its flash sale takes
+    // the sale's price, and its units are taken once the lines exist (D-1036).
+    const flashed = await this.applyFlash(
+      tx,
+      context,
+      await this.priceLines(tx, context, input.lines),
+      at,
+    );
+    const lines = flashed.lines;
 
     const baseDeliveryChargePoisha =
       input.deliveryChargePoisha !== undefined
@@ -779,17 +810,60 @@ export class OrdersService {
             deliveryChargePoisha: baseDeliveryChargePoisha.toString(),
           });
 
-    // The code's delivery discount comes off the charge; its goods discount joins the
-    // agent's typed one as the order's discount. Revenue is then credited net of it by
-    // the existing delivery posting (§7), with no new rule.
-    const deliveryChargePoisha =
-      priced === null
-        ? baseDeliveryChargePoisha
-        : sub(poisha(baseDeliveryChargePoisha), poisha(priced.deliveryDiscountPoisha));
-    const orderDiscountPoisha = add(
-      poisha(input.discountPoisha ?? 0n),
-      poisha(priced === null ? 0n : priced.discountPoisha),
+    /*
+     * D-1036: the offers the person chose from the desk's panel, priced through the one engine
+     * against the lines as priced here (flash prices included) and taken after the order row
+     * exists, as an edit's are (D-921). A typed code is the other way in, never both.
+     */
+    let chosen: Awaited<ReturnType<PromoPort['quoteChosen']>> | null = null;
+    const discountIds = input.discountIds ?? [];
+    if (discountIds.length > 0) {
+      if (priced !== null) {
+        throw new OrdersError(
+          'VALIDATION_FAILED',
+          'Send a typed promo code or chosen offers, not both.',
+        );
+      }
+      assertMayApplyOffers(context);
+      chosen = await this.promo.quoteChosen(tx, context.orgId, {
+        lines: lines.map((line) => ({
+          skuId: line.skuId,
+          qty: line.qty,
+          netPoisha: sub(
+            mulQty(poisha(line.unitPricePoisha), line.qty),
+            poisha(line.discountPoisha),
+          ).toString(),
+        })),
+        orderDiscountPoisha: (input.discountPoisha ?? '0').toString(),
+        deliveryChargePoisha: baseDeliveryChargePoisha.toString(),
+        channel: input.channel,
+        customerId: buyer.id,
+        excludeOrderId: null,
+        now: at,
+        discountIds,
+      });
+      assertAllChosenApply(discountIds, chosen);
+    }
+
+    // The code's (or the chosen offers') delivery discount comes off the charge; the goods
+    // discount joins the agent's typed one as the order's discount. Revenue is then credited
+    // net of it by the existing delivery posting (§7), with no new rule.
+    const offerDeliveryPoisha =
+      priced !== null
+        ? BigInt(priced.deliveryDiscountPoisha)
+        : chosen !== null
+          ? BigInt(chosen.deliveryDiscountPoisha)
+          : 0n;
+    const offerGoodsPoisha =
+      priced !== null
+        ? BigInt(priced.discountPoisha)
+        : chosen !== null
+          ? BigInt(chosen.discountPoisha)
+          : 0n;
+    const deliveryChargePoisha = poisha(
+      bigintMax(baseDeliveryChargePoisha - offerDeliveryPoisha, 0n),
     );
+    const orderDiscountPoisha = add(poisha(input.discountPoisha ?? 0n), poisha(offerGoodsPoisha));
 
     /*
      * Totals twice, because a credit cannot be capped before the order is priced.
@@ -895,7 +969,11 @@ export class OrdersService {
       deliveryChargePoisha: BigInt(totals.deliveryChargePoisha),
       advancePaidPoisha: BigInt(totals.advancePaidPoisha),
       codAmountPoisha: BigInt(totals.codAmountPoisha),
-      promoCodeId: priced?.codeId ?? options.promoCodeId ?? null,
+      promoCodeId:
+        priced?.codeId ??
+        chosen?.applied.find((entry) => entry.method === 'code')?.discountId ??
+        options.promoCodeId ??
+        null,
       assignedTo: input.assignedTo ?? null,
       createdBy: context.userId,
       notes: input.notes ?? null,
@@ -912,6 +990,13 @@ export class OrdersService {
     // being priced, the conditional UPDATE inside refuses, and this order rolls back with
     // it rather than keeping a discount it was not given.
     if (priced !== null) await this.promo.redeemForOrder(tx, context, priced, orderId);
+    if (chosen !== null) {
+      await this.promo.redeem(tx, context.orgId, {
+        orderId,
+        customerId: buyer.id,
+        applied: chosen.applied,
+      });
+    }
 
     for (const [index, line] of lines.entries()) {
       await repo.insertOrderLine(tx, {
@@ -926,6 +1011,8 @@ export class OrdersService {
         position: index,
       });
     }
+    // The flash units, now the lines exist; units that ran out since roll the order back.
+    await this.claimFlash(tx, context, orderId, flashed.claims);
 
     if (holdAt !== undefined) {
       /*
@@ -1103,7 +1190,7 @@ export class OrdersService {
     }
 
     const existing = await repo.orderLines(tx, context.orgId, order.id);
-    const lines =
+    const unchangedLines =
       patch.lines === undefined
         ? existing.map((line) => ({
             skuId: line.sku_id,
@@ -1113,7 +1200,19 @@ export class OrdersService {
             unitPricePoisha: BigInt(line.unit_price_poisha),
             discountPoisha: BigInt(line.discount_poisha),
           }))
-        : await this.priceLines(tx, context, patch.lines);
+        : null;
+    // D-1036: lines asked for at their flash sale take its price; the units are taken below,
+    // once the lines are rewritten. An order already holding claims refused the line edit above.
+    const flashed =
+      patch.lines === undefined
+        ? { lines: unchangedLines ?? [], claims: new Map<string, FlashOffer>() }
+        : await this.applyFlash(
+            tx,
+            context,
+            await this.priceLines(tx, context, patch.lines),
+            new Date(),
+          );
+    const lines = flashed.lines;
 
     /*
      * The order-level discount, derived rather than stored.
@@ -1298,6 +1397,7 @@ export class OrdersService {
         'This order moved while the edit was in flight; reload and try again.',
       );
     }
+    await this.claimFlash(tx, context, order.id, flashed.claims);
     if (chosen !== null) {
       // After the row, like an order's create: the uses are taken in this transaction, so an
       // offer that ran out since the quote rolls the whole edit back.
@@ -1406,7 +1506,18 @@ export class OrdersService {
         const fee = BigInt(input.deliveryChargePoisha);
 
         if (input.mode === 'edit') {
-          const lines = await this.priceLines(tx, context, input.lines);
+          const now = new Date();
+          const flashed = await this.applyFlash(
+            tx,
+            context,
+            await this.priceLines(tx, context, input.lines),
+            now,
+          );
+          const lines = flashed.lines;
+          // D-1036: an order holding flash claims keeps its lines, so it is offered none.
+          const holds = await this.promo.holdsOnOrder(tx, context.orgId, order.id);
+          const flash =
+            holds.flashClaims > 0 ? [] : await this.flashSuggestions(tx, context, lines, now);
           const typed = BigInt(input.discountPoisha ?? '0');
           const basket = {
             ...shared,
@@ -1441,6 +1552,7 @@ export class OrdersService {
           return {
             mode: 'edit' as const,
             offers: offers.map(offerView),
+            flash,
             applied: chosen.applied.map(appliedView),
             offerDiscountPoisha: chosen.discountPoisha.toString(),
             offerDeliveryDiscountPoisha: chosen.deliveryDiscountPoisha.toString(),
@@ -2330,6 +2442,9 @@ export class OrdersService {
             lineDiscountPoisha: poisha(BigInt(line.discount_poisha)),
             dispatchUnitCostPoisha: poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0')),
           })),
+          // The credit is what the delivery booked on these units, the order's own discount
+          // included (D-1033): without it a whole-order discount came back as store credit.
+          orderDiscountPoisha: poisha(orderLevelDiscount(order, lines)),
         });
 
         const locationId = await this.fulfilmentLocation(tx, context, order, input.locationId);
@@ -2750,6 +2865,205 @@ export class OrdersService {
   }
 
   /**
+   * The desk's offers for a basket not yet an order (D-1036): every live discount for the buyer
+   * with what it gives the lines or why not, the flash price each line could have, and what the
+   * chosen ones come to, through the engine the save uses. Reads only; nothing is claimed.
+   */
+  async deskQuote(context: ActiveContext, input: OrderQuoteInput) {
+    return mapOrderErrors(async () =>
+      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        // Offers are a staff tool: a reseller shows no brand's codes (D-098).
+        if (!context.isSuperAdmin && !context.roles.some((role) => role !== 'reseller')) {
+          throw new OrdersError('FORBIDDEN', 'Offers are for the brand’s staff.');
+        }
+        const showCodes = defineAbilityFor(context).can('read', 'LandingPage');
+        const now = new Date();
+        const flashed = await this.applyFlash(
+          tx,
+          context,
+          await this.priceLines(tx, context, input.lines),
+          now,
+        );
+        const lines = flashed.lines;
+        const typed = BigInt(input.discountPoisha ?? '0');
+        const fee = BigInt(input.deliveryChargePoisha);
+        const basket = {
+          lines: lines.map((line) => ({
+            skuId: line.skuId,
+            qty: line.qty,
+            netPoisha: sub(
+              mulQty(poisha(line.unitPricePoisha), line.qty),
+              poisha(line.discountPoisha),
+            ).toString(),
+          })),
+          orderDiscountPoisha: typed.toString(),
+          deliveryChargePoisha: fee.toString(),
+          channel: input.channel,
+          customerId: input.customerId ?? null,
+          excludeOrderId: null,
+          now,
+        };
+        const offers = await this.promo.offersForOrder(tx, context.orgId, basket);
+        const chosen = await this.promo.quoteChosen(tx, context.orgId, {
+          ...basket,
+          discountIds: input.discountIds,
+        });
+        const totals = computeOrderTotals({
+          lines: lines.map((line) => ({
+            qty: line.qty,
+            unitPricePoisha: poisha(line.unitPricePoisha),
+            lineDiscountPoisha: poisha(line.discountPoisha),
+          })),
+          orderDiscountPoisha: poisha(typed + BigInt(chosen.discountPoisha)),
+          deliveryChargePoisha: poisha(bigintMax(fee - BigInt(chosen.deliveryDiscountPoisha), 0n)),
+        });
+        return {
+          offers: offers.map((offer) => toOfferView(offer, showCodes)),
+          flash: await this.flashSuggestions(tx, context, lines, now),
+          applied: chosen.applied.map((entry) => toAppliedView(entry, showCodes)),
+          lines: lines.map((line) => ({
+            skuId: line.skuId,
+            unitPricePoisha: line.unitPricePoisha.toString(),
+          })),
+          totals: {
+            itemsPoisha: totals.itemsPoisha.toString(),
+            discountPoisha: totals.discountPoisha.toString(),
+            deliveryChargePoisha: totals.deliveryChargePoisha.toString(),
+            codAmountPoisha: totals.codAmountPoisha.toString(),
+          },
+        };
+      }),
+    );
+  }
+
+  /**
+   * The lines a person asked to price at their flash sale, at its price (D-1036).
+   *
+   * Planned the way the website's checkout plans them (`planFlashLines`: the cheapest live
+   * offer below the catalogue price that covers the whole line), so the desk charges what the
+   * website would. A line asked for when no offer covers it any more is refused rather than
+   * quietly charged the shelf price. The claims are taken by `claimFlash` once the lines exist.
+   */
+  private async applyFlash(
+    tx: Tx,
+    context: ActiveContext,
+    lines: readonly PricedLine[],
+    now: Date,
+  ): Promise<{ lines: PricedLine[]; claims: Map<string, FlashOffer> }> {
+    const wanted = lines.filter((line) => line.flashSale === true);
+    const claims = new Map<string, FlashOffer>();
+    if (wanted.length === 0) return { lines: [...lines], claims };
+    const offers = await this.promo.liveFlashOffers(
+      tx,
+      context.orgId,
+      wanted.map((line) => line.skuId),
+      now,
+    );
+    const plans = planFlashLines(
+      wanted.map((line) => ({
+        skuId: line.skuId,
+        qty: line.qty,
+        shelfPricePoisha: poisha(line.listPricePoisha ?? line.unitPricePoisha),
+      })),
+      offers,
+      now,
+    );
+    wanted.forEach((line, index) => {
+      const offer = plans[index]?.offer ?? null;
+      if (offer === null) {
+        throw new OrdersError(
+          'FLASH_SALE_UNAVAILABLE',
+          `${line.skuCode} has no flash price left for ${String(line.qty)}; take it at its price or lower the quantity.`,
+        );
+      }
+      claims.set(line.skuId, offer);
+    });
+    return {
+      lines: lines.map((line) => {
+        const offer = claims.get(line.skuId);
+        return offer === undefined
+          ? line
+          : { ...line, unitPricePoisha: BigInt(offer.salePricePoisha) };
+      }),
+      claims,
+    };
+  }
+
+  /** Every flash price the lines could have, best first per line (D-1036). Reads only. */
+  private async flashSuggestions(
+    tx: Tx,
+    context: ActiveContext,
+    lines: readonly PricedLine[],
+    now: Date,
+  ): Promise<FlashSuggestion[]> {
+    if (lines.length === 0) return [];
+    const offers = await this.promo.liveFlashOffers(
+      tx,
+      context.orgId,
+      lines.map((line) => line.skuId),
+      now,
+    );
+    if (offers.length === 0) return [];
+    const plans = planFlashLines(
+      lines.map((line) => ({
+        skuId: line.skuId,
+        qty: line.qty,
+        shelfPricePoisha: poisha(line.listPricePoisha ?? line.unitPricePoisha),
+      })),
+      offers,
+      now,
+    );
+    return lines.flatMap((line, index) => {
+      const plan = plans[index];
+      const offer = plan?.offer ?? plan?.best?.offer ?? null;
+      if (plan === undefined || offer === null) return [];
+      const left = plan.best?.left ?? null;
+      return [
+        {
+          skuId: line.skuId,
+          skuCode: line.skuCode,
+          flashSaleItemId: offer.flashSaleItemId,
+          title: offer.title ?? '',
+          salePricePoisha: offer.salePricePoisha.toString(),
+          shelfPricePoisha: (line.listPricePoisha ?? line.unitPricePoisha).toString(),
+          unitsLeft: left === null || !Number.isFinite(left) ? null : left,
+          covers: plan.offer !== null,
+          endsAt: offer.endsAt === null ? null : offer.endsAt.toISOString(),
+          applied: line.flashSale === true,
+        },
+      ];
+    });
+  }
+
+  /** Take the flash units the order's lines were priced with, after the lines exist (D-542). */
+  private async claimFlash(
+    tx: Tx,
+    context: ActiveContext,
+    orderId: string,
+    claims: ReadonlyMap<string, FlashOffer>,
+  ): Promise<void> {
+    if (claims.size === 0) return;
+    const rows = await repo.orderLines(tx, context.orgId, orderId);
+    await this.promo.claimFlashUnits(tx, context.orgId, {
+      orderId,
+      lines: rows.flatMap((row) => {
+        const offer = claims.get(row.sku_id);
+        return offer === undefined
+          ? []
+          : [
+              {
+                orderLineId: row.id,
+                skuId: row.sku_id,
+                qty: row.qty,
+                flashSaleItemId: offer.flashSaleItemId,
+                salePricePoisha: offer.salePricePoisha,
+              },
+            ];
+      }),
+    });
+  }
+
+  /**
    * Price the lines from the catalog, and never from the body alone.
    *
    * `unitPricePoisha` in the body is honoured because an agent negotiating on a phone
@@ -2766,6 +3080,7 @@ export class OrdersService {
       qty: number;
       unitPricePoisha?: string;
       discountPoisha?: string;
+      flashSale?: true;
     }[],
   ): Promise<PricedLine[]> {
     const ids = input.map((line) => line.skuId);
@@ -2792,6 +3107,12 @@ export class OrdersService {
           `${sku.code} is archived and cannot be sold; choose the replacement SKU.`,
         );
       }
+      if (line.flashSale === true && line.unitPricePoisha !== undefined) {
+        throw new OrdersError(
+          'ORDER_LINES_INVALID',
+          `${sku.code}: a line at its flash price takes the sale's price, not a typed one.`,
+        );
+      }
       return {
         skuId: sku.id,
         skuCode: sku.code,
@@ -2800,6 +3121,8 @@ export class OrdersService {
         unitPricePoisha:
           line.unitPricePoisha === undefined ? sku.pricePoisha : BigInt(line.unitPricePoisha),
         discountPoisha: line.discountPoisha === undefined ? 0n : BigInt(line.discountPoisha),
+        listPricePoisha: BigInt(sku.pricePoisha),
+        flashSale: line.flashSale === true,
       };
     });
   }

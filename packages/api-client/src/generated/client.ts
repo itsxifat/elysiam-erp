@@ -2107,6 +2107,7 @@ export const OPERATIONS = {
     path: '/v1/orders/{id}/start-return',
     ability: 'update:Order',
   },
+  postV1OrdersQuote: { method: 'POST', path: '/v1/orders/quote', ability: 'create:Order' },
   postV1PackingHandover: { method: 'POST', path: '/v1/packing/handover', ability: 'update:Order' },
   postV1PackingHandoverScans: {
     method: 'POST',
@@ -5091,6 +5092,9 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.postV1OrdersByIdStartReturn, input, options),
+    /** POST /v1/orders/quote */
+    postV1OrdersQuote: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1OrdersQuote, undefined, options),
     /** POST /v1/packing/handover */
     postV1PackingHandover: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1PackingHandover, undefined, options),

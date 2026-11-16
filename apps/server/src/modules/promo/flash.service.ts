@@ -308,6 +308,7 @@ export class FlashService {
       endsAt: instant(row.ends_at),
       enabled: true,
       priority: row.priority,
+      title: row.title,
     }));
   }
 

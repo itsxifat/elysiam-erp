@@ -29,6 +29,8 @@ export interface FlashOffer {
   readonly enabled: boolean;
   /** The sale's priority: higher wins a tie on price and end. */
   readonly priority: number;
+  /** The sale's title, for a person choosing it (D-1036); not part of the ranking. */
+  readonly title?: string;
 }
 
 export type FlashSaleStatus = 'draft' | 'scheduled' | 'live' | 'ended';

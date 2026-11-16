@@ -23,6 +23,7 @@ import {
   type AuditableRequest,
 } from '../../platform/audit/audit.interceptor.js';
 import { RequireAbility } from '../../platform/auth/abilities.js';
+import { scopeHasNoRowDimension } from '../../platform/auth/scope.js';
 import { requireContext } from '../../platform/http/context.js';
 import { BuyersService } from './buyers.service.js';
 import { CustomersService } from './customers.service.js';
@@ -54,6 +55,7 @@ import {
   holdOrderSchema,
   orderIdSchema,
   orderOffersSchema,
+  orderQuoteSchema,
   orderPickerQuerySchema,
   orderQuerySchema,
   reengagementExportQuerySchema,
@@ -291,6 +293,21 @@ export class OrdersController {
       parse(orderIdSchema, id),
       patch,
     );
+  }
+
+  /**
+   * The desk's offers panel (D-1036): every live offer and flash price for a basket that is not
+   * an order yet, with what the chosen ones come to. Reads only; the create checks again.
+   */
+  @RequireAbility('create', 'Order')
+  @Post('quote')
+  @HttpCode(200)
+  async quote(@Req() request: FastifyRequest, @Body() body: unknown) {
+    // A read sent as a POST for its basket; the desk repeats it as the person types.
+    auditNothingChanged(auditable(request), 'the desk’s offers quote reads only');
+    // No order exists yet: the basket is the caller's own, and the offers are the brand's.
+    scopeHasNoRowDimension(request, 'a basket that is not an order yet has no row to scope');
+    return this.orders.deskQuote(requireContext(request), parse(orderQuoteSchema, body));
   }
 
   /**

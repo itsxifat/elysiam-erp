@@ -346,7 +346,11 @@ export interface ExchangeReturnTotals {
   readonly lines: readonly ExchangeReturnLine[];
   /** Σ returned qty × the cost recorded on each dispatch movement. */
   readonly costPoisha: Poisha;
-  /** Net item value of the returned units: what revenue was recognised on them. */
+  /**
+   * Net item value of the returned units: what revenue was recognised on them, the order-level
+   * discount included. What the delivered units were booked at before the exchange, less what
+   * the units still delivered are booked at after it.
+   */
   readonly netItemsPoisha: Poisha;
 }
 
@@ -365,15 +369,21 @@ export interface ExchangeReturnTotals {
  * absorbing a credit large enough to make it free. Nothing reported it. Summing first makes
  * that request an `ORDER_LINES_INVALID` instead.
  *
- * **The returned value is apportioned with `allocate`, not by dividing.** A partial-line
- * exchange used to take `lineNet × qty / line.qty` in truncating bigint division, so the
- * buyer's credit came out up to `line.qty − 1` poisha short of what they paid. Largest
- * remainder is what `computePartialDelivery` already uses for exactly this split, two
- * functions up — and being here is what lets the property tests reach it (invariant 11).
+ * **The returned value is what the delivery booked, by the delivery's own rule.** It is the
+ * net item value of the delivered units before the exchange less that of the units still
+ * delivered after it, both through `computePartialDelivery` with the order-level discount, as
+ * the delivery journal priced them (D-1033, the same rule as D-1028's partial returns). It
+ * used to be each returned line's own net, which left the order-level discount out: a ৳1,500
+ * item with ৳600 off the whole order was booked at ৳900 and credited back at ৳1,500, so the
+ * exchange reversed revenue that was never recognised and owed the buyer store credit they
+ * never paid. Before less after also telescopes: two exchanges off one order give back
+ * exactly what was booked, to the poisha, however the order discount's rounding fell.
  */
 export function computeExchangeReturn(input: {
   readonly lines: readonly ExchangeLineState[];
   readonly returning: readonly ExchangeReturnRequest[];
+  /** The order-level discount: the order's discount less what its lines carry. */
+  readonly orderDiscountPoisha: Poisha;
 }): ExchangeReturnTotals {
   if (input.returning.length === 0) {
     throw new OrderError('ORDER_LINES_INVALID', 'An exchange needs at least one unit back.');
@@ -392,7 +402,6 @@ export function computeExchangeReturn(input: {
 
   const lines: ExchangeReturnLine[] = [];
   const costs: Poisha[] = [];
-  const nets: Poisha[] = [];
 
   for (const [skuId, qty] of wanted) {
     const line = input.lines.find((candidate) => candidate.skuId === skuId);
@@ -409,24 +418,7 @@ export function computeExchangeReturn(input: {
       throw new OrderError('ORDER_LINES_INVALID', 'A line cannot carry a negative amount.');
     }
 
-    const gross = mulQty(line.unitPricePoisha, line.qty);
-    const lineNet = sub(gross, line.lineDiscountPoisha ?? ZERO);
-    /*
-     * The whole line's net when the whole line comes back, and a largest-remainder share
-     * otherwise. `allocate` refuses an all-zero weight set, so a free line — a replacement
-     * or a gift — is named as zero here rather than throwing a money error three frames
-     * down; `orderExchangeDraft` then refuses the exchange itself, which is the right
-     * answer: there is no credit to give.
-     */
-    const returnedNet =
-      qty === line.qty
-        ? lineNet
-        : lineNet === ZERO
-          ? ZERO
-          : (allocate(lineNet, [qty, line.qty - qty])[0] ?? ZERO);
-
     costs.push(mulQty(line.dispatchUnitCostPoisha, qty));
-    nets.push(returnedNet);
     lines.push({
       skuId,
       qty,
@@ -444,5 +436,39 @@ export function computeExchangeReturn(input: {
     });
   }
 
-  return { lines, costPoisha: sum(costs), netItemsPoisha: sum(nets) };
+  /*
+   * Before less after. A free order nets to zero both ways, and `orderExchangeDraft` then
+   * refuses the exchange itself, which is the right answer: there is no credit to give. The
+   * clamp is for the order discount's rounding alone: returning units worth under a poisha
+   * after the order discount can move a poisha of the discount onto the units still kept.
+   */
+  const deliveredAfter = new Map(lines.map((entry) => [entry.skuId, entry.deliveredQty]));
+  const before = exchangeNet(input.lines, (line) => line.deliveredQty, input.orderDiscountPoisha);
+  const after = exchangeNet(
+    input.lines,
+    (line) => deliveredAfter.get(line.skuId) ?? line.deliveredQty,
+    input.orderDiscountPoisha,
+  );
+  const returned = sub(before, after);
+
+  return { lines, costPoisha: sum(costs), netItemsPoisha: returned > 0n ? returned : ZERO };
+}
+
+/** Net item value booked for a delivered set, as the delivery journal priced it; none is zero. */
+function exchangeNet(
+  lines: readonly ExchangeLineState[],
+  delivered: (line: ExchangeLineState) => number,
+  orderDiscountPoisha: Poisha,
+): Poisha {
+  if (!lines.some((line) => delivered(line) > 0)) return ZERO;
+  return computePartialDelivery({
+    lines: lines.map((line) => ({
+      qty: line.qty,
+      unitPricePoisha: line.unitPricePoisha,
+      lineDiscountPoisha: line.lineDiscountPoisha ?? ZERO,
+      deliveredQty: delivered(line),
+    })),
+    orderDiscountPoisha,
+    deliveryChargePoisha: ZERO,
+  }).deliveredNetItemsPoisha;
 }

@@ -105,6 +105,8 @@ export interface DeskLine {
   readonly unitPricePoisha: string;
   /** Null until the availability read comes back. */
   readonly availableQty: number | null;
+  /** D-1036: priced at its flash sale by the server. */
+  readonly flashSale?: boolean;
 }
 
 export interface TotalsPreview {

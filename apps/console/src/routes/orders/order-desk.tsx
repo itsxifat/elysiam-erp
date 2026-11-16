@@ -14,7 +14,7 @@ import {
   Select,
   Dialog,
 } from '@elysium/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import { AlertTriangle, CheckCircle2, Keyboard, Trash2 } from 'lucide-react';
 import {
@@ -32,6 +32,9 @@ import { useAbility, useSession } from '../../auth/session.js';
 import { useLocale, useT } from '../../i18n/locale.js';
 import '../../i18n/order-edit.js';
 import { ConfirmLotsDialog } from './confirm-lots-dialog.js';
+import { quoteDesk } from './edit-api.js';
+import { FlashPanel, OffersNotice, unappliedCount } from './flash-panel.js';
+import { OffersPanel } from './offers-panel.js';
 import { OrderProductPicker } from './order-product-picker.js';
 import {
   availability,
@@ -209,6 +212,8 @@ function Desk() {
   }, [promoCode]);
   const [deliveryTaka, setDeliveryTaka] = useState('');
   const [deliveryTouched, setDeliveryTouched] = useState(false);
+  // D-1036: the offers chosen from the panel, priced by the server against the lines.
+  const [offerIds, setOfferIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -443,11 +448,51 @@ function Desk() {
   const deliveryPoisha = deliveryShown.trim() === '' ? '0' : takaToPoisha(deliveryShown);
 
   /*
+   * D-1036: what the basket qualifies for, asked of the server as the agent adds products: the
+   * brand's running offers with what each gives or why not, and each line's flash price. Chosen
+   * ones are priced by the same engine the save uses, so the totals below are what is charged.
+   */
+  const quoteBody =
+    lines.length > 0 && discountPoisha !== null && deliveryPoisha !== null
+      ? {
+          channel,
+          ...(customer === null ? {} : { customerId: customer.id }),
+          lines: lines.map((line) =>
+            line.flashSale === true
+              ? { skuId: line.skuId, qty: line.qty, flashSale: true as const }
+              : { skuId: line.skuId, qty: line.qty },
+          ),
+          ...(discountPoisha === '0' ? {} : { discountPoisha }),
+          deliveryChargePoisha: deliveryPoisha,
+          discountIds: offerIds,
+        }
+      : null;
+  const settledQuote = useDebounced(quoteBody === null ? null : JSON.stringify(quoteBody), 300);
+  const offersQuote = useQuery({
+    queryKey: ['orders', 'desk-quote', settledQuote],
+    queryFn: () => quoteDesk(JSON.parse(settledQuote ?? '{}') as NonNullable<typeof quoteBody>),
+    enabled: settledQuote !== null,
+    placeholderData: keepPreviousData,
+    retry: false,
+    staleTime: 10_000,
+  });
+  const flashRows = settledQuote === null ? [] : (offersQuote.data?.flash ?? []);
+  const flashOf = (skuId: string) => flashRows.find((entry) => entry.skuId === skuId);
+  // A line at its flash price is priced at the sale's, as the server charges it.
+  const priceOf = (line: DeskLine): string =>
+    line.flashSale === true
+      ? (flashOf(line.skuId)?.salePricePoisha ?? line.unitPricePoisha)
+      : line.unitPricePoisha;
+  const pricedLines = lines.map((line) => ({ ...line, unitPricePoisha: priceOf(line) }));
+  const offersChosen = offerIds.length > 0 || lines.some((line) => line.flashSale === true);
+  const codeTyped = promoCode.trim() !== '';
+
+  /*
    * The code's live check (M16 check 5). A preview only: the order's own transaction
    * prices the word again from the lines the server priced and redeems it there (D-204),
    * so nothing the desk computes here is ever sent as an amount — only the word is.
    */
-  const promoBasket = promoLines(lines);
+  const promoBasket = promoLines(pricedLines);
   const promoActive =
     settledPromo.length >= 3 &&
     lines.length > 0 &&
@@ -498,12 +543,23 @@ function Desk() {
               }
             : { kind: 'refused', reason: promo.data.reason };
 
-  const totals = previewWithPromo({
-    lines,
+  const preview = previewWithPromo({
+    lines: pricedLines,
     discountPoisha,
     deliveryPoisha,
     promo: promoState.kind === 'ok' ? promoState : null,
   });
+  const quoted = offersQuote.data;
+  const totals =
+    offerIds.length > 0 && quoted !== undefined && settledQuote !== null
+      ? {
+          itemsPoisha: quoted.totals.itemsPoisha,
+          discountPoisha: quoted.totals.discountPoisha,
+          deliveryPoisha: quoted.totals.deliveryChargePoisha,
+          codPoisha: quoted.totals.codAmountPoisha,
+          invalid: false,
+        }
+      : preview;
   const moneyInvalid = discountPoisha === null || deliveryPoisha === null || totals.invalid;
 
   const ready =
@@ -517,6 +573,8 @@ function Desk() {
     // A code that does not apply would make the server refuse the whole order, so the
     // desk holds the save until the agent removes it or fixes the basket.
     (promoState.kind === 'none' || promoState.kind === 'ok') &&
+    // Chosen offers or flash prices are saved only once the server has priced them.
+    (!offersChosen || (quoted !== undefined && !offersQuote.isError)) &&
     behalfReady(behalf);
 
   // --- saving ------------------------------------------------------------------------------
@@ -535,7 +593,12 @@ function Desk() {
           addressLine: addressLine.trim(),
         },
         ...(zone === null ? {} : { deliveryZoneId: zone.id }),
-        lines: lines.map((line) => ({ skuId: line.skuId, qty: line.qty })),
+        lines: lines.map((line) =>
+          line.flashSale === true
+            ? { skuId: line.skuId, qty: line.qty, flashSale: true as const }
+            : { skuId: line.skuId, qty: line.qty },
+        ),
+        ...(offerIds.length > 0 && !codeTyped ? { discountIds: offerIds } : {}),
         ...(deliveryTouched && deliveryPoisha !== null
           ? { deliveryChargePoisha: deliveryPoisha }
           : {}),
@@ -590,6 +653,7 @@ function Desk() {
     setDiscountTaka('');
     setDeliveryTaka('');
     setDeliveryTouched(false);
+    setOfferIds([]);
     setNotes('');
     setBuyerChoice(AUTO);
     setBehalf(NO_BEHALF);
@@ -972,11 +1036,11 @@ function Desk() {
                           />
                         </td>
                         <td className="py-1.5 text-right">
-                          <Money poisha={line.unitPricePoisha} locale={locale} />
+                          <Money poisha={priceOf(line)} locale={locale} />
                         </td>
                         <td className="py-1.5 text-right">
                           <Money
-                            poisha={(BigInt(line.unitPricePoisha) * BigInt(line.qty)).toString()}
+                            poisha={(BigInt(priceOf(line)) * BigInt(line.qty)).toString()}
                             locale={locale}
                           />
                         </td>
@@ -1036,6 +1100,8 @@ function Desk() {
                   autoComplete="off"
                   spellCheck={false}
                   onChange={(event) => setPromoCode(event.target.value.toUpperCase())}
+                  // D-1036: a code is one of the offers; chosen offers and a typed code do not mix.
+                  disabled={offerIds.length > 0}
                   aria-describedby={`${ids}-promo-status`}
                   aria-invalid={
                     promoState.kind === 'refused' ||
@@ -1202,6 +1268,43 @@ function Desk() {
                 ))}
               </ul>
             </section>
+          )}
+
+          {/* D-1036: what the order qualifies for, as products are added. */}
+          {lines.length === 0 ? null : (
+            <>
+              <OffersNotice
+                count={unappliedCount({
+                  offers: codeTyped ? [] : (quoted?.offers ?? []),
+                  flash: flashRows,
+                  selected: offerIds,
+                })}
+              />
+              <FlashPanel
+                rows={flashRows}
+                onToggle={(skuId, use) =>
+                  setLines((current) =>
+                    current.map((line) =>
+                      line.skuId === skuId ? { ...line, flashSale: use } : line,
+                    ),
+                  )
+                }
+              />
+              {codeTyped ? (
+                <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
+                  {tw('oe.offers.codeTyped')}
+                </p>
+              ) : (
+                <OffersPanel
+                  offers={settledQuote === null ? undefined : quoted?.offers}
+                  applied={quoted?.applied ?? []}
+                  selected={offerIds}
+                  onChange={setOfferIds}
+                  updating={offersQuote.isFetching}
+                  failed={offersQuote.isError}
+                />
+              )}
+            </>
           )}
 
           <section className="space-y-3 rounded-lg border border-border bg-card p-5">

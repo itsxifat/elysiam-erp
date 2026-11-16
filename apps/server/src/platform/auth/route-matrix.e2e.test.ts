@@ -340,6 +340,8 @@ const READS_SENT_AS_POSTS: ReadonlySet<string> = new Set([
   'POST /v1/telephony/calls/search',
   // M50 (D-921): the order editor's offers quote, a POST for its basket, repeated as a person types.
   'POST /v1/orders/:id/offers',
+  // D-1036: the desk's offers quote, the same for a basket not yet an order.
+  'POST /v1/orders/quote',
 ]);
 
 function testedRoutes(): RouteDeclaration[] {

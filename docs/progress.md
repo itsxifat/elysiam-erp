@@ -4838,3 +4838,34 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   during the run.
 - **Not deployed.** No migration.
 - **New dependencies:** none.
+
+## 2026-11-16 · Offers and flash prices at the desk; the exchange credit; free deliveries (D-1034 to D-1036)
+
+- **Asked:** the owner, after D-1033: "keep what you think better. but add one feature that will
+  let staff know automatically after adding products that this order fall under which offer and
+  discount to apply that if it wasnt applied earlier from website or somewhere else. there should
+  be also flash sale included", then "do it fast and deploy".
+- **D-1034, the exchange credit:** `computeExchangeReturn` now takes the order-level discount and
+  values the returned units as the net booked before less after, through `computePartialDelivery`
+  (as D-1028). Before, a whole-order discount came back as store credit the buyer never paid.
+- **D-1035, a free delivery:** `orderDeliveredDraft` posts the cost pair (and any over-collection)
+  for a delivery that earned nothing, instead of refusing it; nothing at all posts no journal
+  (`deliveryPostsNothing`), and the order is still delivered.
+- **D-1036, offers and flash prices:** `POST /v1/orders/quote` for the desk, flash prices added
+  to the editor's `POST /v1/orders/:id/offers`; `flashSale` on a line and `discountIds` on create;
+  flash units claimed in the order's transaction. Console: `flash-panel.tsx` (the notice and the
+  flash prices) on the desk and the editor, the desk's offers panel beside its promo code box (one
+  or the other), totals from the server once offers are chosen. Training: the sales agent guide.
+- **Tests:** domain `orders.test.ts` (+2 and a fast-check property: successive exchanges never give
+  back more than the delivery booked and add up to it), `order-posting.test.ts` (+1: a free
+  delivery's cost pair, its over-collection, nothing for nothing; the balance property now covers
+  free deliveries). Server `offers.db.test.ts` +1 on real Postgres: the quote lists the flash price
+  and the automatic discount with its amount; chosen, the order comes to ৳2,490 (flash ৳1,200 +
+  ৳1,500, ten per cent off, ৳60 delivery), the flash unit and the discount's use are recorded;
+  more than is left is `FLASH_SALE_UNAVAILABLE`; a code with offers is refused. Route matrix suite
+  passes with the new route.
+- **Gate:** lint, typecheck, build, check:api-client (regenerated), routes, i18n, bundle and
+  white-label pass. Orders, promo, storefront, inbox selling and route-matrix suites: 24 failures,
+  each the known "label not printed" / "not packed yet" gate from 347834ca (same files and counts
+  as before), so the exchange and delivery paths are proven by the domain tests, not end to end.
+- **New dependencies:** none.

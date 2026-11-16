@@ -271,6 +271,7 @@ export interface OfferRow extends Record<string, unknown> {
   readonly starts_at: string | Date | null;
   readonly ends_at: string | Date | null;
   readonly priority: number;
+  readonly title: string;
 }
 
 /**
@@ -286,7 +287,7 @@ export async function offersForSkus(
   if (skuIds.length === 0) return [];
   const rows = await tx.execute<OfferRow>(sql`
     select i.id as item_id, s.id as sale_id, i.sku_id, i.sale_price_poisha::text,
-           i.unit_limit, i.units_sold, s.starts_at, s.ends_at, s.priority
+           i.unit_limit, i.units_sold, s.starts_at, s.ends_at, s.priority, s.title
     from promo.flash_sale_items i
     join promo.flash_sales s on s.org_id = i.org_id and s.id = i.flash_sale_id
     where i.org_id = ${orgId} and i.sku_id = any (${sql.param([...skuIds])}::uuid[])

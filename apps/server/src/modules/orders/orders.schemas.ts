@@ -149,6 +149,12 @@ export const createOrderLineSchema = z
      */
     unitPricePoisha: poishaString.optional(),
     discountPoisha: poishaString.optional(),
+    /**
+     * D-1036: price this line at its flash sale, the best live one that covers the quantity
+     * (`planFlashLines`), and take its units with the order. The server sets the price; a
+     * typed `unitPricePoisha` beside it is refused.
+     */
+    flashSale: z.literal(true).optional(),
   })
   .strict();
 
@@ -196,6 +202,12 @@ export const createOrderSchema = z
      * the real shape and answers PROMO_NOT_FOUND for anything else.
      */
     promoCode: z.string().trim().min(3).max(40).optional(),
+    /**
+     * D-1036: the offers the person chose from the desk's panel, priced against the lines
+     * through the one engine and taken with the order, as an edit's are (D-921). Not with a
+     * typed `promoCode`: a code is one of the offers.
+     */
+    discountIds: z.array(uuid).max(10).optional(),
     notes: z.string().trim().max(2000).optional(),
     /** Assign on creation. Left out, the order joins the unassigned queue (§6). */
     assignedTo: z.string().min(1).max(64).optional(),
@@ -204,6 +216,9 @@ export const createOrderSchema = z
   .strict()
   .refine((value) => value.customerId !== undefined || value.customer !== undefined, {
     message: 'An order needs a buyer: name an existing customer or supply one.',
+  })
+  .refine((value) => value.promoCode === undefined || value.discountIds === undefined, {
+    message: 'Send a typed promo code or chosen offers, not both.',
   });
 
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
@@ -298,6 +313,24 @@ export const orderOffersSchema = z.discriminatedUnion('mode', [
 ]);
 
 export type OrderOffersInput = z.infer<typeof orderOffersSchema>;
+
+/**
+ * D-1036: the desk's offers for a basket not yet an order: every live discount with what it
+ * gives or why not, the flash price each line could have, and the totals of what is chosen.
+ */
+export const orderQuoteSchema = z
+  .object({
+    channel: z.enum(orderChannels),
+    /** The buyer, when the phone found one: per-buyer limits and first-order offers. */
+    customerId: uuid.optional(),
+    lines: z.array(createOrderLineSchema).min(1).max(100),
+    discountPoisha: poishaString.optional(),
+    deliveryChargePoisha: poishaString,
+    discountIds: z.array(uuid).max(10).default([]),
+  })
+  .strict();
+
+export type OrderQuoteInput = z.infer<typeof orderQuoteSchema>;
 
 /** M50: the order editor's product picker. Nothing typed lists every product, newest first. */
 export const orderPickerQuerySchema = z
