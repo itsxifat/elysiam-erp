@@ -22,9 +22,11 @@ import {
   narrativePrompt,
   pickupMeanSeconds,
   returnRateBps,
+  summariseSales,
   type Insight,
   type InsightMonth,
   type Kpis,
+  type SalesRow,
 } from '@elysium/domain/analytics';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
@@ -44,7 +46,7 @@ import {
   type TabularColumn,
   type TabularCell,
 } from '../orders/export/tabular.js';
-import { ORDERS_API, type OrdersApi } from '../orders/orders.api.js';
+import { ORDERS_API, type OrdersApi, type SalesDay } from '../orders/orders.api.js';
 import { AnalyticsError } from './analytics.errors.js';
 import * as repo from './analytics.repository.js';
 import type { DashboardQuery, ExportQuery, MonthQuery, RefreshInput } from './analytics.schemas.js';
@@ -111,6 +113,15 @@ function insightMonth(row: repo.RateFigures): InsightMonth {
   };
 }
 
+function salesRow(day: SalesDay): SalesRow {
+  return {
+    businessDate: toIsoDate(day.businessDate),
+    userId: day.userId,
+    orders: day.orders,
+    valuePoisha: BigInt(day.valuePoisha),
+  };
+}
+
 function previousMonth(month: string): string {
   const start = periodForMonth(month).startsOn;
   return addDays(start, -1).slice(0, 7);
@@ -154,8 +165,24 @@ export class AnalyticsService {
   async dashboard(context: ActiveContext, query: DashboardQuery) {
     const range = { from: query.from, to: query.to };
     const today = businessDate(this.now());
+    const periodDays = daysOf(toIsoDate(range.from), toIsoDate(range.to));
     return this.tx(context, async (tx) => {
       const days = await repo.orgDays(tx, context.orgId, range.from, range.to);
+      // What the desk sold (D-1032): live from the orders, so a cancellation counts at once.
+      const sales = summariseSales(
+        (await this.orders.salesDays(tx, context.orgId, range)).map(salesRow),
+        periodDays,
+      );
+      const salesToday =
+        range.from <= today && today <= range.to
+          ? sales.byDay.find((day) => day.date === today)
+          : summariseSales(
+              (await this.orders.salesDays(tx, context.orgId, { from: today, to: today })).map(
+                salesRow,
+              ),
+              [today],
+            ).total;
+      const salesByDay = new Map(sales.byDay.map((day) => [day.date, day]));
       const totals = repo.sumTotals(days);
       const byDay = new Map(days.map((day) => [day.business_date, day]));
       const channels = await repo.channelSums(tx, context.orgId, range.from, range.to);
@@ -166,12 +193,25 @@ export class AnalyticsService {
         context.orgId,
         campaigns.flatMap((row) => (row.campaign_id === null ? [] : [row.campaign_id])),
       );
-      const agents = await repo.agentSums(tx, context.orgId, range.from, range.to);
-      const people = await this.hr.employeesForUsers(
-        tx,
-        context.orgId,
-        agents.map((row) => row.user_id),
+      const agentRows = new Map(
+        (await repo.agentSums(tx, context.orgId, range.from, range.to)).map((row) => [
+          row.user_id,
+          row,
+        ]),
       );
+      const salesByUser = new Map(sales.byUser.map((row) => [row.userId, row]));
+      // Everyone who sold or delivered in the period, the best seller first.
+      const agentIds = [...new Set([...salesByUser.keys(), ...agentRows.keys()])].sort((a, b) => {
+        const sold =
+          (salesByUser.get(b)?.valuePoisha ?? 0n) - (salesByUser.get(a)?.valuePoisha ?? 0n);
+        if (sold !== 0n) return sold > 0n ? 1 : -1;
+        const revenue =
+          BigInt(agentRows.get(b)?.delivered_revenue_poisha ?? '0') -
+          BigInt(agentRows.get(a)?.delivered_revenue_poisha ?? '0');
+        if (revenue !== 0n) return revenue > 0n ? 1 : -1;
+        return a.localeCompare(b);
+      });
+      const people = await this.hr.employeesForUsers(tx, context.orgId, agentIds);
       const names = await this.iam.nameBook(tx, context.orgId);
       const topSkus = await this.orders.topSkus(tx, context.orgId, range, 10);
       const balances = await this.ledger.balancesAsOf(tx, context.orgId, today, WALLET_SUBTYPES);
@@ -192,17 +232,27 @@ export class AnalyticsService {
         },
         totals: {
           ...metricsView(totals),
+          salesOrders: sales.total.orders,
+          salesPoisha: sales.total.valuePoisha.toString(),
           spendPoisha: totals.spend_poisha,
           pickupCount: totals.pickup_count,
           ...kpisView(kpis(kpiInputs(totals))),
         },
-        series: daysOf(toIsoDate(range.from), toIsoDate(range.to)).map((date) => {
+        today: {
+          date: today,
+          salesOrders: salesToday?.orders ?? 0,
+          salesPoisha: (salesToday?.valuePoisha ?? 0n).toString(),
+        },
+        series: periodDays.map((date) => {
           const day = byDay.get(date);
+          const sold = salesByDay.get(date);
           return {
             date,
             ordersConfirmed: day?.orders_confirmed ?? 0,
             ordersDelivered: day?.orders_delivered ?? 0,
             deliveredRevenuePoisha: day?.delivered_revenue_poisha ?? '0',
+            salesOrders: sold?.orders ?? 0,
+            salesPoisha: (sold?.valuePoisha ?? 0n).toString(),
             spendPoisha: day?.spend_poisha ?? '0',
           };
         }),
@@ -236,17 +286,22 @@ export class AnalyticsService {
             roasBps: text(ratios.roasBps),
           };
         }),
-        agents: agents.map((row) => {
-          const person = people.get(row.user_id);
+        agents: agentIds.map((userId) => {
+          const person = people.get(userId);
+          const row = agentRows.get(userId);
+          const sold = salesByUser.get(userId);
+          const pickups = row?.pickup_count ?? 0;
           return {
-            userId: row.user_id,
-            name: person?.fullName ?? names.get(row.user_id) ?? null,
+            userId,
+            name: person?.fullName ?? names.get(userId) ?? null,
             employeeCode: person?.code ?? null,
-            ordersConfirmed: row.orders_confirmed,
-            ordersDelivered: row.orders_delivered,
-            deliveredRevenuePoisha: row.delivered_revenue_poisha,
-            pickupCount: row.pickup_count,
-            pickupMeanSeconds: pickupMeanSeconds(row.pickup_count, Number(row.pickup_seconds)),
+            ordersConfirmed: row?.orders_confirmed ?? 0,
+            ordersDelivered: row?.orders_delivered ?? 0,
+            deliveredRevenuePoisha: row?.delivered_revenue_poisha ?? '0',
+            salesOrders: sold?.orders ?? 0,
+            salesPoisha: (sold?.valuePoisha ?? 0n).toString(),
+            pickupCount: pickups,
+            pickupMeanSeconds: pickupMeanSeconds(pickups, Number(row?.pickup_seconds ?? '0')),
           };
         }),
         topSkus,
@@ -409,8 +464,14 @@ export class AnalyticsService {
     query: ExportQuery,
   ): Promise<{ bytes: Buffer; filename: string; contentType: string; rows: number }> {
     const seesCost = canReadCost(context.roles, context.isSuperAdmin);
-    const days = await this.tx(context, async (tx) => {
+    const { days, sold } = await this.tx(context, async (tx) => {
       const found = await repo.orgDays(tx, context.orgId, query.from, query.to);
+      const sales = summariseSales(
+        (await this.orders.salesDays(tx, context.orgId, { from: query.from, to: query.to })).map(
+          salesRow,
+        ),
+        daysOf(toIsoDate(query.from), toIsoDate(query.to)),
+      );
       await this.audit.record(tx, {
         orgId: context.orgId,
         actorUserId: context.userId,
@@ -422,7 +483,9 @@ export class AnalyticsService {
         requestId: context.requestId,
         request,
       });
-      return found;
+      const byDate = new Map<string, { orders: number; valuePoisha: bigint }>();
+      for (const day of sales.byDay) byDate.set(day.date, day);
+      return { days: found, sold: byDate };
     });
 
     const columns: TabularColumn[] = [
@@ -438,6 +501,9 @@ export class AnalyticsService {
       { header: 'Delivered outside Dhaka', kind: 'number' },
       { header: 'Returned outside Dhaka', kind: 'number' },
       { header: 'Desk pickups', kind: 'number' },
+      // Appended, so the columns a spreadsheet already reads keep their places (D-1032).
+      { header: 'Orders sold (not cancelled)', kind: 'number' },
+      { header: 'Sales (Tk)', kind: 'number' },
     ];
     const rows: TabularCell[][] = days.map((day) => [
       day.business_date,
@@ -452,6 +518,8 @@ export class AnalyticsService {
       day.delivered_outside_dhaka,
       day.returned_outside_dhaka,
       day.pickup_count,
+      sold.get(day.business_date)?.orders ?? 0,
+      takaText(sold.get(day.business_date)?.valuePoisha ?? 0n),
     ]);
     const stem = `analytics-${query.from}-to-${query.to}`;
     return query.format === 'xlsx'

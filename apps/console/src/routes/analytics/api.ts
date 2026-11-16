@@ -8,6 +8,10 @@ import { env } from '../../env.js';
  * poisha; rates are basis points as decimal strings (10,000 = 100%, or 1× for ROAS), null
  * where there is nothing to divide by. Gross profit and stock value are absent for a role
  * without cost (the server strips them).
+ *
+ * Sales (D-1032) are what the desk sold: orders confirmed on a day and not cancelled since, at
+ * goods value after discounts, for whoever confirmed them. Read live, so a cancellation takes
+ * an order out of its day at once. Delivered revenue is the money side of the same orders.
  */
 
 export interface OrderMetrics {
@@ -36,7 +40,15 @@ export interface SeriesPoint {
   readonly ordersConfirmed: number;
   readonly ordersDelivered: number;
   readonly deliveredRevenuePoisha: string;
+  readonly salesOrders: number;
+  readonly salesPoisha: string;
   readonly spendPoisha: string;
+}
+
+/** Orders sold and their goods value. */
+export interface SalesFigures {
+  readonly salesOrders: number;
+  readonly salesPoisha: string;
 }
 
 export interface Dashboard {
@@ -48,7 +60,10 @@ export interface Dashboard {
     readonly computedAt: string | null;
   };
   readonly totals: OrderMetrics &
-    Kpis & { readonly spendPoisha: string; readonly pickupCount: number };
+    Kpis &
+    SalesFigures & { readonly spendPoisha: string; readonly pickupCount: number };
+  /** Today in Dhaka, whatever the period. */
+  readonly today: SalesFigures & { readonly date: string };
   readonly series: readonly SeriesPoint[];
   readonly byChannel: readonly (OrderMetrics & { readonly channel: string })[];
   readonly byBranch: readonly (OrderMetrics & {
@@ -65,7 +80,8 @@ export interface Dashboard {
     readonly cpdoPoisha: string | null;
     readonly roasBps: string | null;
   }[];
-  readonly agents: readonly {
+  /** Everyone who sold or delivered in the period, the best seller first. */
+  readonly agents: readonly (SalesFigures & {
     readonly userId: string;
     readonly name: string | null;
     readonly employeeCode: string | null;
@@ -74,7 +90,7 @@ export interface Dashboard {
     readonly deliveredRevenuePoisha: string;
     readonly pickupCount: number;
     readonly pickupMeanSeconds: number | null;
-  }[];
+  })[];
   readonly topSkus: readonly {
     readonly skuId: string;
     readonly skuCode: string;

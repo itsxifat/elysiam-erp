@@ -23,7 +23,7 @@ import {
   PackageSearch,
   type LucideIcon,
 } from 'lucide-react';
-import type { ComponentProps, ReactNode } from 'react';
+import { lazy, Suspense, type ComponentProps, type ReactNode } from 'react';
 
 import { listApprovals } from '../api/approvals.js';
 import { useAbility, useSession } from '../auth/session.js';
@@ -32,7 +32,6 @@ import { visiblePaletteActions } from '../shell/navigation.js';
 import { useProfile } from '../shell/profile.js';
 import { getDashboard, type Dashboard } from './analytics/api.js';
 import { dhakaToday, percent, roas, signedPercent } from './analytics/format.js';
-import { TrendChart } from './analytics/trend-chart.js';
 import { stuckParcels } from './courier/api.js';
 import { listOrders } from './orders/api.js';
 
@@ -50,6 +49,14 @@ import { listOrders } from './orders/api.js';
  * foot, under "Your workspace": when a screen shows fewer rows than expected, they are
  * still the first place to look.
  */
+
+/**
+ * Its own chunk, as on the analytics page: the figures render first, the picture follows, and
+ * the first download stays inside its budget (§24, check:bundle; D-1032 added the Sales card).
+ */
+const TrendChart = lazy(() =>
+  import('./analytics/trend-chart.js').then((module) => ({ default: module.TrendChart })),
+);
 
 type Path = ComponentProps<typeof Link>['to'];
 const path = (to: string): Path => to;
@@ -222,13 +229,29 @@ function Figures() {
                 caption,
               ))}
         />
+        {/* What the staff sold (D-1032): confirmed and not cancelled since, today's first. */}
         <StatCard
-          label={t('analytics.metric.confirmed')}
-          value={formatCount(now.ordersConfirmed, locale)}
-          trend={series.map((day) => day.ordersConfirmed)}
+          label={t('analytics.metric.sales')}
+          value={<Money poisha={now.salesPoisha} locale={locale} align="start" compact />}
+          trend={series.map((day) => Number(day.salesPoisha))}
+          hint={
+            <>
+              <Money
+                poisha={current.data.today.salesPoisha}
+                locale={locale}
+                align="start"
+                compact
+              />
+              {' · '}
+              {t('analytics.metric.salesTodayHint').replace(
+                '{orders}',
+                formatCount(current.data.today.salesOrders, locale),
+              )}
+            </>
+          }
           {...(before === undefined
             ? {}
-            : change(BigInt(now.ordersConfirmed), BigInt(before.ordersConfirmed), true, caption))}
+            : change(BigInt(now.salesPoisha), BigInt(before.salesPoisha), true, caption))}
         />
         <StatCard
           label={t('analytics.metric.deliverySuccess')}
@@ -291,15 +314,17 @@ function WeekChart() {
   if (series.length === 0) return null;
   return (
     <Section title={t('analytics.trend')}>
-      <TrendChart
-        series={series}
-        label={t('analytics.trend')}
-        tableLabel={t('analytics.trend.table')}
-        dateLabel={t('analytics.col.date')}
-        revenueLabel={t('analytics.metric.revenue')}
-        deliveredLabel={t('analytics.metric.delivered')}
-        locale={locale}
-      />
+      <Suspense fallback={<Skeleton className="h-52 w-full" />}>
+        <TrendChart
+          series={series}
+          label={t('analytics.trend')}
+          tableLabel={t('analytics.trend.table')}
+          dateLabel={t('analytics.col.date')}
+          revenueLabel={t('analytics.metric.revenue')}
+          deliveredLabel={t('analytics.metric.delivered')}
+          locale={locale}
+        />
+      </Suspense>
     </Section>
   );
 }

@@ -1943,6 +1943,61 @@ export async function analyticsLines(
   return [...rows];
 }
 
+export interface SalesDayRow extends Record<string, unknown> {
+  readonly business_date: string;
+  readonly user_id: string | null;
+  readonly orders: number;
+  readonly value_poisha: string;
+}
+
+/**
+ * What the desk sold, per Asia/Dhaka day and confirmer (D-1032): orders first confirmed
+ * inside the range and not cancelled now, at goods value after discounts, without delivery.
+ *
+ * Read live, never from a rollup, so an order cancelled days later leaves the day it was
+ * sold on at once (the rollup only recomputes the day of an event).
+ *
+ * An edited packed order is cancelled and replaced by a new order the editor confirms
+ * (D-922). The sale stays with the first order's day and confirmer, at the value of
+ * whichever order in that chain is still live: the chain is followed from each first order
+ * through `replaces_order_id`. An exchange's replacement is not a sale (the original was),
+ * so it does not start a chain.
+ */
+export async function salesDayRows(
+  tx: Tx,
+  orgId: string,
+  from: string,
+  to: string,
+): Promise<SalesDayRow[]> {
+  const start = sql`(${from}::date::timestamp at time zone 'Asia/Dhaka')`;
+  const end = sql`((${to}::date + 1)::timestamp at time zone 'Asia/Dhaka')`;
+  const rows = await tx.execute<SalesDayRow>(sql`
+    with recursive chain as (
+      select o.id, o.confirmed_at as sold_at, o.confirmed_by as sold_by, 0 as depth
+      from sales.orders o
+      where o.org_id = ${orgId}
+        and o.confirmed_at >= ${start} and o.confirmed_at < ${end}
+        and o.replaces_order_id is null
+        and o.exchange_of_order_id is null
+      union all
+      select n.id, c.sold_at, c.sold_by, c.depth + 1
+      from chain c
+      join sales.orders n on n.org_id = ${orgId} and n.replaces_order_id = c.id
+      where c.depth < 50
+    )
+    select (c.sold_at at time zone 'Asia/Dhaka')::date::text as business_date,
+           c.sold_by as user_id,
+           count(*)::int as orders,
+           coalesce(sum(greatest(o.items_poisha - o.discount_poisha, 0)), 0)::text as value_poisha
+    from chain c
+    join sales.orders o on o.org_id = ${orgId} and o.id = c.id
+    where o.status <> 'cancelled'
+    group by 1, 2
+    order by 1, 2
+  `);
+  return [...rows];
+}
+
 export interface TopSkuRow extends Record<string, unknown> {
   readonly sku_id: string;
   readonly sku_code: string;

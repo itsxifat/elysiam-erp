@@ -37,6 +37,7 @@ import {
   refreshRollups,
   type InsightItem,
 } from './api.js';
+import { dayLabel } from './day-label.js';
 import { daysInclusive, dhakaToday, duration, monthStart, percent, roas } from './format.js';
 import { fill, isAnalyticsKey, useAnalyticsT, type AnalyticsMessageKey } from './messages.js';
 import { ProductImage } from '../../ui/product-image.js';
@@ -61,6 +62,10 @@ const INSIGHT_KEY: Readonly<Record<InsightItem['code'], string>> = {
  * The org dashboard (architecture §18; M24): the brand's own figures for a period, from the
  * daily rollups. Gross profit and stock value appear for a role with cost (the server sends
  * them to nobody else). Insights and the narrative read the month the period ends in.
+ *
+ * It leads with the two questions the owner opens it for (D-1032): what the staff sold
+ * (sales: orders confirmed each day, less those cancelled since, today's first) and what
+ * money came in (delivered revenue). Sales by staff and by day follow, before the rest.
  */
 export function AnalyticsDashboardPage() {
   const ability = useAbility();
@@ -236,6 +241,29 @@ function Dashboard() {
       <section aria-label={t('analytics.title')} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
+            label={t('analytics.metric.salesToday')}
+            value={figure(data?.today.salesPoisha)}
+            hint={
+              data === undefined
+                ? undefined
+                : fill(t('analytics.metric.salesTodayHint'), {
+                    orders: String(data.today.salesOrders),
+                  })
+            }
+          />
+          <StatCard
+            label={t('analytics.metric.sales')}
+            value={figure(totals?.salesPoisha)}
+            hint={
+              totals === undefined
+                ? undefined
+                : fill(t('analytics.metric.salesHint'), { orders: String(totals.salesOrders) })
+            }
+            {...(data === undefined
+              ? {}
+              : { trend: data.series.map((day) => Number(day.salesPoisha)) })}
+          />
+          <StatCard
             label={t('analytics.metric.revenue')}
             value={figure(totals?.deliveredRevenuePoisha)}
             hint={t('analytics.metric.revenueHint')}
@@ -251,23 +279,6 @@ function Dashboard() {
               value={figure(totals.grossProfitPoisha)}
             />
           )}
-          <StatCard
-            label={t('analytics.metric.confirmed')}
-            value={totals === undefined ? '—' : String(totals.ordersConfirmed)}
-            hint={
-              totals === undefined
-                ? undefined
-                : `${t('analytics.metric.placed')} ${String(totals.ordersPlaced)} · ${t('analytics.metric.delivered')} ${String(totals.ordersDelivered)}`
-            }
-            {...(data === undefined
-              ? {}
-              : { trend: data.series.map((day) => day.ordersConfirmed) })}
-          />
-          <StatCard
-            label={t('analytics.metric.deliverySuccess')}
-            value={totals === undefined ? '—' : percent(totals.deliverySuccessBps)}
-            hint={t('analytics.metric.deliverySuccessHint')}
-          />
         </div>
 
         <div className="grid gap-4 lg:grid-cols-3">
@@ -279,8 +290,17 @@ function Dashboard() {
                   value: totals === undefined ? '—' : String(totals.ordersPlaced),
                 },
                 {
+                  label: t('analytics.metric.confirmed'),
+                  value: totals === undefined ? '—' : String(totals.ordersConfirmed),
+                },
+                {
                   label: t('analytics.metric.delivered'),
                   value: totals === undefined ? '—' : String(totals.ordersDelivered),
+                },
+                {
+                  label: t('analytics.metric.deliverySuccess'),
+                  value: totals === undefined ? '—' : percent(totals.deliverySuccessBps),
+                  hint: t('analytics.metric.deliverySuccessHint'),
                 },
                 {
                   label: t('analytics.metric.returned'),
@@ -344,6 +364,64 @@ function Dashboard() {
           </KitSection>
         </div>
       </section>
+
+      <Section title={t('analytics.salesByStaff')}>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border">
+              <th className={HEAD}>{t('analytics.col.staff')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.col.ordersSold')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.metric.sales')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.metric.delivered')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.metric.revenue')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.metric.pickup')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(data?.agents ?? []).map((row) => (
+              <tr key={row.userId} className="border-b border-border last:border-0">
+                <td className={CELL}>{row.name ?? t('analytics.unknownAgent')}</td>
+                <td className={NUMERIC}>{row.salesOrders}</td>
+                <td className={NUMERIC}>{money(row.salesPoisha)}</td>
+                <td className={NUMERIC}>{row.ordersDelivered}</td>
+                <td className={NUMERIC}>{money(row.deliveredRevenuePoisha)}</td>
+                <td className={NUMERIC}>{seconds(row.pickupMeanSeconds)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <Empty when={data?.agents.length === 0} />
+      </Section>
+
+      <Section title={t('analytics.salesByDay')}>
+        <p className="px-4 pb-3 text-xs text-muted-foreground">{t('analytics.salesByDay.note')}</p>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border">
+              <th className={HEAD}>{t('analytics.col.date')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.col.ordersSold')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.metric.sales')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.metric.delivered')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.metric.revenue')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {/* The newest day first: today is what a person opens this for. */}
+            {[...(data?.series ?? [])].reverse().map((day) => (
+              <tr key={day.date} className="border-b border-border last:border-0">
+                <td className={CELL}>
+                  <time dateTime={day.date}>{dayLabel(day.date)}</time>
+                </td>
+                <td className={NUMERIC}>{day.salesOrders}</td>
+                <td className={NUMERIC}>{money(day.salesPoisha)}</td>
+                <td className={NUMERIC}>{day.ordersDelivered}</td>
+                <td className={NUMERIC}>{money(day.deliveredRevenuePoisha)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {data === undefined ? <Skeleton className="mx-4 my-3 h-24" /> : null}
+      </Section>
 
       <InsightsPanel month={month} items={insights.data?.items} failed={insights.isError} />
 
@@ -431,59 +509,32 @@ function Dashboard() {
         <Empty when={data?.byCampaign.length === 0} />
       </Section>
 
-      <div className="grid gap-5 xl:grid-cols-2">
-        <Section title={t('analytics.agents')}>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th className={HEAD}>{t('analytics.col.agent')}</th>
-                <th className={HEAD_NUMERIC}>{t('analytics.metric.confirmed')}</th>
-                <th className={HEAD_NUMERIC}>{t('analytics.metric.delivered')}</th>
-                <th className={HEAD_NUMERIC}>{t('analytics.metric.revenue')}</th>
-                <th className={HEAD_NUMERIC}>{t('analytics.metric.pickup')}</th>
+      <Section title={t('analytics.topSkus')}>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border">
+              <th className={HEAD}>{t('analytics.col.sku')}</th>
+              <th className={HEAD}>{t('analytics.col.product')}</th>
+              <th className={HEAD_NUMERIC}>{t('analytics.col.units')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(data?.topSkus ?? []).map((row) => (
+              <tr key={row.skuId} className="border-b border-border last:border-0">
+                <td className={`${CELL} font-mono text-xs`}>{row.skuCode}</td>
+                <td className={CELL}>
+                  <span className="flex items-center gap-2">
+                    <ProductImage skuId={row.skuId} alt={row.productName} size="xs" />
+                    {row.productName}
+                  </span>
+                </td>
+                <td className={NUMERIC}>{row.units}</td>
               </tr>
-            </thead>
-            <tbody>
-              {(data?.agents ?? []).map((row) => (
-                <tr key={row.userId} className="border-b border-border last:border-0">
-                  <td className={CELL}>{row.name ?? t('analytics.unknownAgent')}</td>
-                  <td className={NUMERIC}>{row.ordersConfirmed}</td>
-                  <td className={NUMERIC}>{row.ordersDelivered}</td>
-                  <td className={NUMERIC}>{money(row.deliveredRevenuePoisha)}</td>
-                  <td className={NUMERIC}>{seconds(row.pickupMeanSeconds)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <Empty when={data?.agents.length === 0} />
-        </Section>
-        <Section title={t('analytics.topSkus')}>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th className={HEAD}>{t('analytics.col.sku')}</th>
-                <th className={HEAD}>{t('analytics.col.product')}</th>
-                <th className={HEAD_NUMERIC}>{t('analytics.col.units')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(data?.topSkus ?? []).map((row) => (
-                <tr key={row.skuId} className="border-b border-border last:border-0">
-                  <td className={`${CELL} font-mono text-xs`}>{row.skuCode}</td>
-                  <td className={CELL}>
-                    <span className="flex items-center gap-2">
-                      <ProductImage skuId={row.skuId} alt={row.productName} size="xs" />
-                      {row.productName}
-                    </span>
-                  </td>
-                  <td className={NUMERIC}>{row.units}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <Empty when={data?.topSkus.length === 0} />
-        </Section>
-      </div>
+            ))}
+          </tbody>
+        </table>
+        <Empty when={data?.topSkus.length === 0} />
+      </Section>
     </div>
   );
 }

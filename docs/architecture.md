@@ -1227,7 +1227,8 @@ Messenger, Instagram and WhatsApp in one list in the brand's ERP (`apps/server/s
 - **Rollups:** `analytics.daily_org`, `daily_branch`, `daily_channel`, `daily_campaign`, `daily_agent`, one row per org per Asia/Dhaka day (and per branch, channel, campaign or agent). The `analytics.rollup` job rebuilds an org's days from the owning modules' `*.api.ts` — delete and insert in one `withOrg()` transaction — on order events (per org per ten-second bucket), nightly for the last seven days, and on request for up to 92 days (D-320). Each figure counts on the day its event happened (D-321).
 - **Org dashboard** (`read Dashboard`, org_admin; D-325):
   - orders: placed, confirmed, delivered, returned, cancelled after confirming
-  - delivered revenue, and gross profit (cost roles only)
+  - sales: orders confirmed each Dhaka day and not cancelled since, at goods value after discounts, by day, by the person who confirmed them, and today's whatever the period; read live from the orders, so a cancellation takes an order out of its day at once (D-1032)
+  - delivered revenue (the money side), and gross profit (cost roles only)
   - AOV, return rate and delivery success
   - CPO, CPDO, ROAS
   - cash position, and stock value (cost roles only), read live (D-330)
@@ -1241,7 +1242,7 @@ Messenger, Instagram and WhatsApp in one list in the brand's ERP (`apps/server/s
 - **Insights:**
   - rule-based suggestions, pure functions in `packages/domain/src/analytics/insights.ts` (D-326), e.g. "return rate outside Dhaka is 9 pp above your usual → require an advance delivery charge for outside-Dhaka COD". Since M31 a month is measured against the brand's own three months before it (`insightBaseline`), never against other brands (D-471); the narrative's payload (v2) carries no rank
   - an optional LLM narrative behind the flag `analytics.llm_narrative`, generated only from an allow-listed metrics payload (no PII) and cached daily; only a fake provider exists (D-327)
-- **Export:** the brand's daily rollup as CSV or XLSX (D-328).
+- **Export:** the brand's daily rollup as CSV or XLSX (D-328), with each day's sales appended (D-1032).
 
 ---
 

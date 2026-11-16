@@ -8,3 +8,4 @@ export * from './kpis.js';
 export * from './leaderboard.js';
 export * from './insights.js';
 export * from './narrative.js';
+export * from './sales.js';

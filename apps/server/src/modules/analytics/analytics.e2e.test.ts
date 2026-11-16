@@ -12,6 +12,7 @@ import {
 import { seedEmployee } from '../hr/hr.testing.js';
 import { seedProductWithSkus } from '../inventory/inventory.testing.js';
 import { seedCustomer } from '../orders/orders.testing.js';
+import { AnalyticsService } from './analytics.service.js';
 import { FakeNarrativeProvider, NARRATIVE_PROVIDER } from './providers/narrative.provider.js';
 
 /**
@@ -403,5 +404,238 @@ describe('the org dashboard, insights, refresh, export and the narrative', () =>
     const second = await adminA.client.request('GET', '/v1/analytics/narrative?month=2026-09');
     expect(body<{ cached: boolean }>(second).cached).toBe(true);
     expect(provider.prompts).toHaveLength(1);
+  });
+});
+
+/**
+ * Sales (D-1032): what the desk sold each day, beside delivered revenue (the money).
+ *
+ * An order is sold on the Dhaka day it was first confirmed, by whoever confirmed it, at goods
+ * value after discounts — and drops out of that day the moment it is cancelled, however much
+ * later. Read live from the orders, so no recompute is needed for the cancellation to show.
+ * An edited packed order's replacement keeps the first order's day and seller; an exchange's
+ * replacement is not a sale; a return is (it was sold; the return rate counts the return).
+ */
+describe('sales: orders confirmed each day, less those cancelled since (D-1032)', () => {
+  let seller: RoleClient;
+  let editor: RoleClient;
+  const ids: Record<string, string> = {};
+  let analytics: AnalyticsService;
+
+  beforeAll(async () => {
+    seller = await harness.asRole('sales', ORG_A);
+    editor = await harness.asRole('sales', ORG_A);
+    await seedEmployee(ORG_A, {
+      code: 'AN-SELLER',
+      fullName: 'Nusrat Jahan Sales',
+      joinDate: '2026-01-01',
+      userId: seller.userId,
+    });
+    const customer = await seedCustomer(ORG_A, { phoneE164: '+8801719000777', name: 'Buyer' });
+    analytics = harness.app.get(AnalyticsService, { strict: false });
+    await withSystem(
+      async (tx) => {
+        const area = await tx.execute<{ district_id: number; thana_id: number }>(sql`
+          select t.district_id, t.id as thana_id from ref.thanas t order by t.id limit 1
+        `);
+        let serial = 0;
+        const order = async (input: {
+          key: string;
+          items: number;
+          discount?: number;
+          status: string;
+          by: string;
+          confirmedAt: string | null;
+          cancelledAt?: string;
+          replaces?: string;
+          exchangeOf?: string;
+        }) => {
+          serial += 1;
+          const discount = input.discount ?? 0;
+          const rows = await tx.execute<{ id: string }>(sql`
+            insert into sales.orders (
+              org_id, order_no, channel, source, customer_id, ship_name, ship_phone_e164,
+              ship_district_id, ship_thana_id, ship_address_line, items_poisha, discount_poisha,
+              delivery_charge_poisha, advance_paid_poisha, cod_amount_poisha, status, created_by,
+              confirmed_by, created_at, confirmed_at, cancelled_at, cancel_reason,
+              replaces_order_id, exchange_of_order_id)
+            values (
+              ${ORG_A}, ${`ASL-2610-${String(serial).padStart(5, '0')}`}, 'facebook', '{}'::jsonb,
+              ${customer}, 'Buyer', '+8801719000777', ${area[0]?.district_id ?? 1},
+              ${area[0]?.thana_id ?? 1}, 'House 1, Road 2', ${input.items}, ${discount}, 0, 0,
+              ${input.items - discount}, ${input.status}::sales.order_status, ${input.by},
+              ${input.confirmedAt === null ? null : input.by}, '2026-10-04T04:00:00Z',
+              ${input.confirmedAt}::timestamptz, ${input.cancelledAt ?? null}::timestamptz,
+              ${input.cancelledAt === undefined ? null : 'Buyer changed their mind'},
+              ${input.replaces ?? null}::uuid, ${input.exchangeOf ?? null}::uuid)
+            returning id
+          `);
+          ids[input.key] = rows[0]?.id ?? '';
+        };
+        // The 5th, 11:00 in Dhaka: four orders by the seller.
+        const fifth = '2026-10-05T05:00:00Z';
+        await order({
+          key: 'kept',
+          items: 200_000,
+          discount: 20_000,
+          status: 'confirmed',
+          by: seller.userId,
+          confirmedAt: fifth,
+        });
+        await order({
+          key: 'cancelledLater',
+          items: 900_000,
+          status: 'cancelled',
+          by: seller.userId,
+          confirmedAt: fifth,
+          cancelledAt: '2026-10-08T05:00:00Z',
+        });
+        await order({
+          key: 'returned',
+          items: 150_000,
+          status: 'returned',
+          by: seller.userId,
+          confirmedAt: fifth,
+        });
+        await order({
+          key: 'edited',
+          items: 120_000,
+          status: 'cancelled',
+          by: seller.userId,
+          confirmedAt: fifth,
+          cancelledAt: '2026-10-07T05:00:00Z',
+        });
+        // The packed order edited on the 7th: cancelled, replaced, the editor confirms the new
+        // one. The sale stays the seller's, on the 5th, at the new value.
+        await order({
+          key: 'replacement',
+          items: 250_000,
+          status: 'packed',
+          by: editor.userId,
+          confirmedAt: '2026-10-07T05:00:00Z',
+          replaces: ids.edited ?? '',
+        });
+        // An exchange's replacement on the 7th: not a sale.
+        await order({
+          key: 'exchange',
+          items: 300_000,
+          status: 'confirmed',
+          by: editor.userId,
+          confirmedAt: '2026-10-07T06:00:00Z',
+          exchangeOf: ids.kept ?? '',
+        });
+        // 01:30 on the 6th in Dhaka, 19:30 on the 5th in UTC: the editor's own sale, on the 6th.
+        await order({
+          key: 'afterMidnight',
+          items: 100_000,
+          status: 'confirmed',
+          by: editor.userId,
+          confirmedAt: '2026-10-05T19:30:00Z',
+        });
+        // Never confirmed: a lead, not a sale.
+        await order({
+          key: 'pending',
+          items: 700_000,
+          status: 'pending',
+          by: editor.userId,
+          confirmedAt: null,
+        });
+      },
+      { orgId: ORG_A },
+    );
+  }, 300_000);
+
+  interface SalesView {
+    totals: { salesOrders: number; salesPoisha: string };
+    today: { date: string; salesOrders: number; salesPoisha: string };
+    series: { date: string; salesOrders: number; salesPoisha: string }[];
+    agents: { userId: string; name: string | null; salesOrders: number; salesPoisha: string }[];
+  }
+
+  const read = async (from: string, to: string): Promise<SalesView> => {
+    const response = await adminA.client.request(
+      'GET',
+      `/v1/analytics/dashboard?from=${from}&to=${to}`,
+    );
+    expect(response.statusCode, response.body).toBe(200);
+    return body<SalesView>(response);
+  };
+
+  it('counts each day’s confirmed orders at goods value, for whoever confirmed them', async () => {
+    const before = analytics.now;
+    analytics.now = () => new Date('2026-10-06T10:00:00Z');
+    try {
+      const view = await read('2026-10-01', '2026-10-31');
+      // 180,000 + 150,000 + 250,000 on the 5th; 100,000 on the 6th.
+      expect(view.totals).toMatchObject({ salesOrders: 4, salesPoisha: '680000' });
+      const day = (date: string) => view.series.find((point) => point.date === date);
+      expect(day('2026-10-05')).toMatchObject({ salesOrders: 3, salesPoisha: '580000' });
+      expect(day('2026-10-06')).toMatchObject({ salesOrders: 1, salesPoisha: '100000' });
+      expect(day('2026-10-07')).toMatchObject({ salesOrders: 0, salesPoisha: '0' });
+      expect(view.today).toEqual({ date: '2026-10-06', salesOrders: 1, salesPoisha: '100000' });
+      // The best seller first, by name.
+      expect(view.agents.slice(0, 2)).toMatchObject([
+        {
+          userId: seller.userId,
+          name: 'Nusrat Jahan Sales',
+          salesOrders: 3,
+          salesPoisha: '580000',
+        },
+        { userId: editor.userId, salesOrders: 1, salesPoisha: '100000' },
+      ]);
+
+      // Today outside the period still answers today.
+      const earlier = await read('2026-10-01', '2026-10-05');
+      expect(earlier.today).toEqual({ date: '2026-10-06', salesOrders: 1, salesPoisha: '100000' });
+      expect(earlier.totals).toMatchObject({ salesOrders: 3, salesPoisha: '580000' });
+    } finally {
+      analytics.now = before;
+    }
+  });
+
+  it('wipes an order from the day it was sold on as soon as it is cancelled, with no recompute', async () => {
+    await withSystem(
+      async (tx) => {
+        await tx.execute(sql`
+          update sales.orders
+          set status = 'cancelled', cancelled_at = '2026-10-20T05:00:00Z',
+              cancel_reason = 'Refused on the phone'
+          where org_id = ${ORG_A} and id = ${ids.kept ?? ''}
+        `);
+      },
+      { orgId: ORG_A },
+    );
+    const view = await read('2026-10-01', '2026-10-31');
+    expect(view.series.find((point) => point.date === '2026-10-05')).toMatchObject({
+      salesOrders: 2,
+      salesPoisha: '400000',
+    });
+    expect(view.totals).toMatchObject({ salesOrders: 3, salesPoisha: '500000' });
+  });
+
+  it('exports each day’s sales after the columns a spreadsheet already reads', async () => {
+    await adminA.client.request('POST', '/v1/analytics/rollups/refresh', {
+      body: { from: '2026-10-01', to: '2026-10-31' },
+    });
+    const response = await adminA.client.request(
+      'GET',
+      '/v1/analytics/export?from=2026-10-01&to=2026-10-31&format=csv',
+    );
+    expect(response.statusCode).toBe(200);
+    const lines = response.body.split(/\r?\n/);
+    expect(lines[0]).toMatch(/Desk pickups,Orders sold \(not cancelled\),Sales \(Tk\)$/);
+    expect(lines.find((line) => line.startsWith('2026-10-05,'))).toMatch(/,2,4000\.00$/);
+    expect(lines.find((line) => line.startsWith('2026-10-06,'))).toMatch(/,1,1000\.00$/);
+  });
+
+  it('shows no other brand the sales', async () => {
+    const response = await adminB.client.request(
+      'GET',
+      '/v1/analytics/dashboard?from=2026-10-01&to=2026-10-31',
+    );
+    expect(response.statusCode).toBe(200);
+    const view = body<SalesView>(response);
+    expect(view.totals).toMatchObject({ salesOrders: 0, salesPoisha: '0' });
+    expect(view.agents.some((row) => row.userId === seller.userId)).toBe(false);
   });
 });

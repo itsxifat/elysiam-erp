@@ -4746,3 +4746,48 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   `erp-server:2c17afcb983d` on both; APIs healthy; the station's routes answer 401 signed out and the
   removed courier route 404; no error logged since the start; erp.elysiam.bd and erp.beownz.com 200.
 - **New dependencies:** none.
+
+## 2026-11-16 · Analytics: sales beside delivered revenue (D-1032)
+
+- **Asked by the owner:** analytics showed only delivered revenue; show the daily sales value too,
+  "how many ordered confirmed today", with orders cancelled later wiped out, to see what the staff
+  sell each day; delivered revenue stays as the money and accounts figure.
+- **What a sale is (D-1032):** an order first confirmed on a Dhaka day and not cancelled now, at
+  goods value after discounts without delivery (`items − discount`, as delivered revenue, D-255),
+  for whoever confirmed it. Read live (`OrdersApi.salesDays`, one indexed read), not from the
+  rollups, so a cancellation days later takes the order out of its day at once. An edited packed
+  order (D-922) keeps the first order's day and seller at the live order's value (the chain through
+  `replaces_order_id`); an exchange's replacement is not a sale. ASSUMED: a return stays a sale.
+- **Screens:** Analytics leads with Sales today, Sales for the period (sparkline), Delivered
+  revenue and Gross profit (or average order); Confirmed and Delivery success move into the Orders
+  statement; then Sales by staff (orders sold, sales, delivered, delivered revenue, mean pickup;
+  the best seller first) and Sales by day (with delivered revenue beside it, newest first). The
+  Overview's Confirmed card is now Sales, with today's figure in its line. The export appends
+  "Orders sold (not cancelled)" and "Sales (Tk)" after the existing columns.
+- **The first download's budget:** the deployed commit had 138 bytes left of check:bundle's
+  250 KB; the new strings took them. The Overview's revenue chart now loads after the figures,
+  as the analytics page's does, `dayLabel` lives in a dashboard-only module, and the strings were
+  kept short: 249.96 KB.
+- **On production (Elysiam, read-only, 2026-11-16):** the query runs in about 5 ms over the
+  month; 33 orders and Tk 31,584 sold so far today; one edited-order chain; every confirmed order
+  has a confirmer.
+- **Tests:** domain `sales.test.ts` 4 (worked example, a day outside the period, the tie-break, and
+  a fast-check property that the total is the sum of the days and of the people). Server
+  `analytics.e2e.test.ts` 12/12 on real Postgres (+4: the day's sales by seller at goods value
+  across the Dhaka midnight, the edited order's chain, the exchange left out, a pending order left
+  out, today inside and outside the period; a cancellation wiping the sale with no recompute; the
+  export's appended columns; another brand sees none of it). Console: `format.test.ts` (the day's
+  label in any time zone) and a stubbed Playwright spec `analytics-sales.spec.ts` 2/2 (both pages,
+  light and dark), screenshots in `docs/review/daily-sales/`.
+- **Gate:** `pnpm verify` stops at its format check on this machine: `prettier --check .` reads
+  the m57 worktree under `.claude/worktrees/` (the ignore file's paths are anchored at the root).
+  Run step by step with that folder ignored: format, lint, typecheck, build, check:bundle
+  (249.96 KB), white-label, migrations, schema, routes, i18n and api-client pass. The full suite:
+  4,940 passed, 95 failed in 12 files (pack-station, labels, camera, handover, orders, advances,
+  workflow, default-courier, offers, marketplace, domain's self-approval), each failing
+  identically, test by test, on the deployed `1cdec16d`; most are fixtures that pack before
+  printing the label, which 347834ca refuses. None new.
+- **Follow-ups:** the mother ERP's brand reports read the rollups, so they show no sales yet;
+  `preview:seed` stops at its first pack ("label not printed", since 347834ca enforced booked →
+  labelled → packed), so `preview:local` cannot finish until the seed books and prints first.
+- **New dependencies:** none.

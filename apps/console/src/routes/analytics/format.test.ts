@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { dayLabel } from './day-label.js';
 import { duration, signedPercent } from './format.js';
 
 describe('the analytics formats', () => {
@@ -15,5 +16,10 @@ describe('the analytics formats', () => {
     expect(duration(45, templates)).toBe('45 s');
     expect(duration(725, templates)).toBe('12 min 5 s');
     expect(duration(null, templates)).toBe('—');
+  });
+
+  it('names the day a Dhaka date fell on, whatever the viewer’s own time zone', () => {
+    expect(dayLabel('2026-11-16')).toBe('Mon 16 Nov 2026');
+    expect(dayLabel('2026-01-01')).toBe('Thu 1 Jan 2026');
   });
 });

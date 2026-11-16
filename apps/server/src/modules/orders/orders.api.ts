@@ -377,6 +377,19 @@ export interface AnalyticsOrderFact {
   readonly deliveredCostPoisha: Poisha;
 }
 
+/**
+ * What the desk sold on one Asia/Dhaka day, for one confirmer (D-1032): orders first
+ * confirmed that day and not cancelled since, at goods value after discounts, without the
+ * delivery charge. No buyer, no cost.
+ */
+export interface SalesDay {
+  readonly businessDate: string;
+  /** Who confirmed them; null where no confirmer was recorded (an imported order). */
+  readonly userId: string | null;
+  readonly orders: number;
+  readonly valuePoisha: Poisha;
+}
+
 /** A SKU's delivered units in a period, for the dashboard's best sellers (M24). */
 export interface TopSku {
   readonly skuId: string;
@@ -813,6 +826,17 @@ export interface OrdersApi {
     orgId: string,
     range: { readonly from: string; readonly to: string },
   ): Promise<readonly AnalyticsOrderFact[]>;
+
+  /**
+   * What the desk sold per Asia/Dhaka day and confirmer, `from` to `to` inclusive (D-1032),
+   * read live so a cancellation takes an order out of the day it was sold on at once. An
+   * edited packed order's sale stays with the first order's day and confirmer.
+   */
+  salesDays(
+    tx: Tx,
+    orgId: string,
+    range: { readonly from: string; readonly to: string },
+  ): Promise<readonly SalesDay[]>;
 
   // --- M34: the website ------------------------------------------------------------
 
@@ -2534,6 +2558,20 @@ export class OrdersApiService implements OrdersApi {
         deliveredCostPoisha: poisha(row.delivered_on === null ? 0n : cost),
       };
     });
+  }
+
+  async salesDays(
+    tx: Tx,
+    orgId: string,
+    range: { readonly from: string; readonly to: string },
+  ): Promise<readonly SalesDay[]> {
+    const rows = await repo.salesDayRows(tx, orgId, range.from, range.to);
+    return rows.map((row) => ({
+      businessDate: row.business_date,
+      userId: row.user_id,
+      orders: row.orders,
+      valuePoisha: poisha(BigInt(row.value_poisha)),
+    }));
   }
 
   async buyerIdByPhone(tx: Tx, orgId: string, phoneE164: string): Promise<string | undefined> {
