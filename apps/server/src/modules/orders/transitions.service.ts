@@ -817,7 +817,7 @@ export class TransitionsService {
       branchId: order.branch_id,
       memo: `Order ${order.order_no}`,
     };
-    // D-1033: a free order of units carried at nothing has no journal; it is still delivered.
+    // D-1035: a free order of units carried at nothing has no journal; it is still delivered.
     if (!deliveryPostsNothing(delivered)) {
       const journal = await this.ledger.post(
         tx,

@@ -372,7 +372,7 @@ export interface ExchangeReturnTotals {
  * **The returned value is what the delivery booked, by the delivery's own rule.** It is the
  * net item value of the delivered units before the exchange less that of the units still
  * delivered after it, both through `computePartialDelivery` with the order-level discount, as
- * the delivery journal priced them (D-1033, the same rule as D-1028's partial returns). It
+ * the delivery journal priced them (D-1034, the same rule as D-1028's partial returns). It
  * used to be each returned line's own net, which left the order-level discount out: a ৳1,500
  * item with ৳600 off the whole order was booked at ৳900 and credited back at ৳1,500, so the
  * exchange reversed revenue that was never recognised and owed the buyer store credit they

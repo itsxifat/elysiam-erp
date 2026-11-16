@@ -113,7 +113,7 @@ export function orderDeliveredDraft(input: OrderDeliveredInput): JournalDraft {
 
   const earned = add(input.netItemsPoisha, input.deliveryChargePoisha);
   /*
-   * A delivery worth nothing (D-1033): a gift, a free replacement, both items and delivery at
+   * A delivery worth nothing (D-1035): a gift, a free replacement, both items and delivery at
    * nothing. It has no revenue lines, but the units still left at their cost, so the journal
    * is the cost pair alone (and whatever the rider collected regardless, as an over-collection
    * to Sales discounts). It used to be refused, and the order stayed shipped with its cost in

@@ -2443,7 +2443,7 @@ export class OrdersService {
             dispatchUnitCostPoisha: poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0')),
           })),
           // The credit is what the delivery booked on these units, the order's own discount
-          // included (D-1033): without it a whole-order discount came back as store credit.
+          // included (D-1034): without it a whole-order discount came back as store credit.
           orderDiscountPoisha: poisha(orderLevelDiscount(order, lines)),
         });
 

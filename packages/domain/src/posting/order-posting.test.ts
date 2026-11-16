@@ -204,7 +204,7 @@ describe('orderDeliveredDraft (§7, D-003)', () => {
     expect(net(draft, accountIdFor('sales_discounts'))).toBe(0n);
   });
 
-  it('posts a free delivery as its cost alone, and nothing for nothing (D-1033)', () => {
+  it('posts a free delivery as its cost alone, and nothing for nothing (D-1035)', () => {
     const free = {
       orderId: ORDER_ID,
       occurredAt: AT,
