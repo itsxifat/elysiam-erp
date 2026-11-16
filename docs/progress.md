@@ -4787,6 +4787,11 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   workflow, default-courier, offers, marketplace, domain's self-approval), each failing
   identically, test by test, on the deployed `1cdec16d`; most are fixtures that pack before
   printing the label, which 347834ca refuses. None new.
+- **Deployed 2026-11-16** to both brands (`deploy.sh … all 88bc7ce8`, from the branch, as the
+  last two fixes; `main` is checked out in the m57 worktree and was not moved). No migration.
+  API, worker and camera on `erp-server:88bc7ce8f397` on both, healthy; the dashboard answers 401
+  signed out; no error logged since the restart; erp.elysiam.bd and erp.beownz.com 200, serving
+  the new console.
 - **Follow-ups:** the mother ERP's brand reports read the rollups, so they show no sales yet;
   `preview:seed` stops at its first pack ("label not printed", since 347834ca enforced booked →
   labelled → packed), so `preview:local` cannot finish until the seed books and prints first.
