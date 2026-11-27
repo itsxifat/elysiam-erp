@@ -2015,7 +2015,10 @@ D-551 to D-556. Four pieces the old website ran, now the ERP's:
   `labelsAwaited` holds label scans and Close lot until they are printed. A page stands only while
   no page was printed at another count after it, and a code of the whole order is refused on an
   order in several lots, so an old sticker does not come back. A count is never more than the
-  pieces can fill and is fixed once the order is packed.
+  pieces can fill and is fixed once the order is packed. A piece that would leave a later lot
+  without one of its own is refused before it goes in (`judgeLotPiece`, D-1049), and a Pack from
+  outside the station waits while the station has started an order in several lots and not closed
+  every lot (`judgePackLots`, D-1050), so no order is packed with lots that never were.
 - **Lot by lot** (M53, D-946 to D-950): a label's and a slip's barcode is the order's ten digits and
   two for the lot, `00` for an order in one lot and `01` to `20` for each of several; a code printed
   for another count is refused. Lots may go to the courier on different days (the handover lists an

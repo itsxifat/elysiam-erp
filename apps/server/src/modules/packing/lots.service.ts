@@ -10,6 +10,7 @@ import {
   judgeConfirmLots,
   judgeHandoverScan,
   judgeLotCount,
+  judgePackLots,
   lotCountLimit,
   piecesByLot,
 } from '@elysium/domain/packing';
@@ -324,6 +325,44 @@ export class LotsService implements ParcelObserver, HandoverGuard, OnModuleInit 
     input: { readonly orgId: string; readonly orderId: string; readonly orderNo: string },
   ): Promise<void> {
     await assertLabelsPrinted(tx, input);
+    await this.assertNotHalfPacked(tx, input);
+  }
+
+  /**
+   * D-1050: an order in several lots that the packing station has started is packed there, lot
+   * by lot (`judgePackLots`). The order page's Pack in the middle left the station's session open
+   * with lots never packed, every later scan refused as "already packed", the count fixed and the
+   * handover waiting for labels of bags that do not exist (ELY-2611-01109). The station's own
+   * Finish passes: it closes the last lot before it packs. Only reads, after the order's lock.
+   */
+  private async assertNotHalfPacked(
+    tx: Tx,
+    input: { readonly orgId: string; readonly orderId: string; readonly orderNo: string },
+  ): Promise<void> {
+    const lotCount = await labels.lotCountOf(tx, input.orgId, input.orderId);
+    if (lotCount <= 1) return;
+    const session = await station.sessionByOrder(tx, input.orgId, input.orderId);
+    if (session?.status !== 'open') return;
+    const [closures, recordings, scans] = await Promise.all([
+      labels.closuresOf(tx, input.orgId, session.id),
+      rec.recordingsOf(tx, input.orgId, session.id),
+      station.scansOf(tx, input.orgId, session.id),
+    ]);
+    // Started: a lot's label scanned (its recording), a piece in, or a lot already closed.
+    const started =
+      recordings.length > 0 ||
+      closures.length > 0 ||
+      scans.some((scan) => scan.outcome === 'accepted');
+    const verdict = judgePackLots({
+      lotCount,
+      station: started ? { closedLots: closures.length } : null,
+    });
+    if (verdict === 'ok') return;
+    const open = closures.length + 1;
+    throw new PackingError(
+      'ORDER_BEING_PACKED',
+      `Order ${input.orderNo} is being packed at the packing station in ${String(lotCount)} lots, and lot ${String(open)} is still open there: finish it at the station. If everything went in one bag, change its Lots to 1 at the station and print the new label.`,
+    );
   }
 
   /**

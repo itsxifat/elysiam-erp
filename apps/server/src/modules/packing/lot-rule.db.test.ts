@@ -591,3 +591,124 @@ describe('the packer revises the count (D-942, D-943)', () => {
     expect(row?.revised).toBeNull();
   });
 });
+
+/**
+ * ELY-2611-01109 (D-1049, D-1050): seven pieces confirmed in two lots, every piece scanned into
+ * lot 1, so lot 1 could not close and the order could not finish; the order page's Pack then
+ * packed it with lot 2 never packed, every later scan at the station was "already packed", and
+ * the count was fixed.
+ */
+describe('a lot never takes the piece a later lot needs (D-1049, D-1050)', () => {
+  /** A confirmed order of `pieces` in `count` lots, its labels printed, open at the station. */
+  async function atTheStation(pieces: number, count: number) {
+    const placed = await seedPieces('confirmed', pieces);
+    await setStoredLots(placed.id, count);
+    await printLabels(placed, count);
+    // The label that opens it starts lot 1: the lot's own code, or the order's for one lot.
+    const opened = await station.open(context(), request(), {
+      code: count === 1 ? placed.orderNo : lotCode(placed.orderNo, 1),
+    });
+    return { placed, sessionId: opened.session.id };
+  }
+
+  async function sessionStatus(sessionId: string): Promise<string> {
+    return withSystem(
+      async (tx) =>
+        (
+          await tx.execute<{ status: string }>(
+            sql`select status from packing.sessions where org_id = ${ORG_A} and id = ${sessionId}`,
+          )
+        )[0]?.status ?? '',
+      { orgId: ORG_A },
+    );
+  }
+
+  it('refuses the piece that would leave lot 2 empty, unrecorded, and packs it lot by lot', async () => {
+    const { placed, sessionId } = await atTheStation(3, 2);
+    expect((await scan(sessionId, shirt.barcode)).accepted).toBe(true);
+    expect((await scan(sessionId, shirt.barcode)).accepted).toBe(true);
+
+    // The third would leave nothing for lot 2: refused before it goes in.
+    const refused = await refusal(scan(sessionId, shirt.barcode));
+    expect(refused).toContain('PACKING_LOT_FULL');
+    expect(refused).toContain('Lot 2 still needs a piece of its own');
+    const view = await station.get(context(), request(), sessionId);
+    expect(view.lots?.pieces).toEqual([
+      { lot: 1, pieces: 2 },
+      { lot: 2, pieces: 0 },
+    ]);
+
+    // Lot 1's label closes it, and the same piece starts lot 2.
+    await pastReread();
+    expect((await scan(sessionId, lotCode(placed.orderNo, 1))).label?.action).toBe('lot_closed');
+    await pastReread();
+    expect((await scan(sessionId, lotCode(placed.orderNo, 2))).label?.action).toBe('started');
+    expect((await scan(sessionId, shirt.barcode)).accepted).toBe(true);
+    await pastReread();
+    expect((await scan(sessionId, lotCode(placed.orderNo, 2))).label?.action).toBe('finished');
+    expect(await orderStatus(placed.id)).toBe('packed');
+    expect(await sessionStatus(sessionId)).toBe('completed');
+  });
+
+  it('lets a piece go anywhere in one lot, and fills the last lot to the end', async () => {
+    const one = await atTheStation(3, 1);
+    for (let piece = 0; piece < 3; piece += 1) {
+      expect((await scan(one.sessionId, shirt.barcode)).accepted).toBe(true);
+    }
+    const three = await atTheStation(3, 3);
+    expect((await scan(three.sessionId, shirt.barcode)).accepted).toBe(true);
+    expect(await refusal(scan(three.sessionId, shirt.barcode))).toContain(
+      'Lots 2 to 3 still need a piece each',
+    );
+  });
+
+  it('refuses the order page’s Pack while the station has the order’s lots open', async () => {
+    const { placed, sessionId } = await atTheStation(3, 2);
+    expect((await scan(sessionId, shirt.barcode)).accepted).toBe(true);
+
+    const refused = await refusal(orders.transition(context(), request(), placed.id, 'pack'));
+    expect(refused).toContain('ORDER_BEING_PACKED');
+    expect(refused).toContain('lot 1 is still open there');
+    // The bulk Pack reports it against that order.
+    const bulk = await harness.app
+      .get(DeskService)
+      .bulkTransition(context(), request(), [placed.id], 'pack');
+    expect(bulk.moved).toBe(0);
+    expect(bulk.results[0]).toMatchObject({ ok: false, code: 'ORDER_BEING_PACKED' });
+    expect(await orderStatus(placed.id)).toBe('confirmed');
+
+    // Still refused with lot 1 closed and lot 2 open; the station's own Finish packs it.
+    await pastReread();
+    expect((await scan(sessionId, lotCode(placed.orderNo, 1))).label?.action).toBe('lot_closed');
+    expect(await refusal(orders.transition(context(), request(), placed.id, 'pack'))).toContain(
+      'lot 2 is still open there',
+    );
+    await pastReread();
+    expect((await scan(sessionId, lotCode(placed.orderNo, 2))).label?.action).toBe('started');
+    expect((await scan(sessionId, shirt.barcode)).accepted).toBe(true);
+    expect((await scan(sessionId, shirt.barcode)).accepted).toBe(true);
+    await station.complete(context(), request(), sessionId);
+    expect(await orderStatus(placed.id)).toBe('packed');
+  });
+
+  it('packs from the order page as before: one lot, or lots the station never started', async () => {
+    const neverStarted = await seedPieces('confirmed', 2);
+    await setStoredLots(neverStarted.id, 2);
+    await printLabels(neverStarted, 2);
+    await orders.transition(context(), request(), neverStarted.id, 'pack');
+    expect(await orderStatus(neverStarted.id)).toBe('packed');
+
+    // Opened at the station but nothing scanned into it: no lot started.
+    const opened = await seedPieces('confirmed', 2);
+    await setStoredLots(opened.id, 2);
+    await printLabels(opened, 2);
+    await station.open(context(), request(), { orderId: opened.id });
+    await orders.transition(context(), request(), opened.id, 'pack');
+    expect(await orderStatus(opened.id)).toBe('packed');
+
+    const oneLot = await atTheStation(2, 1);
+    expect((await scan(oneLot.sessionId, shirt.barcode)).accepted).toBe(true);
+    await orders.transition(context(), request(), oneLot.placed.id, 'pack');
+    expect(await orderStatus(oneLot.placed.id)).toBe('packed');
+  });
+});

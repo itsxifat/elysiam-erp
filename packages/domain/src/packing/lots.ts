@@ -121,6 +121,29 @@ export function openLot(lotCount: number, closedLots: number): number | null {
   return closedLots >= lotCount ? null : closedLots + 1;
 }
 
+/**
+ * Whether one more piece may go into the open lot (D-1049). Every lot after it still needs a
+ * piece of its own (D-807), so the piece that would leave them fewer than one each is refused
+ * before it goes in: the packer closes this lot (its label again) and the piece starts the next,
+ * or makes fewer lots. Without this every piece could go into lot 1 of 2, and then lot 1 could
+ * not close (`too_few_left`) and the order could not finish (`lots_open`), with no way forward
+ * at the table but taking pieces back out.
+ */
+export function judgeLotPiece(input: {
+  readonly lotCount: number;
+  readonly closedLots: number;
+  readonly unitsRequired: number;
+  /** Pieces in the box across every lot, before this one. */
+  readonly unitsPacked: number;
+}): 'ok' | 'later_lots_need_pieces' {
+  const open = openLot(input.lotCount, input.closedLots);
+  if (open === null) return 'ok';
+  const lotsAfter = input.lotCount - open;
+  if (lotsAfter <= 0) return 'ok';
+  const leftAfterThis = input.unitsRequired - input.unitsPacked - 1;
+  return leftAfterThis < lotsAfter ? 'later_lots_need_pieces' : 'ok';
+}
+
 export type LotCloseRefusal = 'all_closed' | 'last_lot' | 'empty' | 'too_few_left';
 
 /**
@@ -160,6 +183,24 @@ export function judgeLotFinish(input: {
   if (input.closedLots < input.lotCount - 1) return 'lots_open';
   if (input.piecesInLot < 1) return 'empty';
   return 'ok';
+}
+
+/**
+ * Whether an order's lots let it be packed now (D-1050), asked by every Pack: the order page's,
+ * the bulk one and the station's own Finish. An order in several lots that the packing station
+ * has started is packed there, lot by lot, and only when every lot is closed: the station's Finish
+ * closes the last one before it packs. A Pack from anywhere else in the middle would leave the
+ * station's lots half done for good: the station refuses every scan of a packed order, the count
+ * is fixed once packed (D-944), and the handover still waits for a label of every lot (D-808).
+ * One lot, or an order the station never started, is packed from anywhere, as before.
+ */
+export function judgePackLots(input: {
+  readonly lotCount: number;
+  /** The order's open session at the station, if it has started (a lot's label or a piece). */
+  readonly station: { readonly closedLots: number } | null;
+}): 'ok' | 'being_packed' {
+  if (input.lotCount <= 1 || input.station === null) return 'ok';
+  return input.station.closedLots >= input.lotCount ? 'ok' : 'being_packed';
 }
 
 /** Pieces per lot from the station's scans (accepted adds one, removed takes one away). */

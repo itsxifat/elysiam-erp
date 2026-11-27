@@ -610,6 +610,8 @@ export const ERROR_CODES = [
   'PACKING_NOTHING_TO_REMOVE',
   /** M51 (D-930): a piece was scanned before the parcel's label started its lot's recording. */
   'PACKING_LABEL_FIRST',
+  /** D-1049: the lots after the open one still need a piece each: close this lot, or make fewer lots. */
+  'PACKING_LOT_FULL',
   /** M51 (D-934): the order is not on its way back (nor partly delivered), so it is not received as a return now. */
   'PACKING_NOT_RETURNABLE',
   /** The file is not this person's stored, private packing video, or is already another part's. */
@@ -718,6 +720,8 @@ export const ERROR_CODES = [
   'LABEL_NOT_BOOKED',
   /** An order is packed only once every lot's label is printed with its consignment (D-928). */
   'ORDER_LABEL_NOT_PRINTED',
+  /** D-1050: the packing station is packing this order's lots: finish them there, not with Pack. */
+  'ORDER_BEING_PACKED',
   /** An order goes to the courier only once it is packed (D-928). */
   'ORDER_NOT_PACKED',
   // M47: phone calls through Envo (D-830 to D-853)

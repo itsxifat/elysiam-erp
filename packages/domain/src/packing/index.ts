@@ -87,6 +87,8 @@ export {
   judgeLotClose,
   judgeLotCount,
   judgeLotFinish,
+  judgeLotPiece,
+  judgePackLots,
   lotCode,
   lotContents,
   lotCountLimit,

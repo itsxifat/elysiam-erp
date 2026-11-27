@@ -4869,3 +4869,44 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   each the known "label not printed" / "not packed yet" gate from 347834ca (same files and counts
   as before), so the exchange and delivery paths are proven by the domain tests, not end to end.
 - **New dependencies:** none.
+
+## 2026-11-27 · Packing: no lot takes a later lot's piece; no Pack of a half-packed order (D-1049, D-1050)
+
+- **Asked:** the owner, about ELY-2611-01109: "it cannot be made 1 lot. so it auto made 2 lot but
+  our packer packed all product in 1 lot and after that packed. whenever we try to pack the second
+  lot it says already packed. also we cannot make it 1 lot … identify the problem and solve it
+  carefully. and override on data this parcel is handed over to courier."
+- **Found (Elysiam's audit log and API log, read only):** 7 pieces, above the brand's limit of 5,
+  confirmed in 2 lots (11:36). At the station every piece went into lot 1 (13:31), as a piece was
+  judged only against the whole order; lot 1's label then could not close it (`too_few_left`,
+  three times) nor Close lot (three 409s), and Finish needed lot 1 closed. At 13:44 the order
+  page's Pack packed it with the session open and lot 2 never packed: every later scan was
+  "already packed", Lots was `LOTS_LOCKED` (D-944, 14:10), and the handover took lot 1 (14:02) but
+  Ship waited for lot 2 (five 409s). No other order of the three brands was in that state.
+- **D-1049:** `judgeLotPiece`: the piece that would leave the lots after the open one fewer than
+  one each is refused before it goes in, `PACKING_LOT_FULL`, unrecorded (as D-930's label-first).
+- **D-1050:** `judgePackLots` in the Pack guard (`LotsService.assertPackable`, reads only, after
+  the order's lock): an order in several lots whose open station session started and has not
+  closed every lot is refused `ORDER_BEING_PACKED`, the order page's and the bulk Pack alike; the
+  station's Finish passes (it closes the last lot first).
+- **The order, repaired on production at the owner's request** (one transaction in the api
+  container through the app's own services, a dry run first, the owner's account, each audit row
+  `via: 'data-fix'`): one lot (its only bag, scanned at the handover), the station's session
+  completed, then `ship` through the state machine: shipped 15:17 UTC, the handover journal
+  (`order:<id>:handover`, Dr 1310 / Cr 1300, Tk 2,590.00), seven pieces dispatched from their
+  reservations, the consignment's handover time. The script is not in the repo (its ids are one
+  order's); D-1050 records what it did.
+- **Tests:** domain `lots.test.ts` +3: the order's own case, a fast-check property that a packer
+  following the rules always has a piece, a close or the finish to make (it finds the dead end at
+  once with the rule switched off), and `judgePackLots`. `lot-rule.db.test.ts` +4 on real
+  Postgres: the third piece of three refused in lot 1 of 2 and the order packed lot by lot; one
+  lot and the last lot take every piece; the order page's and bulk Pack refused with lot 1 open
+  and with lot 2 open, the station's Finish packing it; Pack as before for one lot, an order the
+  station never started, and one only opened there.
+- **Gate:** format, lint, typecheck, build, bundle, white-label, migrations, schema, routes, i18n
+  and api-client (regenerated: the two codes) pass. Full suite: 4,920 passed, 98 failed in 15
+  files; the same 98 fail on 0e0e077e without this change (both runs compared test by test): the
+  known "label not printed" / "label not booked" fixtures and the domain's self-approval check.
+- **Built on 0e0e077e** (what the brands run), on its own branch: M58 is not deployed and not in
+  it; merge this into M58 before M58 ships.
+- **New dependencies:** none. No migration.

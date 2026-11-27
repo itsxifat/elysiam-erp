@@ -10,6 +10,8 @@ import {
   judgeLotClose,
   judgeLotCount,
   judgeLotFinish,
+  judgeLotPiece,
+  judgePackLots,
   deliveredFromLots,
   lotCode,
   lotContents,
@@ -340,6 +342,93 @@ describe('packing by lot (D-807)', () => {
   });
 });
 
+describe('a piece never takes a later lot’s last piece (D-1049)', () => {
+  it('refuses the seventh piece of seven into lot 1 of 2, and takes it into lot 2', () => {
+    // ELY-2611-01109: seven pieces, two lots, every piece scanned into lot 1.
+    const order = { lotCount: 2, unitsRequired: 7 };
+    expect(judgeLotPiece({ ...order, closedLots: 0, unitsPacked: 5 })).toBe('ok');
+    expect(judgeLotPiece({ ...order, closedLots: 0, unitsPacked: 6 })).toBe(
+      'later_lots_need_pieces',
+    );
+    expect(judgeLotPiece({ ...order, closedLots: 1, unitsPacked: 6 })).toBe('ok');
+    // One lot, or the last lot: every piece may go in.
+    expect(judgeLotPiece({ lotCount: 1, unitsRequired: 7, closedLots: 0, unitsPacked: 6 })).toBe(
+      'ok',
+    );
+    expect(judgeLotPiece({ lotCount: 3, unitsRequired: 3, closedLots: 0, unitsPacked: 0 })).toBe(
+      'ok',
+    );
+    expect(judgeLotPiece({ lotCount: 3, unitsRequired: 3, closedLots: 0, unitsPacked: 1 })).toBe(
+      'later_lots_need_pieces',
+    );
+  });
+
+  it('never leaves the table without a way forward: a piece, a close or the finish', () => {
+    const act: fc.Arbitrary<Act> = fc.oneof(
+      fc.constant<Act>({ kind: 'scan' }),
+      fc.constant<Act>({ kind: 'remove' }),
+      fc.constant<Act>({ kind: 'close' }),
+      fc.constant<Act>({ kind: 'finish' }),
+    );
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 12 }).chain((unitsRequired) =>
+          fc.tuple(
+            // D-943: never more lots than pieces.
+            fc.integer({ min: 1, max: Math.min(6, unitsRequired) }),
+            fc.constant(unitsRequired),
+            fc.array(act, { maxLength: 60 }),
+          ),
+        ),
+        ([lotCount, unitsRequired, acts]) => {
+          const scans: { lot: number; outcome: string }[] = [];
+          let closed = 0;
+          let finished = false;
+          const state = () => {
+            const lot = openLot(lotCount, closed);
+            const pieces = piecesByLot(scans);
+            const packed = [...pieces.values()].reduce((sum, value) => sum + value, 0);
+            return { lot, packed, inLot: lot === null ? 0 : (pieces.get(lot) ?? 0) };
+          };
+          const canScan = (packed: number) =>
+            packed < unitsRequired &&
+            judgeLotPiece({ lotCount, closedLots: closed, unitsRequired, unitsPacked: packed }) ===
+              'ok';
+          const canClose = (inLot: number, packed: number) =>
+            judgeLotClose({
+              lotCount,
+              closedLots: closed,
+              piecesInLot: inLot,
+              unitsRequired,
+              unitsPacked: packed,
+            }) === 'ok';
+          const canFinish = (inLot: number, packed: number) =>
+            packed === unitsRequired &&
+            judgeLotFinish({ lotCount, closedLots: closed, piecesInLot: inLot }) === 'ok';
+          for (const step of acts) {
+            const { lot, packed, inLot } = state();
+            if (finished || lot === null) break;
+            // Wherever the packer is, something moves the order on.
+            expect(canScan(packed) || canClose(inLot, packed) || canFinish(inLot, packed)).toBe(
+              true,
+            );
+            if (step.kind === 'scan' && canScan(packed)) {
+              scans.push({ lot, outcome: 'accepted' });
+            } else if (step.kind === 'remove' && inLot > 0) {
+              scans.push({ lot, outcome: 'removed' });
+            } else if (step.kind === 'close' && canClose(inLot, packed)) {
+              closed += 1;
+            } else if (step.kind === 'finish' && canFinish(inLot, packed)) {
+              closed += 1;
+              finished = true;
+            }
+          }
+        },
+      ),
+    );
+  });
+});
+
 describe('the handover (D-808)', () => {
   it('lets the order go exactly when every lot was scanned, in any order, repeats included', () => {
     fc.assert(
@@ -421,5 +510,18 @@ describe('the print queue (D-813, D-817, D-818)', () => {
     const since = new Date('2026-10-16T18:00:00Z');
     expect(ordersPerHour({ completed: 6, since, now: new Date('2026-10-16T18:30:00Z') })).toBe(6);
     expect(ordersPerHour({ completed: 9, since, now: new Date('2026-10-17T00:00:00Z') })).toBe(1.5);
+  });
+});
+
+describe('a Pack waits for the station’s lots (D-1050)', () => {
+  it('refuses a Pack of an order in several lots the station has started but not closed', () => {
+    // ELY-2611-01109: two lots, the station had started lot 1 and closed none.
+    expect(judgePackLots({ lotCount: 2, station: { closedLots: 0 } })).toBe('being_packed');
+    expect(judgePackLots({ lotCount: 3, station: { closedLots: 2 } })).toBe('being_packed');
+    // The station's Finish closes the last lot before it packs.
+    expect(judgePackLots({ lotCount: 2, station: { closedLots: 2 } })).toBe('ok');
+    // One lot, or nothing started at the station: packed from anywhere, as before.
+    expect(judgePackLots({ lotCount: 1, station: { closedLots: 0 } })).toBe('ok');
+    expect(judgePackLots({ lotCount: 2, station: null })).toBe('ok');
   });
 });

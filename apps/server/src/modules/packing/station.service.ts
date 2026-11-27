@@ -17,6 +17,7 @@ import {
   isPackScanRefusal,
   judgeLotClose,
   judgeLotFinish,
+  judgeLotPiece,
   judgePackLabelScan,
   judgePackRemoval,
   judgePackScan,
@@ -282,6 +283,12 @@ export class PackStationService {
           packed,
           scanned: found === undefined ? null : { skuId: found.skuId, productId: found.productId },
         });
+        // D-1049: a piece of the order, but the lots after this one still need one each, so it
+        // does not go in this bag. Refused before it is taken, as a piece before the label is
+        // (D-930): taking it would leave the lot unable to close and the order unable to finish.
+        if (outcome === 'accepted') {
+          await this.assertRoomInLot(tx, context.orgId, session, lot, needs, packed);
+        }
         await repo.insertScan(tx, {
           orgId: context.orgId,
           sessionId,
@@ -1001,6 +1008,39 @@ export class PackStationService {
       });
     }
     return chosen;
+  }
+
+  /**
+   * D-1049: one more piece may go into the open lot only while the lots after it can still get
+   * one each (`judgeLotPiece`). Otherwise the packer is told to close this lot first, or to make
+   * fewer lots when it really is one bag.
+   */
+  private async assertRoomInLot(
+    tx: Tx,
+    orgId: string,
+    session: repo.SessionRow,
+    lot: number,
+    needs: Parameters<typeof packProgress>[0],
+    packed: Parameters<typeof packProgress>[1],
+  ): Promise<void> {
+    const lotCount = await labels.lotCountOf(tx, orgId, session.order_id);
+    if (lotCount <= 1) return;
+    const closedLots = (await labels.closuresOf(tx, orgId, session.id)).length;
+    const progress = packProgress(needs, packed);
+    const verdict = judgeLotPiece({
+      lotCount,
+      closedLots,
+      unitsRequired: progress.unitsRequired,
+      unitsPacked: progress.unitsPacked,
+    });
+    if (verdict === 'ok') return;
+    const next = lot + 1;
+    throw new PackingError(
+      'PACKING_LOT_FULL',
+      lotCount - lot === 1
+        ? `Lot ${String(next)} still needs a piece of its own, so this one does not go in lot ${String(lot)}. Scan lot ${String(lot)}’s label to close it, then scan this piece into lot ${String(next)}. If everything goes in one bag, change Lots to 1 and print its new label.`
+        : `Lots ${String(next)} to ${String(lotCount)} still need a piece each, so this one does not go in lot ${String(lot)}. Scan lot ${String(lot)}’s label to close it, then go on with lot ${String(next)}. Or make fewer lots and print their new labels.`,
+    );
   }
 
   /** The lot the station is filling (D-807): after the closed ones, or the last when all are. */

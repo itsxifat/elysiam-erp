@@ -22,6 +22,8 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   PACKING_NOTHING_TO_REMOVE: 409,
   // M51 (D-930, D-934): label first; a return is received only from a parcel on its way back.
   PACKING_LABEL_FIRST: 409,
+  // D-1049: a later lot still needs this piece.
+  PACKING_LOT_FULL: 409,
   PACKING_NOT_RETURNABLE: 409,
   RETURN_RECEIPT_INVALID: 400,
   CONSIGNMENT_NOT_FOUND: 404,
@@ -53,6 +55,8 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   LABEL_NOT_BOOKED: 409,
   ORDER_LABEL_NOT_PRINTED: 409,
   ORDER_NOT_PACKED: 409,
+  // D-1050: the station is packing the order's lots.
+  ORDER_BEING_PACKED: 409,
 };
 
 export class PackingError extends Error {
