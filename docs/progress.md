@@ -4909,4 +4909,6 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   known "label not printed" / "label not booked" fixtures and the domain's self-approval check.
 - **Built on 0e0e077e** (what the brands run), on its own branch: M58 is not deployed and not in
   it; merge this into M58 before M58 ships.
+- **Deployed** b1ada53d to Elysiam, Beownz and Orvo on 2026-11-27 (`deploy.sh … all`): each
+  api healthy, each console answering; the two refusals are in each running build.
 - **New dependencies:** none. No migration.
