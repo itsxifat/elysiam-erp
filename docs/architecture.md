@@ -2028,8 +2028,11 @@ D-551 to D-556. Four pieces the old website ran, now the ERP's:
 - **Booking, printing and the handover, as run** (D-900 to D-905): Settings → Order workflow
   chooses when the courier is booked (`orders.courier_booking`: on confirm, the default since
   D-927, or by hand; on pack retired, D-928), and booking is what puts an order in Ready for label. A browser printer prints from every page of a
-  computer bound to its label terminal (the work dock's `BackgroundPrintStation`, one tab per
-  browser by a Web Lock), so its Online is printing. The courier portal (`/courier-portal`)
+  computer bound to its label terminal (the work dock's `BackgroundPrintStation`), so its Online
+  is printing: from the tab in front, one print at a time by a Web Lock taken only for that print
+  and never waited for, and from a tab behind only where Chrome prints without a dialog (D-1051:
+  a print from a tab behind freezes it until its dialog is answered). A job left being sent with
+  no word for two minutes can be printed again from the queue. The courier portal (`/courier-portal`)
   ships each order the moment its last lot is scanned. Every ship records the parcel's
   handover on its consignment (without waiting on its row). A parcel the courier has never said
   it had (every word read through today's vocabulary) the brand's hours after its handover

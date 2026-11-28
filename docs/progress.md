@@ -4912,3 +4912,49 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
 - **Deployed** b1ada53d to Elysiam, Beownz and Orvo on 2026-11-27 (`deploy.sh … all`): each
   api healthy, each console answering; the two refusals are in each running build.
 - **New dependencies:** none. No migration.
+
+## 2026-11-28 · Labels: the print station prints from the tab in front; a stuck print can be printed again (D-1051)
+
+- **Asked:** the owner: the label print "stuck in queue and some got stuck in sending … investigate
+  the reason and solve this asap, and deploy".
+- **Found (Elysiam's print jobs and API log, read only):** one printer, a browser printer on
+  Terminal 03. At 10:05:06 a Print of fourteen labels; the station fetched all fourteen pictures by
+  10:05:09 (each 200) and never answered, so they stayed `sending`; five reprints of them and a
+  test print after them stayed `queued` with no try, and the person cancelled the reprints. The
+  station's `GET /v1/labels/station/jobs` had come every 16 s since 09:02 (a throttled tab in the
+  background; 15 s in front) and stopped for 415 s right after the claim. Reproduced in Google
+  Chrome with a page of the station's shape: `print()` in a tab in the background returns at once,
+  then the whole page freezes (no timer, no fetch) until the tab is brought forward and its dialog
+  answered; with `--kiosk-printing` it prints at once and nothing freezes. D-900's station lived in
+  the one tab holding the terminal's lock, in front or not, and that frozen tab kept the lock, so
+  no tab printed. The queue had no button for a `sending` job. The 32 "could not be fetched (500)"
+  failures (2026-11-21 to 27) are older: none since the 2026-11-27 deploy, and their logs went
+  with the container.
+- **Console (`background-station.tsx`):** every tab of a label computer runs the station; a print
+  takes `erp.print-station:<terminal>` only for itself with `ifAvailable` (never waits on a frozen
+  tab) and reads the list again inside it; only a tab in front prints, or any tab on a computer
+  whose last print needed no dialog (`erp.print-station.silent`, learnt from each print); a tab
+  that went behind between claim and print does not print (`NotPrintedNow`) and leaves the claim
+  to a tab in front; a held lock shows "Printing in another tab" with what to do. Limits on every
+  wait before the print (a picture's fetch 30 s with its bytes, a failed picture at once, a
+  picture drawing 20 s); the word is said again on a network error. Pause holds every tab.
+  The queue shows a job sent over two minutes ago with no word as stuck, with Print again and
+  Cancel.
+- **Server:** `requeueJob` (was `requeueFailed`): Retry takes a failed job or a `sending` one older
+  than `PRINT_SENDING_STALE_MS`, back to `queued` with no computer; jobs carry `sendingAt`. No
+  migration (the job trigger already lets a sending job move).
+- **Tests:** `background-station.test.tsx` (20): the lock never waited for, a tab behind claims
+  nothing until brought forward, a held lock claims nothing and says so, Pause in every tab, the
+  next batch (own sending jobs, never twice, one printer, 50 at most), a broken or stalled picture
+  fails instead of waiting for ever, no print once behind; `queue-panels.test.tsx` +3 (stuck);
+  `labels.e2e.test.ts` +1 on real Postgres with Gotenberg: a claim left unanswered, Retry refused
+  while fresh, the queue's `sendingAt`, Retry once stale, a second computer prints it, the frozen
+  one's late word refused, the audit row.
+- **Gate:** format, lint, typecheck, build, bundle (249,954 bytes; the running build 249,963),
+  white-label, migrations, schema, routes, i18n and api-client pass. Console suite 398 passed.
+  Packing server tests: 51 failed on this branch and the same 51 on c3228db7 without it (compared
+  test by test: the known "label not booked" fixtures), one more passed. The full suite was not
+  run (red before this change, see 2026-11-27).
+- **Built on c3228db7** (b1ada53d, what the brands run, plus its docs), on its own branch: M58 is
+  not in it; merge this into M58 before M58 ships.
+- **New dependencies:** none.
