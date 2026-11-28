@@ -397,9 +397,17 @@ export class PrintingService {
             'That printer is no longer in use. Print it again elsewhere.',
           );
         }
-        const queued = await repo.requeueFailed(tx, context.orgId, jobId);
+        const queued = await repo.requeueJob(
+          tx,
+          context.orgId,
+          jobId,
+          new Date(Date.now() - PRINT_SENDING_STALE_MS),
+        );
         if (queued === undefined) {
-          throw new PackingError('PRINT_JOB_STATE', 'Only a failed print can be tried again.');
+          throw new PackingError(
+            'PRINT_JOB_STATE',
+            'Only a failed print, or one stuck being sent, can be tried again.',
+          );
         }
         await this.dispatch(tx, context.orgId, queued, printer);
         await this.audit.record(tx, {
@@ -1443,6 +1451,7 @@ export class PrintingService {
       attempts: job.attempts,
       lastError: job.last_error,
       createdAt: iso(job.created_at) ?? '',
+      sendingAt: iso(job.sending_at),
       printedAt: iso(job.printed_at),
       failedAt: iso(job.failed_at),
     };

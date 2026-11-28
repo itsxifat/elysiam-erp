@@ -718,15 +718,23 @@ export async function markAttemptFailed(
   return rows[0];
 }
 
-export async function requeueFailed(
+/**
+ * Retry: a failed job, or one left `sending` with no word for longer than `staleBefore` allows
+ * (D-1051: a print station frozen by a print dialog in a tab in the background), back to
+ * queued for any computer of its terminal, its tries counted afresh.
+ */
+export async function requeueJob(
   tx: Tx,
   orgId: string,
   id: string,
+  staleBefore: Date,
 ): Promise<JobRow | undefined> {
   const rows = await tx.execute<JobRow>(sql`
     update packing.print_jobs
-       set state = 'queued', attempts = 0, failed_at = null, updated_at = now()
-     where org_id = ${orgId} and id = ${id} and state = 'failed'
+       set state = 'queued', attempts = 0, failed_at = null, device_id = null, updated_at = now()
+     where org_id = ${orgId} and id = ${id}
+       and (state = 'failed'
+            or (state = 'sending' and sending_at < ${staleBefore.toISOString()}::timestamptz))
     returning ${JOB_COLUMNS}
   `);
   return rows[0];

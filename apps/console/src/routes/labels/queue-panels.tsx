@@ -335,6 +335,9 @@ function JobsTable({
                 {job.state === 'failed' && job.lastError !== null ? (
                   <p className="text-xs text-destructive-text">{job.lastError}</p>
                 ) : null}
+                {isStuck(job) ? (
+                  <p className="text-xs text-warning-subtle-foreground">{t('lb.job.stuck')}</p>
+                ) : null}
               </td>
               <td className="px-3 py-1 text-right">{actions(job)}</td>
             </tr>
@@ -343,6 +346,19 @@ function JobsTable({
       </table>
     </div>
   );
+}
+
+/** The server's `PRINT_SENDING_STALE_MS`: a job sent this long ago with no word may be redone. */
+const STUCK_AFTER_MS = 2 * 60_000;
+
+/**
+ * A job taken to send long since with no word back (D-1051): a print station frozen by a print
+ * dialog nobody can see, or a computer closed mid-print. Print again puts it back for any
+ * computer of its terminal; Cancel drops it.
+ */
+export function isStuck(job: PrintJob, now = Date.now()): boolean {
+  if (job.state !== 'sending' || job.sendingAt === null) return false;
+  return now - Date.parse(job.sendingAt) > STUCK_AFTER_MS;
 }
 
 export function QueuePanel() {
@@ -366,13 +382,13 @@ export function QueuePanel() {
       jobs={queue.data.items}
       actions={(job) => (
         <div className="flex justify-end gap-2">
-          {job.state === 'failed' ? (
+          {job.state === 'failed' || isStuck(job) ? (
             <Button size="sm" variant="outline" onClick={() => retry.mutate(job.id)}>
               <RotateCcw aria-hidden />
-              {t('lb.job.retry')}
+              {t(job.state === 'failed' ? 'lb.job.retry' : 'lb.job.printAgain')}
             </Button>
           ) : null}
-          {job.state === 'failed' || job.state === 'queued' ? (
+          {job.state === 'failed' || job.state === 'queued' || isStuck(job) ? (
             <Button size="sm" variant="ghost" onClick={() => cancel.mutate(job.id)}>
               <X aria-hidden />
               {t('lb.job.cancel')}

@@ -1534,6 +1534,102 @@ describe('after the ledger audit (W1 to W4, N7)', () => {
     expect(refused.status, refused.text).toBe(404);
   });
 
+  it('D-1051: a job a print station took and never answered for is printed again from another computer', async () => {
+    const terminal = await call(admin, 'POST', '/v1/terminals', {
+      kind: 'label',
+      name: `Station ${randomUUID().slice(0, 4)}`,
+    });
+    const terminalId = String(terminal.body.id);
+    const browser = await call(admin, 'POST', '/v1/labels/printers', {
+      terminalId,
+      name: `Browser ${randomUUID().slice(0, 4)}`,
+      connection: 'browser',
+      language: 'pdf',
+      medium: '4x6',
+      documents: ['label'],
+    });
+    expect(browser.status, browser.text).toBe(201);
+    const bind = async (label: string) => {
+      const bound = await call(admin, 'POST', `/v1/terminals/${terminalId}/bind`, { label });
+      expect(bound.status, bound.text).toBe(200);
+      return { [TERMINAL_DEVICE_HEADER]: String(bound.body.token) };
+    };
+    const frozen = await bind('Station PC');
+    const other = await bind('Second PC');
+    const order = await confirmedOrder();
+    await booked(order.id);
+    const printed = await call(admin, 'POST', '/v1/labels/print', {
+      orderIds: [order.id],
+      documents: ['label'],
+      printerId: String(browser.body.id),
+    });
+    expect(printed.status, printed.text).toBe(200);
+    const jobId = String((printed.body.jobs as { id: string }[])[0]?.id);
+    const listed = async (device: Record<string, string>) =>
+      (
+        (await call(admin, 'GET', '/v1/labels/station/jobs', undefined, device)).body.items as {
+          id: string;
+        }[]
+      ).map((job) => job.id);
+    const page = (device: Record<string, string>) =>
+      call(admin, 'GET', `/v1/labels/station/jobs/${jobId}/document?format=png`, undefined, device);
+
+    // The station's tab fetches the picture (the claim), then Chrome freezes it: no word comes.
+    expect((await page(frozen)).status).toBe(200);
+    expect(await listed(other)).not.toContain(jobId);
+    expect((await page(other)).status).toBe(409);
+    // Just taken, it may still be printing: Print again waits for it to be stuck.
+    const early = await call(admin, 'POST', `/v1/labels/jobs/${jobId}/retry`);
+    expect(early.status, early.text).toBe(409);
+    expect(early.body.code).toBe('PRINT_JOB_STATE');
+
+    await withOrg({ orgId: ORG_A, userId: 'usr_labels_test' }, (tx) =>
+      tx.execute(sql`
+        update packing.print_jobs set sending_at = now() - interval '3 minutes' where id = ${jobId}
+      `),
+    );
+    const queue = await call(admin, 'GET', `/v1/labels/jobs?view=queue&orderId=${order.id}`);
+    const shown = (
+      queue.body.items as { id: string; state: string; sendingAt: string | null }[]
+    ).find((job) => job.id === jobId);
+    expect(shown?.state).toBe('sending');
+    expect(Date.parse(String(shown?.sendingAt))).toBeLessThan(Date.now() - 2 * 60_000);
+
+    const again = await call(admin, 'POST', `/v1/labels/jobs/${jobId}/retry`);
+    expect(again.status, again.text).toBe(200);
+    expect(again.body.state).toBe('queued');
+    // Any computer of the terminal prints it now, and the frozen one's late word is refused.
+    expect(await listed(other)).toContain(jobId);
+    expect((await page(other)).status).toBe(200);
+    const late = await call(
+      admin,
+      'POST',
+      `/v1/labels/station/jobs/${jobId}/result`,
+      { result: 'printed' },
+      frozen,
+    );
+    expect(late.status, late.text).toBe(409);
+    const done = await call(
+      admin,
+      'POST',
+      `/v1/labels/station/jobs/${jobId}/result`,
+      { result: 'printed' },
+      other,
+    );
+    expect(done.status, done.text).toBe(200);
+    expect(done.body.state).toBe('printed');
+    const audit = await withSystem(
+      async (tx) => [
+        ...(await tx.execute<{ before: { state: string } }>(sql`
+          select before from audit.audit_log
+          where entity_id = ${jobId} and action = 'labels.job_retried'
+        `)),
+      ],
+      { orgId: ORG_A },
+    );
+    expect(audit.map((row) => row.before.state)).toEqual(['sending']);
+  });
+
   it('N7: a sales agent reaches no other agent’s order’s prints or lots; a token of another brand is no binding', async () => {
     const sales = await harness.asRole('sales', ORG_A);
     const order = await confirmedOrder();

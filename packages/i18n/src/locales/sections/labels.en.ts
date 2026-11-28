@@ -106,6 +106,9 @@ const en = {
   'lb.queue.empty': 'The queue is clear',
   'lb.queue.emptyDetail': 'Waiting, sending and failed prints show here.',
   'lb.job.retry': 'Try again',
+  'lb.job.printAgain': 'Print again',
+  'lb.job.stuck':
+    'Sent to the print station over two minutes ago and not confirmed. Print again if it did not come out.',
   'lb.job.cancel': 'Cancel',
   'lb.job.reprint': 'Reprint',
   'lb.job.printed': 'Printed',
@@ -220,7 +223,7 @@ const en = {
 
   'lb.station.title': 'Print station',
   'lb.station.detail':
-    'This computer prints this terminal’s browser-printer jobs by itself while the ERP is open on it, on any page. The labels waiting go together in one print, and each is confirmed to the server once the print is over. This page shows what it is printing.',
+    'This computer prints this terminal’s browser-printer jobs by itself while the ERP is open on it, on any page, from the tab in front. The labels waiting go together in one print, and each is confirmed to the server once the print is over. This page shows what it is printing.',
   'lb.station.needBinding':
     'Bind this computer to a label terminal first, on the Terminals tab, to make it a print station.',
   'lb.station.on': 'Printing for',
@@ -233,7 +236,8 @@ const en = {
   'lb.station.starting': 'Starting',
   'lb.station.elsewhere': 'Printing in another tab',
   'lb.station.elsewhereDetail':
-    'Another tab of this browser prints for this terminal; jobs print there, once. Close it and this tab takes over.',
+    'Another tab of this browser is printing for this terminal, or its print dialog is open there. Go to that tab and finish or close the dialog; the rest then print here.',
+  'lb.station.behind': 'Prints when in front',
   'lb.station.dialog':
     'Chrome asked before printing. For labels to print by themselves, start Chrome with --kiosk-printing, as below.',
   'lb.station.kioskTitle': 'Silent printing',

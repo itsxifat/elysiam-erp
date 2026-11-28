@@ -12,10 +12,11 @@ import { useBrandBinding } from './terminal-binding.js';
 /**
  * Labels → Print station (M46, D-816; D-900): what the label computer is printing. The printing
  * itself runs on every page of the console on a computer bound to a label terminal
- * (`background-station.tsx`, mounted by the work dock), so this page is its window: the jobs
- * waiting, the last one printed, a failure, Pause and Resume, and how to print without Chrome's
- * dialog. With Chrome started with `--kiosk-printing`, printing goes to the default printer
- * without a dialog.
+ * (`background-station.tsx`, mounted by the work dock), from the tab in front (D-1051), so this
+ * page is its window: the jobs waiting, the last one printed, a failure, a note when another tab
+ * holds the print, Pause and Resume (for every tab of this browser), and how to print without
+ * Chrome's dialog. With Chrome started with `--kiosk-printing`, printing goes to the default
+ * printer without a dialog.
  */
 export function PrintStation() {
   const t = useT();
@@ -50,24 +51,30 @@ export function PrintStation() {
           <div className="flex items-center gap-2">
             <StatusBadge
               tone={
-                station.role !== 'here' || paused ? 'warning' : busy === null ? 'neutral' : 'info'
+                paused || station.role === 'elsewhere' || station.role === 'off'
+                  ? 'warning'
+                  : busy === null
+                    ? 'neutral'
+                    : 'info'
               }
             >
-              {station.role === 'elsewhere'
-                ? t('lb.station.elsewhere')
-                : station.role === 'off'
-                  ? t('lb.station.starting')
-                  : paused
-                    ? t('lb.station.paused')
-                    : busy === null
-                      ? t('lb.station.waiting')
-                      : `${t('lb.station.printing')} (${String(batch.length)})`}
+              {paused
+                ? t('lb.station.paused')
+                : station.role === 'elsewhere'
+                  ? t('lb.station.elsewhere')
+                  : station.role === 'off'
+                    ? t('lb.station.starting')
+                    : station.role === 'behind'
+                      ? t('lb.station.behind')
+                      : busy === null
+                        ? t('lb.station.waiting')
+                        : `${t('lb.station.printing')} (${String(batch.length)})`}
             </StatusBadge>
-            {/* Only the tab that prints can pause it (D-900's review). */}
+            {/* Pause holds every tab of this browser (D-1051). */}
             <Button
               size="sm"
               variant="outline"
-              disabled={station.role !== 'here'}
+              disabled={station.role === 'off'}
               onClick={() => setStationPaused(!paused)}
             >
               {paused ? <Play aria-hidden /> : <Pause aria-hidden />}

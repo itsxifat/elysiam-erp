@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LocaleProvider } from '../../i18n/locale.js';
-import type { ReadyOrder } from './api.js';
+import type { PrintJob, ReadyOrder } from './api.js';
 
 vi.mock('../../env.js', () => ({ env: { VITE_API_URL: 'http://api.test' } }));
 // The order number's link needs the router; the panel around it is what is tested here.
@@ -14,7 +14,7 @@ vi.mock('@tanstack/react-router', async (original) => ({
   Link: ({ children }: { readonly children?: ReactNode }) => <a href="/orders">{children}</a>,
 }));
 
-const { ReadyPanel } = await import('./queue-panels.js');
+const { ReadyPanel, isStuck } = await import('./queue-panels.js');
 
 /**
  * Ready for label (D-917): nothing prints by itself, so a confirmed order waits here until
@@ -189,5 +189,26 @@ describe('Ready for label', () => {
     expect(button('print-all-labels')?.textContent).toBe('Print all labels (0)');
     expect(button('print-all-labels')?.disabled).toBe(true);
     expect(button('print-selected-labels')?.disabled).toBe(true);
+  });
+});
+
+describe('a print stuck being sent (D-1051)', () => {
+  const sending = (sendingAt: string | null, state: PrintJob['state'] = 'sending') =>
+    ({ state, sendingAt }) as PrintJob;
+  const now = Date.parse('2026-11-28T10:16:54Z');
+
+  it('is one a print station took over two minutes ago and never answered for', () => {
+    expect(isStuck(sending('2026-11-28T10:05:07Z'), now)).toBe(true);
+  });
+
+  it('is not one taken a moment ago: it may still be printing', () => {
+    expect(isStuck(sending('2026-11-28T10:15:30Z'), now)).toBe(false);
+  });
+
+  it('is never a waiting, printed or failed one', () => {
+    for (const state of ['queued', 'printed', 'failed', 'cancelled'] as const) {
+      expect(isStuck(sending('2026-11-28T10:05:07Z', state), now)).toBe(false);
+    }
+    expect(isStuck(sending(null), now)).toBe(false);
   });
 });

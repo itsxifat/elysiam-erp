@@ -206,6 +206,8 @@ export interface PrintJob {
   readonly attempts: number;
   readonly lastError: string | null;
   readonly createdAt: string;
+  /** When a print station or the worker last took it to send (D-1051: one long since is stuck). */
+  readonly sendingAt: string | null;
   readonly printedAt: string | null;
   readonly failedAt: string | null;
 }
@@ -348,23 +350,37 @@ export interface StationPicture {
   readonly heightUm: number;
 }
 
-export async function stationPicture(jobId: string): Promise<StationPicture> {
-  const response = await fetch(
-    new URL(`/v1/labels/station/jobs/${jobId}/document?format=png`, env.VITE_API_URL),
-    { credentials: 'include', headers: terminalHeaders() },
-  );
-  if (!response.ok)
-    throw new Error(`The print job could not be fetched (${String(response.status)}).`);
-  const size = (name: string) => {
-    const value = Number(response.headers.get(name));
-    return Number.isFinite(value) && value > 0 ? value : null;
-  };
-  const widthUm = size('x-page-width-um');
-  const heightUm = size('x-page-height-um');
-  if (widthUm === null || heightUm === null) {
-    throw new Error('The print job came without its paper size.');
+/**
+ * `limitMs` bounds the whole of it, the bytes included (D-1051): a picture that stops arriving
+ * fails, so it can never hold the station.
+ */
+export async function stationPicture(jobId: string, limitMs = 30_000): Promise<StationPicture> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), limitMs);
+  try {
+    const response = await fetch(
+      new URL(`/v1/labels/station/jobs/${jobId}/document?format=png`, env.VITE_API_URL),
+      { credentials: 'include', headers: terminalHeaders(), signal: controller.signal },
+    );
+    if (!response.ok)
+      throw new Error(`The print job could not be fetched (${String(response.status)}).`);
+    const size = (name: string) => {
+      const value = Number(response.headers.get(name));
+      return Number.isFinite(value) && value > 0 ? value : null;
+    };
+    const widthUm = size('x-page-width-um');
+    const heightUm = size('x-page-height-um');
+    if (widthUm === null || heightUm === null) {
+      throw new Error('The print job came without its paper size.');
+    }
+    return { blob: await response.blob(), widthUm, heightUm };
+  } catch (error) {
+    if (controller.signal.aborted)
+      throw new Error('The print job took too long to arrive.', { cause: error });
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  return { blob: await response.blob(), widthUm, heightUm };
 }
 
 export const stationResult = (jobId: string, result: 'printed' | 'failed', error?: string) =>
