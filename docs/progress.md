@@ -4958,3 +4958,28 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
 - **Built on c3228db7** (b1ada53d, what the brands run, plus its docs), on its own branch: M58 is
   not in it; merge this into M58 before M58 ships.
 - **New dependencies:** none.
+
+## 2026-11-29 · Website images keep their resolution; a tablet picture per hero slide (D-1052)
+
+- **Asked:** the owner: the hero "changes the size when we add more than 1 slider", give precise
+  sizes and an upload per screen; "make sure product image resolution and slider resolution might
+  not drop"; "resolution fix is for all brands and their website … live all of them".
+- **Found:** the largest image size was `full`, 1,600 px at WebP 82: a 2,400-px hero arrived at
+  1,600, soft across a 2x screen and in the product zoom. The console asked for 1920 × 750 and
+  750 × 1000 (the old site's), while the websites draw other shapes.
+- **Server:** `xl` (2560 px, quality 88) for every new upload; `urls.xl` falls back to `/full`
+  for a file without it; `images-backfill` admin command (`modules/files/images-admin.ts`) adds
+  `xl` to older files from their originals, writing only that key. Hero slides gain
+  `tablet_file_id` (migration 0180) and `hero[].tablet`.
+- **Console:** Website → Hero slides: desktop, tablet and mobile uploads, each with its size and
+  screen, a check of each upload's shape and width, and a note when only some slides have a
+  tablet or mobile picture.
+- **Tests:** `image.test.ts` (xl made, only-xl processing), `files.e2e.test.ts` +1 on real
+  Postgres (an older file gets xl once from its original, the other three sizes byte for byte the
+  same, `/media/…/xl` served, a second run adds nothing), `storefront.e2e.test.ts` (a slide's tablet
+  picture saved and on `/storefront/v1/site`, a slide saved without it, `urls.xl`). Files and
+  storefront suites 61 passed; contracts 128 passed.
+- **Built on bc2a27df** (what the brands run), on its own branch: M58 is not in it. Migration
+  0180's journal `when` sits between 0179 and M58's first (D-1052): merging into M58, renumber
+  this one 0185 and keep its `when`.
+- **New dependencies:** none.

@@ -126,6 +126,59 @@ export async function publicMediaRowsIn(
   return rows.map(hydrate);
 }
 
+/**
+ * Public website images stored without the size `variant` (D-1052): the `xl` backfill's
+ * worklist, oldest first, keyset-paged by id after `afterId`. Only rows that already have
+ * `full` — a file whose variants never ran is the upload path's to finish, not this one's.
+ */
+export async function publicImagesMissingVariant(
+  orgId: string,
+  variant: string,
+  purposes: readonly string[],
+  limit: number,
+  afterId: string | null,
+): Promise<FileRow[]> {
+  return withOrg({ orgId }, async (tx) => {
+    const rows = await tx.execute<RawFileRow>(sql`
+      select ${COLUMNS} from files.objects
+      where org_id = ${orgId}
+        and status = 'stored'
+        and visibility = 'public'
+        and purpose = any (${sql.param([...purposes])}::text[])
+        and variants ? 'full'
+        and not (variants ? ${variant})
+        ${afterId === null ? sql`` : sql`and id > ${afterId}::uuid`}
+      order by id
+      limit ${limit}
+    `);
+    return rows.map(hydrate);
+  });
+}
+
+/**
+ * Add one size to a file's variants, keeping the others exactly as they are (D-1052). A size
+ * already there is left alone, so two backfills racing write it once: the bytes for a key are
+ * the same either way, and a served size never changes under a cached URL.
+ */
+export async function addVariant(
+  orgId: string,
+  id: string,
+  name: string,
+  variant: Record<string, unknown>,
+): Promise<boolean> {
+  return withOrg({ orgId }, async (tx) => {
+    const rows = await tx.execute<{ id: string }>(sql`
+      update files.objects
+      set variants = variants || jsonb_build_object(${name}::text, ${JSON.stringify(variant)}::jsonb),
+          updated_at = now()
+      where id = ${id}::uuid
+        and not (variants ? ${name})
+      returning id
+    `);
+    return rows.length > 0;
+  });
+}
+
 export interface OrgUser {
   readonly orgId: string;
   readonly userId: string;

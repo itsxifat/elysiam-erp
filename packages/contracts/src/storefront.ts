@@ -254,6 +254,9 @@ export type StorefrontSettingsPatch = z.infer<typeof storefrontSettingsPatchSche
 export const heroSlideSchema = z
   .object({
     desktopFileId: uuid,
+    // D-1052: the picture for screens 768 to 1023 px wide. Optional on the wire, so a console
+    // from before it still saves a slide (as "none").
+    tabletFileId: uuid.nullable().default(null),
     mobileFileId: uuid.nullable(),
     link: siteLinkSchema,
     altText: text(200).nullable(),

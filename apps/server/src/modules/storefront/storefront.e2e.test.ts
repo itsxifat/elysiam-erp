@@ -770,13 +770,15 @@ describe('Website settings, hero, menu and size charts', () => {
 
   it('keeps hero slides in order, with their images on the public media path', async () => {
     const desktop = await uploadImage(marketing.client, 'storefront-image');
+    const tablet = await uploadImage(marketing.client, 'storefront-image');
     const mobile = await uploadImage(marketing.client, 'storefront-image');
-    const first = await json<{ id: string }>(
+    const first = await json<{ id: string; tabletFileId: string | null }>(
       marketing.client,
       'POST',
       '/v1/storefront/hero-slides',
       {
         desktopFileId: desktop,
+        tabletFileId: tablet,
         mobileFileId: mobile,
         link: '/shop?category=menswear',
         altText: 'Autumn',
@@ -784,7 +786,9 @@ describe('Website settings, hero, menu and size charts', () => {
       },
     );
     expect(first.status, first.raw).toBe(201);
-    const second = await json<{ id: string }>(
+    expect(first.body.tabletFileId).toBe(tablet);
+    // D-1052: a console from before the tablet image still saves a slide, as "none".
+    const second = await json<{ id: string; tabletFileId: string | null }>(
       marketing.client,
       'POST',
       '/v1/storefront/hero-slides',
@@ -797,6 +801,7 @@ describe('Website settings, hero, menu and size charts', () => {
       },
     );
     expect(second.status, second.raw).toBe(201);
+    expect(second.body.tabletFileId).toBeNull();
     const order = await json<{ items: { id: string }[] }>(
       marketing.client,
       'PUT',
@@ -811,11 +816,20 @@ describe('Website settings, hero, menu and size charts', () => {
     const site = await signed<{
       hero: {
         id: string;
-        desktop: { urls: { card: string; full: string }; width: number };
+        desktop: { urls: { card: string; full: string; xl: string }; width: number };
+        tablet: { urls: { xl: string } } | null;
         mobile: unknown;
       }[];
     }>('/storefront/v1/site');
     expect(site.body.hero.map((slide) => slide.id)).toEqual([second.body.id, first.body.id]);
+    // D-1052: the tablet image reaches the website, and every image offers its largest size.
+    expect(site.body.hero[0]?.tablet).toBeNull();
+    expect(new URL(site.body.hero[1]?.tablet?.urls.xl ?? '').pathname).toBe(
+      `/media/${ORG_A}/${tablet}/xl`,
+    );
+    expect(new URL(site.body.hero[0]?.desktop.urls.xl ?? '').pathname).toBe(
+      `/media/${ORG_A}/${desktop}/xl`,
+    );
     const url = new URL(site.body.hero[0]?.desktop.urls.card ?? '');
     expect(url.pathname).toBe(`/media/${ORG_A}/${desktop}/card`);
 

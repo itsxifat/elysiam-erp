@@ -1247,6 +1247,13 @@
       "when": 1794573096890,
       "tag": "0179_print_not_printed",
       "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1794573156890,
+      "tag": "0180_hero_tablet_image",
+      "breakpoints": true
     }
   ]
 }

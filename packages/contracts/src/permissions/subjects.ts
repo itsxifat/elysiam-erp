@@ -406,6 +406,7 @@ export const STOREFRONT_VISIBLE_FIELDS = [
   'thumb',
   'card',
   'full',
+  'xl',
   // size charts
   'columns',
   'rows',
@@ -437,6 +438,7 @@ export const STOREFRONT_VISIBLE_FIELDS = [
   'rating',
   'hero',
   'desktop',
+  'tablet',
   'mobile',
   'menu',
   'href',

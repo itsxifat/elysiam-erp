@@ -27,10 +27,12 @@ import type { Tx } from '@elysium/db';
 import { sql } from 'drizzle-orm';
 
 import {
+  addVariant,
   findById,
   insertPending,
   markStored,
   markStoredIn,
+  publicImagesMissingVariant,
   publicMediaRows,
   publicMediaRowsIn,
   recordVariants,
@@ -126,8 +128,8 @@ function mapStorageError(error: unknown): never {
   throw error;
 }
 
-/** The image sizes the public media path serves (§22's three, D-507). */
-export const PUBLIC_VARIANTS = ['thumb', 'card', 'full'] as const;
+/** The image sizes the public media path serves (§22's three, D-507, and `xl`, D-1052). */
+export const PUBLIC_VARIANTS = ['thumb', 'card', 'full', 'xl'] as const;
 export type PublicVariant = (typeof PUBLIC_VARIANTS)[number];
 
 /** A public image as the website is told about it: its id and each size's dimensions. */
@@ -734,6 +736,66 @@ export class FilesService {
   }
 
   private readonly variantCache = new VariantCache();
+
+  /**
+   * D-1052's backfill: give the brand's public website images that were stored before `xl`
+   * existed their `xl` size, made from the stored original exactly as an upload makes it.
+   * The sizes already served are not touched. Idempotent and resumable: a file that already
+   * has `xl` is not read again, and one whose original is gone is counted and skipped.
+   * No transaction is held while the bytes are read, encoded or written (invariant 6).
+   */
+  async addMissingXl(
+    orgId: string,
+    options: {
+      readonly batch?: number;
+      readonly onProgress?: (done: { checked: number; added: number; failed: number }) => void;
+    } = {},
+  ): Promise<{ checked: number; added: number; failed: number }> {
+    const batch = options.batch ?? 50;
+    const totals = { checked: 0, added: 0, failed: 0 };
+    let afterId: string | null = null;
+    for (;;) {
+      const rows = await publicImagesMissingVariant(
+        orgId,
+        'xl',
+        PUBLIC_MEDIA_PURPOSES,
+        batch,
+        afterId,
+      );
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        totals.checked += 1;
+        try {
+          if (!isProcessableImage(row.mime)) throw new Error('not an image');
+          const original = await this.driver.get(row.storageKey);
+          const processed = await processImage(
+            original,
+            (variant) => variantKey(row.storageKey, variant, 'webp'),
+            ['xl'],
+          );
+          const xl = processed.variants.xl;
+          if (xl === undefined) throw new Error('no xl made');
+          await this.driver.put(xl.key, xl.bytes, xl.mime);
+          const added = await addVariant(orgId, row.id, 'xl', {
+            key: xl.key,
+            width: xl.width,
+            height: xl.height,
+            sizeBytes: xl.sizeBytes,
+            mime: xl.mime,
+            sha256: xl.sha256,
+          });
+          if (added) totals.added += 1;
+        } catch {
+          // The original is gone or unreadable: the file keeps its three sizes and the
+          // website's `xl` link falls back to `full` (storefront-public.service.ts).
+          totals.failed += 1;
+        }
+      }
+      afterId = rows[rows.length - 1]?.id ?? null;
+      options.onProgress?.({ ...totals });
+    }
+    return totals;
+  }
 
   /**
    * Remove stored bytes whose row is already gone (M38b, D-612): the `files.remove_object` job,

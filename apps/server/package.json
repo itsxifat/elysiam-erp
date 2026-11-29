@@ -22,6 +22,7 @@
     "admin:bootstrap": "node --env-file-if-exists=.env --enable-source-maps dist/main.admin.js bootstrap",
     "admin:website-key": "node --env-file-if-exists=.env --enable-source-maps dist/main.admin.js website-key",
     "admin:website-site-url": "node --env-file-if-exists=.env --enable-source-maps dist/main.admin.js website-site-url",
+    "admin:images-backfill": "node --env-file-if-exists=.env --enable-source-maps dist/main.admin.js images-backfill",
     "migration": "node --env-file-if-exists=.env --enable-source-maps dist/main.migration.js",
     "demo:org": "node --env-file-if-exists=.env --enable-source-maps dist/main.migration.js demo",
     "preview:seed": "node --env-file-if-exists=.env --enable-source-maps dist/main.preview.js"

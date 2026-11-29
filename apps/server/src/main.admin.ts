@@ -30,6 +30,12 @@ import type { CommandOutput } from './modules/storefront/website-admin.js';
  *
  *   node dist/main.admin.js website-site-url --url https://<website>
  *
+ * `images-backfill`, `pnpm admin:images-backfill` (D-1052): the `xl` size for the brand's
+ * website images stored before it existed, from each stored original. Safe to repeat. Stdout
+ * is `checked=<n> added=<n> failed=<n>` (`modules/files/images-admin.ts`).
+ *
+ *   node dist/main.admin.js images-backfill
+ *
  * The brand is `ERP_BRAND_SLUG`, else the database's one brand beside the training org; the
  * website commands refuse when that is not exactly one (`modules/storefront/website-admin.ts`).
  * Everything for the operator, and every log line, goes to stderr.
@@ -47,7 +53,8 @@ const USAGE = [
   '  pnpm admin:bootstrap --email <address> --name "<full name>" [--console-url <url>]',
   '  pnpm admin:website-key --label "<label>"',
   '  pnpm admin:website-site-url --url https://<website>',
-  'In the server image: node dist/main.admin.js <bootstrap|website-key|website-site-url> …',
+  '  pnpm admin:images-backfill',
+  'In the server image: node dist/main.admin.js <bootstrap|website-key|website-site-url|images-backfill> …',
 ].join('\n');
 
 /** Who refused, for the one-line message: `admin:bootstrap`, `admin:website-key`, … */
@@ -68,6 +75,14 @@ async function main(args: readonly string[], io: CommandOutput): Promise<void> {
     await (command === 'website-key'
       ? website.websiteKeyCommand(argument(rest, 'label'), io)
       : website.websiteSiteUrlCommand(argument(rest, 'url'), io));
+    return;
+  }
+
+  if (command === 'images-backfill') {
+    commandName = 'admin:images-backfill';
+    const images = await import('./modules/files/images-admin.js');
+    refusals.push(images.ImagesAdminRefused);
+    await images.imagesBackfillCommand(io);
     return;
   }
 

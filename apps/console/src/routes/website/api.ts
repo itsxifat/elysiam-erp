@@ -63,6 +63,8 @@ export function saveSettings(patch: StorefrontSettingsPatch): Promise<WebsiteSet
 export interface HeroSlide {
   readonly id: string;
   readonly desktopFileId: string;
+  /** D-1052: the picture for screens 768 to 1023 px wide. */
+  readonly tabletFileId: string | null;
   readonly mobileFileId: string | null;
   readonly link: string;
   readonly altText: string | null;

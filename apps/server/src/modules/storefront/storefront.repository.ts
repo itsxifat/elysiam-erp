@@ -144,6 +144,7 @@ export async function sellingLocations(tx: Tx, orgId: string): Promise<LocationR
 export interface HeroSlideRow extends Record<string, unknown> {
   readonly id: string;
   readonly desktop_file_id: string;
+  readonly tablet_file_id: string | null;
   readonly mobile_file_id: string | null;
   readonly link: string;
   readonly alt_text: string | null;
@@ -151,7 +152,7 @@ export interface HeroSlideRow extends Record<string, unknown> {
   readonly is_active: boolean;
 }
 
-const HERO_COLUMNS = sql`id, desktop_file_id, mobile_file_id, link, alt_text, position, is_active`;
+const HERO_COLUMNS = sql`id, desktop_file_id, tablet_file_id, mobile_file_id, link, alt_text, position, is_active`;
 
 export async function heroSlides(tx: Tx, orgId: string): Promise<HeroSlideRow[]> {
   const rows = await tx.execute<HeroSlideRow>(sql`
@@ -163,6 +164,7 @@ export async function heroSlides(tx: Tx, orgId: string): Promise<HeroSlideRow[]>
 
 export interface HeroSlideInput {
   readonly desktopFileId: string;
+  readonly tabletFileId: string | null;
   readonly mobileFileId: string | null;
   readonly link: string;
   readonly altText: string | null;
@@ -176,8 +178,8 @@ export async function insertHeroSlide(
 ): Promise<HeroSlideRow> {
   const rows = await tx.execute<HeroSlideRow>(sql`
     insert into storefront.hero_slides
-      (org_id, desktop_file_id, mobile_file_id, link, alt_text, is_active, position)
-    values (${orgId}, ${input.desktopFileId}, ${input.mobileFileId}, ${input.link},
+      (org_id, desktop_file_id, tablet_file_id, mobile_file_id, link, alt_text, is_active, position)
+    values (${orgId}, ${input.desktopFileId}, ${input.tabletFileId}, ${input.mobileFileId}, ${input.link},
             ${input.altText}, ${input.isActive},
             coalesce((select max(position) + 1 from storefront.hero_slides where org_id = ${orgId}), 0))
     returning ${HERO_COLUMNS}
@@ -195,7 +197,8 @@ export async function updateHeroSlide(
 ): Promise<HeroSlideRow | undefined> {
   const rows = await tx.execute<HeroSlideRow>(sql`
     update storefront.hero_slides set
-      desktop_file_id = ${input.desktopFileId}, mobile_file_id = ${input.mobileFileId},
+      desktop_file_id = ${input.desktopFileId}, tablet_file_id = ${input.tabletFileId},
+      mobile_file_id = ${input.mobileFileId},
       link = ${input.link}, alt_text = ${input.altText}, is_active = ${input.isActive},
       updated_at = now()
     where org_id = ${orgId} and id = ${id}

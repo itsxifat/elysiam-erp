@@ -1,0 +1,2 @@
+ALTER TABLE "storefront"."hero_slides" ADD COLUMN "tablet_file_id" uuid;--> statement-breakpoint
+ALTER TABLE "storefront"."hero_slides" ADD CONSTRAINT "hero_slides_org_id_tablet_file_id_fk" FOREIGN KEY ("org_id","tablet_file_id") REFERENCES "files"."objects"("org_id","id") ON DELETE restrict ON UPDATE no action;

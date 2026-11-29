@@ -75,14 +75,21 @@ describe('EXIF stripping', () => {
 });
 
 describe('variants', () => {
-  it('makes exactly thumb, card and full, all WebP', async () => {
+  it('makes exactly thumb, card, full and xl, all WebP', async () => {
     const processed = await processImage(await photoWithGps(), keyFor);
-    expect(Object.keys(processed.variants).sort()).toEqual(['card', 'full', 'thumb']);
+    expect(Object.keys(processed.variants).sort()).toEqual(['card', 'full', 'thumb', 'xl']);
     for (const variant of Object.values(processed.variants)) {
       expect(variant.mime).toBe('image/webp');
       expect(variant.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(variant.sizeBytes).toBeGreaterThan(0);
     }
+  });
+
+  it('makes only the sizes asked for (D-1052: the backfill adds xl alone)', async () => {
+    const processed = await processImage(await photoWithGps(3000, 1250), keyFor, ['xl']);
+    expect(Object.keys(processed.variants)).toEqual(['xl']);
+    expect(processed.variants.xl?.width).toBe(2560);
+    expect(processed.variants.xl?.height).toBe(1067);
   });
 
   it('bounds each variant by its longest edge and keeps the aspect ratio', async () => {
@@ -101,8 +108,8 @@ describe('variants', () => {
    */
   it('never enlarges a small source', async () => {
     const processed = await processImage(await photoWithGps(100, 80), keyFor);
-    expect(processed.variants.full.width).toBe(100);
-    expect(processed.variants.thumb.width).toBeLessThanOrEqual(100);
+    expect(processed.variants.full?.width).toBe(100);
+    expect(processed.variants.thumb?.width).toBeLessThanOrEqual(100);
   });
 
   /*
@@ -128,8 +135,8 @@ describe('variants', () => {
     );
 
     const processed = await processImage(sideways, keyFor);
-    expect(processed.variants.full.width).toBe(200);
-    expect(processed.variants.full.height).toBe(400);
+    expect(processed.variants.full?.width).toBe(200);
+    expect(processed.variants.full?.height).toBe(400);
   });
 
   it('refuses bytes that are not an image', async () => {
@@ -138,7 +145,7 @@ describe('variants', () => {
 
   it('keys each variant beside the original', async () => {
     const processed = await processImage(await photoWithGps(), keyFor);
-    expect(processed.variants.thumb.key).toBe('public/org/2026/03/abc.thumb.webp');
+    expect(processed.variants.thumb?.key).toBe('public/org/2026/03/abc.thumb.webp');
   });
 });
 

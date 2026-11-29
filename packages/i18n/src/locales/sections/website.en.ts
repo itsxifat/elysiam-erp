@@ -169,10 +169,29 @@ const en = {
   'web.upload.failed': 'The upload did not finish',
   'web.upload.tooLarge': 'That image is too large',
   'web.hero.caption': 'The slides at the top of the home page, in the order they play.',
+  'web.hero.sizes':
+    'Every slide uses the same three sizes, whether there is one slide or five. With two or more, the website shows them as a slider.',
   'web.hero.add': 'Add a slide',
   'web.hero.formTitle': 'Slide',
-  'web.hero.desktop': 'Desktop image (1920 × 750)',
-  'web.hero.mobile': 'Mobile image (750 × 1000)',
+  'web.hero.desktop': 'Desktop image',
+  'web.hero.desktopSize': '2400 × 1000 px (12:5), for screens 1024 px and wider. Required.',
+  'web.hero.tablet': 'Tablet image',
+  'web.hero.tabletSize':
+    '2048 × 1024 px (2:1), for screens 768 to 1023 px wide. Optional: without it, tablets show the desktop image.',
+  'web.hero.mobile': 'Mobile image',
+  'web.hero.mobileSize':
+    '1080 × 1350 px (4:5), for phones. Optional: without it, phones show the desktop image.',
+  'web.hero.uploaded': 'This image is',
+  'web.hero.wrongShape':
+    'It is not the shape above, so the website will crop it. Upload it at the size above.',
+  'web.hero.tooSmall': 'It is smaller than the size above, so it will look soft on large screens.',
+  'web.hero.tabletUnused':
+    'Tablets show the desktop images until every shown slide has a tablet image.',
+  'web.hero.mobileUnused':
+    'Phones show the desktop images until every shown slide has a mobile image.',
+  'web.hero.short.desktop': 'Desktop',
+  'web.hero.short.tablet': 'Tablet',
+  'web.hero.short.mobile': 'Mobile',
   'web.hero.link': 'Opens',
   'web.hero.alt': 'Description for screen readers',
   'web.hero.show': 'Show this slide',

@@ -1383,7 +1383,7 @@ Rules for every integration:
 - **Uploads:**
   - presigned PUT, with size and MIME limits; the finalize reads at most the type's ceiling (D-417)
   - each upload creates a `files.objects` row with sha256, owner and visibility
-  - images are re-encoded with sharp into thumb, card and full sizes, with EXIF stripped
+  - images are re-encoded with sharp into thumb (160), card (640), full (1600) and xl (2560, D-1052) sizes, WebP at quality 82 (xl 88), with EXIF stripped
 - **PDFs:**
   - HTML templates are rendered on the server and converted by **Gotenberg** (headless Chromium), at their exact paper size (to Chromium's 1/75-inch print grid): invoices and payslips A4, the packing slip A4 or A5, parcel and courier labels 4 × 6 in, stickers their roll or sheet (D-752)
   - in formal English with money as `Tk 1,250.00` through `takaText` (D-750, D-751), set in Inter alone, uploaded with each page; a buyer's own Bangla text falls back to the renderer's Noto Sans Bengali (D-753)
@@ -1733,7 +1733,7 @@ stale-while-revalidate=300`, `304` on a match; `site` is also kept thirty second
 
 ### Images
 
-`GET /media/<org id>/<file id>/<thumb|card|full>` (§22, D-507): public website images only, the
+`GET /media/<org id>/<file id>/<thumb|card|full|xl>` (§22, D-507, D-1052): public website images only, the
 re-encoded sizes only, a year's immutable cache. A found variant's key and hash are kept ten
 minutes in the process and each address may ask 1,200 times a minute, so a flood that skipped
 the CDN cannot starve the API's pool. Only the people who manage the website may upload a

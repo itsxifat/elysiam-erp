@@ -130,8 +130,9 @@ export const webLocations = storefront.table(
 );
 
 /**
- * The home page's slides (D-504): a desktop image (1920×750 on the old site), an optional
- * mobile one (750×1000), where it leads, and its place.
+ * The home page's slides (D-504): a desktop image, an optional tablet one (D-1052) and an
+ * optional mobile one, where it leads, and its place. The website's sizes (D-1052): desktop
+ * 2400×1000, tablet 2048×1024, mobile 1080×1350.
  */
 export const heroSlides = storefront.table(
   'hero_slides',
@@ -141,6 +142,7 @@ export const heroSlides = storefront.table(
       .notNull()
       .references(() => organizations.id, { onDelete: 'restrict' }),
     desktopFileId: uuid('desktop_file_id').notNull(),
+    tabletFileId: uuid('tablet_file_id'),
     mobileFileId: uuid('mobile_file_id'),
     link: text('link').notNull().default('/'),
     altText: text('alt_text'),
@@ -155,6 +157,11 @@ export const heroSlides = storefront.table(
     foreignKey({
       name: 'hero_slides_org_id_desktop_file_id_fk',
       columns: [table.orgId, table.desktopFileId],
+      foreignColumns: [fileObjects.orgId, fileObjects.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'hero_slides_org_id_tablet_file_id_fk',
+      columns: [table.orgId, table.tabletFileId],
       foreignColumns: [fileObjects.orgId, fileObjects.id],
     }).onDelete('restrict'),
     foreignKey({

@@ -368,7 +368,7 @@ describe('what may be uploaded', () => {
     expect(replaced.statusCode, replaced.body).toBe(409);
   });
 
-  it('re-encodes an uploaded image into thumb, card and full', async () => {
+  it('re-encodes an uploaded image into thumb, card, full and xl', async () => {
     const marketing = await harness.asRole('marketing', ORG_A);
     const ticketResponse = await marketing.client.request('POST', '/v1/files', {
       body: {
@@ -401,8 +401,87 @@ describe('what may be uploaded', () => {
     };
     expect(file.status).toBe('stored');
     expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(Object.keys(file.variants).sort()).toEqual(['card', 'full', 'thumb']);
+    expect(Object.keys(file.variants).sort()).toEqual(['card', 'full', 'thumb', 'xl']);
     expect(file.variants.thumb?.mime).toBe('image/webp');
+    expect(file.variants.xl?.mime).toBe('image/webp');
+  });
+
+  /*
+   * D-1052: a public image stored before `xl` existed gets it from the stored original, once,
+   * and the sizes it already served are left byte for byte as they were.
+   */
+  it('adds the missing xl size to an older public image, once, keeping the others', async () => {
+    const marketing = await harness.asRole('marketing', ORG_A);
+    const bytes = await pngBytes();
+    const ticketResponse = await marketing.client.request('POST', '/v1/files', {
+      body: {
+        purpose: 'product-image',
+        contentType: 'image/png',
+        visibility: 'public',
+        sizeBytes: bytes.byteLength,
+      },
+    });
+    const ticket = JSON.parse(ticketResponse.body) as {
+      fileId: string;
+      url: string;
+      headers: Record<string, string>;
+    };
+    await harness.server.inject({
+      method: 'PUT',
+      url: `${new URL(ticket.url).pathname}${new URL(ticket.url).search}`,
+      headers: { ...ticket.headers, host: new URL(ticket.url).host },
+      payload: bytes,
+    });
+    const finalize = await marketing.client.request('POST', `/v1/files/${ticket.fileId}/finalize`);
+    expect(finalize.statusCode, finalize.body).toBe(201);
+
+    // As a file stored before D-1052 looks: three sizes, no xl.
+    const before = await withSystem(
+      async (tx) => {
+        await tx.execute(sql`
+        update files.objects set variants = variants - 'xl' where id = ${ticket.fileId}::uuid
+      `);
+        const [row] = await tx.execute<{ variants: Record<string, { sha256: string }> }>(sql`
+        select variants from files.objects where id = ${ticket.fileId}::uuid
+      `);
+        return row?.variants ?? {};
+      },
+      { orgId: ORG_A },
+    );
+    expect(Object.keys(before).sort()).toEqual(['card', 'full', 'thumb']);
+
+    const files = harness.app.get(FilesService);
+    const first = await files.addMissingXl(ORG_A);
+    expect(first.added).toBeGreaterThanOrEqual(1);
+    expect(first.failed).toBe(0);
+
+    const after = await withSystem(
+      async (tx) => {
+        const [row] = await tx.execute<{
+          variants: Record<string, { sha256: string; mime: string }>;
+        }>(sql`
+        select variants from files.objects where id = ${ticket.fileId}::uuid
+      `);
+        return row?.variants ?? {};
+      },
+      { orgId: ORG_A },
+    );
+    expect(Object.keys(after).sort()).toEqual(['card', 'full', 'thumb', 'xl']);
+    expect(after.xl?.mime).toBe('image/webp');
+    for (const name of ['thumb', 'card', 'full'] as const) {
+      expect(after[name]?.sha256).toBe(before[name]?.sha256);
+    }
+
+    const media = await harness.server.inject({
+      method: 'GET',
+      url: `/media/${ORG_A}/${ticket.fileId}/xl`,
+    });
+    expect(media.statusCode).toBe(200);
+    expect(media.headers['content-type']).toBe('image/webp');
+
+    // Nothing left to add: a second run reads no file twice.
+    const again = await files.addMissingXl(ORG_A);
+    expect(again.added).toBe(0);
   });
 });
 

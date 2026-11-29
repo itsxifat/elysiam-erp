@@ -49,7 +49,7 @@ import { StorefrontService, toDomainNav } from './storefront.service.js';
  * call and never cached by the server; the website may keep an answer for thirty seconds.
  */
 
-type Variant = 'thumb' | 'card' | 'full';
+type Variant = 'thumb' | 'card' | 'full' | 'xl';
 
 export interface WireImage {
   readonly id: string;
@@ -348,9 +348,9 @@ export class StorefrontPublicService {
       const media = await this.files.publicImagesIn(tx, orgId, [
         ...(settings.siteInfo.logoFileId === null ? [] : [settings.siteInfo.logoFileId]),
         ...active.flatMap((slide) =>
-          slide.mobile_file_id === null
-            ? [slide.desktop_file_id]
-            : [slide.desktop_file_id, slide.mobile_file_id],
+          [slide.desktop_file_id, slide.tablet_file_id, slide.mobile_file_id].filter(
+            (id): id is string => id !== null,
+          ),
         ),
       ]);
       const info = settings.siteInfo;
@@ -382,6 +382,12 @@ export class StorefrontPublicService {
             return {
               id: slide.id,
               desktop,
+              // D-1052: the picture for screens 768 to 1023 px wide, else the website uses the
+              // desktop one there.
+              tablet:
+                slide.tablet_file_id === null
+                  ? null
+                  : this.image(orgId, slide.tablet_file_id, slide.alt_text, media),
               mobile:
                 slide.mobile_file_id === null
                   ? null
@@ -648,7 +654,14 @@ export class StorefrontPublicService {
       alt,
       width: full?.width ?? 0,
       height: full?.height ?? 0,
-      urls: { thumb: `${base}/thumb`, card: `${base}/card`, full: `${base}/full` },
+      urls: {
+        thumb: `${base}/thumb`,
+        card: `${base}/card`,
+        full: `${base}/full`,
+        // D-1052: the largest size. A file stored before it existed, whose backfill has not
+        // run (or whose original is gone), is offered `full` here, never a link that 404s.
+        xl: found.sizes.xl === undefined ? `${base}/full` : `${base}/xl`,
+      },
       ...(colour === undefined ? {} : { colour }),
     };
   }

@@ -5,7 +5,7 @@ import sharp from 'sharp';
 /**
  * Image re-encoding: variants, and EXIF removed (architecture §22).
  *
- * §22 asks for thumb, card and full sizes "with EXIF stripped", and the EXIF
+ * §22 asks for thumb, card and full sizes "with EXIF stripped" (D-1052 adds xl), and the EXIF
  * half is the part that is not about bytes. A photo taken on a phone carries
  * `GPSLatitude`, `GPSLongitude` and a timestamp. A courier's proof-of-delivery
  * photo therefore carries a customer's home coordinates, and a staff member's
@@ -24,17 +24,36 @@ import sharp from 'sharp';
  * a valid script does not survive the round trip.
  */
 
-/** The three sizes §22 names, as the longest edge in pixels. */
+/** §22's three sizes and D-1052's fourth, as the longest edge in pixels. */
 export const VARIANT_SIZES = {
   /** Grid and table cells. */
   thumb: 160,
   /** Product cards and the order desk's line items. */
   card: 640,
-  /** The largest anything is displayed at. Not "the original". */
+  /** A product page's photo, a category panel. Not "the original". */
   full: 1600,
+  /**
+   * The website's largest (D-1052): a full-width hero slide or a zoomed product photo on a
+   * high-density screen needs about 2,700 pixels, and 1,600 made both soft. A source smaller
+   * than this keeps its own size (`withoutEnlargement`). Still never the original: re-encoded,
+   * EXIF gone.
+   */
+  xl: 2560,
 } as const;
 
 export type VariantName = keyof typeof VARIANT_SIZES;
+
+/**
+ * WebP quality per size. 82 everywhere but `xl`: the largest size is the one a person looks at
+ * closest (a zoomed photo, a hero across a monitor), and the website's own resizer encodes it
+ * once more, so it starts from 88 to keep that second pass from showing (D-1052).
+ */
+export const VARIANT_QUALITY: Readonly<Record<VariantName, number>> = {
+  thumb: 82,
+  card: 82,
+  full: 82,
+  xl: 88,
+};
 
 export interface ImageVariant {
   readonly key: string;
@@ -47,7 +66,7 @@ export interface ImageVariant {
 }
 
 export interface ProcessedImage {
-  readonly variants: Readonly<Record<VariantName, ImageVariant>>;
+  readonly variants: Readonly<Partial<Record<VariantName, ImageVariant>>>;
 }
 
 /**
@@ -68,7 +87,8 @@ export class ImageRejected extends Error {
 }
 
 /**
- * Produce the three variants.
+ * Produce the variants: every size, or only `only`'s (D-1052's backfill adds `xl` to files
+ * stored before it existed, without touching the sizes already served).
  *
  * Pure with respect to storage: it takes bytes and returns bytes, and the
  * caller decides where they go. That is what makes it testable without a
@@ -85,6 +105,7 @@ export class ImageRejected extends Error {
 export async function processImage(
   source: Uint8Array,
   keyFor: (variant: VariantName, extension: string) => string,
+  only?: readonly VariantName[],
 ): Promise<ProcessedImage> {
   const metadata = await sharp(source).metadata();
   const width = metadata.width ?? 0;
@@ -97,9 +118,10 @@ export async function processImage(
     throw new ImageRejected('This image is too large to process.');
   }
 
-  const variants = {} as Record<VariantName, ImageVariant>;
+  const variants: Partial<Record<VariantName, ImageVariant>> = {};
 
   for (const [name, edge] of Object.entries(VARIANT_SIZES) as [VariantName, number][]) {
+    if (only !== undefined && !only.includes(name)) continue;
     const { data, info } = await sharp(source)
       /*
        * `rotate()` with no argument applies the EXIF orientation tag and then
@@ -120,7 +142,7 @@ export async function processImage(
       // 100px logo does not become a blurry 1600px one — the `full` variant of
       // a small source is the source's size, which is the honest answer.
       .resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 82 })
+      .webp({ quality: VARIANT_QUALITY[name] })
       // No `.withMetadata()`. See the note at the top of this file: that call
       // is what would put the GPS coordinates back.
       .toBuffer({ resolveWithObject: true });

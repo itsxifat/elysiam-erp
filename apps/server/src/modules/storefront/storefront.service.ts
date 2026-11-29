@@ -297,7 +297,9 @@ export class StorefrontService {
       await this.assertPublicImages(
         tx,
         context.orgId,
-        [input.desktopFileId, input.mobileFileId].filter((id): id is string => id !== null),
+        [input.desktopFileId, input.tabletFileId, input.mobileFileId].filter(
+          (id): id is string => id !== null,
+        ),
         'slide image',
       );
       return repo.insertHeroSlide(tx, context.orgId, input);
@@ -311,7 +313,7 @@ export class StorefrontService {
       await this.assertPublicImages(
         tx,
         context.orgId,
-        [input.desktopFileId, input.mobileFileId].filter(
+        [input.desktopFileId, input.tabletFileId, input.mobileFileId].filter(
           (value): value is string => value !== null,
         ),
         'slide image',
@@ -784,6 +786,7 @@ export function heroView(row: repo.HeroSlideRow) {
   return {
     id: row.id,
     desktopFileId: row.desktop_file_id,
+    tabletFileId: row.tablet_file_id,
     mobileFileId: row.mobile_file_id,
     link: row.link,
     altText: row.alt_text,
