@@ -5197,3 +5197,69 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
     Other payables), the go-ahead on booking a colleague's order, a refund to GA4/Meta for returns,
     reading Steadfast's `return_request` events (owner: claude).
 - **Next:** merge M58 and M59 (this branch carries M58, not yet on main), then deploy.
+
+## 2026-12-12 · Attach an exchange made before M59 (D-1070)
+
+- **Asked:** the owner: orders exchanged before the exchange option existed are stuck at the
+  return terminal, because the original still reads Delivered. Example: three pieces of
+  ELY-2612-00245 exchanged by ELY-2612-00367, both delivered; opening an exchange now would owe
+  the buyer the credit a second time. Add an option to attach the exchange order, which then
+  moves the original like an exchange made today.
+- **Code first:** the brands run `41dc77f0ff80` (M58 and M59, built on the office PC), which is
+  not on GitHub. Its source came from the server (`~/erp-brands/src/41dc77f0ff80`, the
+  `git archive` the deploy left) and is committed as one snapshot on `deployed-41dc77f0`
+  (83d02a41, parent c07dabcb). The office PC's own history has the same tree, so it merges
+  cleanly once pushed.
+- **Found:** before M59 an exchange was an ordinary order B for the same buyer, with the old
+  pieces' value taken off as an order discount, not linked to the original A. A read-only survey
+  of Elysiam's database found about 68 such pairs, every one an order-level discount. Three Bs are
+  `partially_delivered`: they need their outcome review or return settled before they can be
+  attached.
+- **Built:** on A's returns card, **Attach exchange order** (`/orders/:id/attach-exchange`). It
+  lists the buyer's later orders with why any cannot be attached, then the pieces that came back,
+  the reason, the credit already given on B (by default all of B's typed order discount, up to
+  the credit), and whether the buyer gets credit or a refund for anything left over.
+  - **Server:** `GET /v1/orders/:id/exchange-candidates` and
+    `POST /v1/orders/:id/exchange-attach` (`update Order`, the take-back roles, both orders'
+    go-ahead).
+  - **Domain:** `assertExchangeAttachable`, `planExchangeAttach`, `exchangeAttachableDiscount`,
+    `mayLeaveAttachLeftover`, and the posting rule `orderExchangeAttachedDraft`
+    (`order_takeback:<id>:attached`, architecture §7).
+  - **Event:** `order.exchange_attached`, heard by the rollups, targets and desk stats.
+  - B becomes A's exchange order with its COD unchanged. A delivered B swaps at once, so A reads
+    Exchange and the return station takes the pieces by either order's label or number. A B on
+    its way swaps at its delivery.
+- **Tests:**
+  - **Domain** (`exchange-attach.test.ts`, `order-exchange-attached.test.ts`): 19 passed.
+    Includes a property: the old way's books plus the attach equal an M59 exchange's, for every
+    account subtype.
+  - **Real Postgres** (`exchange-attach.e2e.test.ts`): 3 passed.
+    - The owner's case: nothing owed, sales unchanged, trial balance 0, the pieces received by the
+      exchange parcel's label.
+    - A B still on its way: nothing posts until its courier delivers. A sales agent is refused the
+      leftover. A courier partial after the lock is held.
+    - The refusals.
+  - **M59's suites** (`exchange.e2e.test.ts`, `takebacks.e2e.test.ts`): 16 passed.
+  - **Courier suites** (`courier.db`, `courier.m15.db`, `outcome-review.e2e`): 122 passed.
+  - **Route matrix** (every route × every role): passed.
+  - **Console:** `attach-exchange-logic.test.ts` 6 passed.
+  - **Checks:** typecheck, lint, prettier, `check:routes`, `check:api-client`, `check:i18n`
+    and `check:bundle` PASS. The first download is 249.95 to 249.98 KB of 250, unchanged.
+  - Full `pnpm verify` not run (minimal tests until final, D-758).
+- **Auditors:** ledger-auditor: 0 critical, 4 warnings, all addressed (D-1070):
+  - W1: a leftover is a supervisor's.
+  - W2: a courier partial racing the attach is held after the lock.
+  - W3: offers' discount is never the credit.
+  - W4: no piece is pre-chosen.
+  - Also from its notes: the checks run before any lock, so two crossed requests are refused
+    instead of deadlocking.
+- **Decisions:** D-1070.
+- **New dependencies:** none.
+- **Follow-ups:**
+  - Attach the roughly 68 old exchanges on Elysiam, after deploying. Settle the three partly
+    delivered Bs first (owner: human).
+  - A short bag on an attached exchange claims from a courier that never carried an exchange.
+    Write such claims off, or cut the leftover by the missing pieces instead (owner: claude).
+  - An attach cannot be undone except by accounts' reversal journals (owner: claude).
+  - Push the office PC's M58 and M59 history to GitHub; merge this branch after it (owner: human).
+- **Not deployed:** waiting for the owner's go-ahead.

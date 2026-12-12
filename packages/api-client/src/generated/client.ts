@@ -974,6 +974,11 @@ export const OPERATIONS = {
     path: '/v1/orders/{id}/document',
     ability: 'read:Order',
   },
+  getV1OrdersByIdExchangeCandidates: {
+    method: 'GET',
+    path: '/v1/orders/{id}/exchange-candidates',
+    ability: 'read:Order',
+  },
   getV1OrdersByIdTakebacks: {
     method: 'GET',
     path: '/v1/orders/{id}/takebacks',
@@ -2189,6 +2194,11 @@ export const OPERATIONS = {
     method: 'POST',
     path: '/v1/orders/{id}/exchange',
     ability: 'create:Order',
+  },
+  postV1OrdersByIdExchangeAttach: {
+    method: 'POST',
+    path: '/v1/orders/{id}/exchange-attach',
+    ability: 'update:Order',
   },
   postV1OrdersByIdHold: { method: 'POST', path: '/v1/orders/{id}/hold', ability: 'update:Order' },
   postV1OrdersByIdOffers: { method: 'POST', path: '/v1/orders/{id}/offers', ability: 'read:Order' },
@@ -3904,6 +3914,12 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.getV1OrdersByIdDocument, input, options),
+    /** GET /v1/orders/:id/exchange-candidates */
+    getV1OrdersByIdExchangeCandidates: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1OrdersByIdExchangeCandidates, input, options),
     /** GET /v1/orders/:id/takebacks */
     getV1OrdersByIdTakebacks: (
       input: { readonly path: { readonly id: string } },
@@ -5299,6 +5315,12 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.postV1OrdersByIdExchange, input, options),
+    /** POST /v1/orders/:id/exchange-attach */
+    postV1OrdersByIdExchangeAttach: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1OrdersByIdExchangeAttach, input, options),
     /** POST /v1/orders/:id/hold */
     postV1OrdersByIdHold: (
       input: { readonly path: { readonly id: string } },

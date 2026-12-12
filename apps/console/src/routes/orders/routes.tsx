@@ -124,6 +124,13 @@ export function ordersRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     component: lazyRouteComponent(() => import('./exchange.js'), 'ExchangePage'),
   });
 
+  // D-1070: an order sent as this one's exchange before exchanges existed, attached.
+  const attachExchange = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/orders/$orderId/attach-exchange',
+    component: lazyRouteComponent(() => import('./attach-exchange.js'), 'AttachExchangePage'),
+  });
+
   return [
     list,
     desk,
@@ -141,5 +148,6 @@ export function ordersRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     returnItems,
     customerReturn,
     exchange,
+    attachExchange,
   ] as const;
 }

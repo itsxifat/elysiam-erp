@@ -14,7 +14,7 @@ import {
 } from '@elysium/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowLeftRight, Undo2 } from 'lucide-react';
+import { ArrowLeftRight, Link2, Undo2 } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { useAbility } from '../../auth/session.js';
@@ -115,6 +115,14 @@ export function TakebacksPanel({ order }: { readonly order: OrderDetail }) {
                 {t('tb.panel.exchange')}
               </Link>
             ) : null}
+            {/* D-1070: an exchange sent out as an ordinary order before exchanges existed. */}
+            <Link
+              to={ordersPath(`/orders/${order.id}/attach-exchange`)}
+              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+            >
+              <Link2 aria-hidden="true" />
+              {t('tb.panel.attach')}
+            </Link>
           </span>
         ) : null}
       </div>

@@ -142,6 +142,56 @@ export function orderExchangeSwapDraft(input: OrderExchangeSwapInput): JournalDr
   };
 }
 
+export interface OrderExchangeAttachedInput {
+  /** The take-back carrying the exchange. `order_takeback:<id>:attached`. */
+  readonly takebackId: string;
+  readonly occurredAt: Date;
+  readonly customerAdvance: PostingAccount;
+  readonly salesRevenue: PostingAccount;
+  /** U: the part of the exchange order's discount that was the exchange's credit. */
+  readonly creditUsedPoisha: Poisha;
+  readonly branchId: string | null;
+  readonly memo: string | null;
+}
+
+/**
+ * An exchange made the old way, attached after its exchange order was delivered (D-1070):
+ *
+ *     Dr Customer advance     U    the credit the swap put there, spent by B
+ *       Cr Sales revenue      U    B's new pieces, which its delivery booked net of U
+ *
+ * B's delivery posted before it was an exchange order: its revenue net of a discount U that was
+ * really the exchange's credit, and no advance applied. Attached, B's discount falls by U and its
+ * advance rises by U (its COD unchanged), so this is the difference between the delivery journal
+ * B would have had and the one it got. With the swap (which credits the whole credit P) and this,
+ * Customer advance holds P − U, the leftover the take-back records; the old pieces' revenue went
+ * out and B's came in, so net sales move only by the leftover the buyer is still owed.
+ */
+export function orderExchangeAttachedDraft(input: OrderExchangeAttachedInput): JournalDraft {
+  assertSubtype(input.customerAdvance, 'customer_advance', 'The buyer’s credit');
+  assertSubtype(input.salesRevenue, 'sales_revenue', 'The exchange order’s sale');
+  if (input.creditUsedPoisha <= 0n) {
+    throw new LedgerError(
+      'POSTING_INPUT_INVALID',
+      'No credit was spent by the exchange order, so attaching it posts nothing.',
+    );
+  }
+  const lines = present([
+    line(input.customerAdvance, input.branchId, 'debit', input.creditUsedPoisha),
+    line(input.salesRevenue, input.branchId, 'credit', input.creditUsedPoisha),
+  ]);
+  return {
+    businessDate: businessDate(input.occurredAt),
+    sourceType: 'order_takeback',
+    sourceId: input.takebackId.toLowerCase(),
+    event: 'attached',
+    idempotencyKey: idempotencyKey('order_takeback', input.takebackId, 'attached'),
+    memo: input.memo,
+    reversesJournalId: null,
+    lines,
+  };
+}
+
 export interface OrderExchangeReceivedInput {
   /** The take-back carrying the exchange. `order_takeback:<id>:received`. */
   readonly takebackId: string;

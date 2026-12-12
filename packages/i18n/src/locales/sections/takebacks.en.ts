@@ -123,6 +123,37 @@ const en = {
     'Exchange parcel delivered. Its rider is bringing these pieces back; what is left for the buyer is theirs once they arrive.',
   'tb.x.calledOff': 'The exchange parcel did not reach the buyer, so nothing was exchanged.',
   'tb.x.cancelHint': 'To call it off, cancel exchange order {no}.',
+  // D-1070: an exchange sent out as an ordinary order before exchanges existed, attached.
+  'tb.panel.attach': 'Attach exchange order',
+  'tb.at.title': 'Attach an exchange order',
+  'tb.at.subtitle':
+    'Before exchanges were in the ERP, the new pieces went out as an ordinary order with the old pieces’ value taken off as a discount. Attach that order here: it becomes this order’s exchange, its delivery moves this order to Exchange, and the return station takes the old pieces back.',
+  'tb.at.which': 'The order sent as the exchange',
+  'tb.at.none': 'This buyer has no later order that could be its exchange.',
+  'tb.at.discount': 'Order discount',
+  'tb.at.cod': 'COD',
+  'tb.at.all': 'Every piece',
+  'tb.at.used': 'Credit already given on {no} (Tk)',
+  'tb.at.usedHint':
+    'The part of its discount that paid for the pieces coming back. The rest stays a discount.',
+  'tb.at.choice': 'Credit left over goes to the buyer as',
+  'tb.at.summary': 'After attaching',
+  'tb.at.given': 'Already given as discount',
+  'tb.at.discountLeft': 'Stays a discount on {no}',
+  'tb.at.codSame': 'Its COD does not change: the rider collected what was agreed.',
+  'tb.at.now':
+    '{no} is delivered, so the exchange is made now: this order becomes Exchange and the return station takes the old pieces.',
+  'tb.at.later': 'The exchange is made when {no} is delivered.',
+  'tb.at.submit': 'Attach as the exchange',
+  'tb.at.choose': 'Choose the order that was sent as the exchange.',
+  'tb.at.unpaid': 'The buyer paid nothing for those pieces, so there is no credit to attach.',
+  'tb.at.overDiscount': 'That is more than the order discount on {no}.',
+  'tb.at.overCredit': 'That is more than the buyer paid for the pieces coming back.',
+  'tb.at.amountInvalid': 'Write the amount in taka, like 1497 or 60.50.',
+  'tb.at.leftoverCheck':
+    'The buyer is owed this once the pieces are received, as credit or a refund. If it was paid back when the exchange was sent, choose a refund, and accounts records it from the wallet it left.',
+  'tb.at.leftoverBarred':
+    'This leaves the buyer something, so an admin or a branch manager attaches it. Ask one of them.',
   // The order's parcel, booked by hand as an exchange.
   'tb.parcel.title': 'Book this exchange in the courier’s panel',
   'tb.parcel.badge': 'To book in the courier’s panel',

@@ -79,6 +79,28 @@ export const exchangeOpenSchema = z
   .strict();
 export type ExchangeOpenInput = z.infer<typeof exchangeOpenSchema>;
 
+/**
+ * D-1070: attach an order sent out as an exchange before M59 (the old pieces' value taken off it as
+ * an order discount) to the delivered order whose pieces came back.
+ */
+export const exchangeAttachSchema = z
+  .object({
+    /** The order that went out as the exchange (B): the same buyer's, placed after this one. */
+    exchangeOrderId: uuid,
+    returnLines: z
+      .array(z.object({ orderLineId: uuid, qty: z.number().int().min(1).max(10_000) }).strict())
+      .min(1, 'Choose at least one piece that came back.')
+      .max(200),
+    returnReason,
+    note: z.string().trim().min(1).max(500).optional(),
+    /** How much of B's order discount was the exchange's credit; left out, as much as it can be. */
+    creditUsedPoisha: poishaString.optional(),
+    /** What happens to any credit B's discount did not use, once the old pieces are received. */
+    refundChoice: z.enum(['refund', 'credit']),
+  })
+  .strict();
+export type ExchangeAttachInput = z.infer<typeof exchangeAttachSchema>;
+
 /** Cancel an open take-back: the buyer kept the pieces after all. */
 export const takebackCancelSchema = z
   .object({ reason: z.string().trim().min(3).max(500) })

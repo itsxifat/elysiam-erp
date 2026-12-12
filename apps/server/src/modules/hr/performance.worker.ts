@@ -17,6 +17,8 @@ export const DESK_EVENT_NAMES = [
   'order.takeback_received',
   // M59 (D-1056): and so does an exchange's swap of the old pieces.
   'order.exchange_swapped',
+  // D-1070: and an exchange order attached after its delivery.
+  'order.exchange_attached',
 ] as const;
 
 /**

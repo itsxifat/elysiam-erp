@@ -30,6 +30,8 @@ export const ROLLUP_EVENT_NAMES = [
   'order.takeback_received',
   // M59 (D-1056): so does an exchange's swap, on the original's delivery day.
   'order.exchange_swapped',
+  // D-1070: an exchange order attached after its delivery gains its new pieces' sale on that day.
+  'order.exchange_attached',
 ] as const;
 
 /** The instant an Asia/Dhaka date begins. */
@@ -239,7 +241,8 @@ export class RollupService {
     const deliveredAt =
       (event.name === 'order.delivery_reviewed' ||
         event.name === 'order.takeback_received' ||
-        event.name === 'order.exchange_swapped') &&
+        event.name === 'order.exchange_swapped' ||
+        event.name === 'order.exchange_attached') &&
       typeof payload.deliveredAt === 'string'
         ? new Date(payload.deliveredAt)
         : null;

@@ -520,6 +520,28 @@ export const ORDERS_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call> 
     url: `/v1/orders/${await deliveredOrder()}/takebacks`,
   }),
 
+  'GET /v1/orders/:id/exchange-candidates': async () => ({
+    url: `/v1/orders/${await deliveredOrder()}/exchange-candidates`,
+  }),
+
+  // D-1070: a delivered order, and the same buyer's later order sent out as its exchange.
+  'POST /v1/orders/:id/exchange-attach': async () => {
+    const orderId = await deliveredOrder();
+    const exchangeOrderId = await freshOrder('shipped', {
+      lines: [dispatched(1)],
+      withCourier: true,
+    });
+    return {
+      url: `/v1/orders/${orderId}/exchange-attach`,
+      body: {
+        exchangeOrderId,
+        returnLines: [{ orderLineId: await firstLineOf(orderId), qty: 1 }],
+        returnReason: 'size_issue',
+        refundChoice: 'credit',
+      },
+    };
+  },
+
   'POST /v1/orders/:id/customer-returns': async () => {
     const orderId = await deliveredOrder();
     return {

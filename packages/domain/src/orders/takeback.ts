@@ -551,6 +551,194 @@ export function exchangeCollection(input: {
   };
 }
 
+// --- attaching an exchange made the old way (D-1070) ---------------------------------------
+
+/**
+ * The statuses an existing order may be attached in as a delivered order's exchange order. Before
+ * delivery it swaps at its delivery like any exchange order; delivered, it swaps when attached.
+ * Never partly delivered (the courier's word is not settled, D-1068), never on its way back, ended
+ * or an exchange itself.
+ */
+export const EXCHANGE_ATTACHABLE_STATUSES: readonly OrderStatus[] = [
+  'pending',
+  'confirmed',
+  'on_hold',
+  'packed',
+  'shipped',
+  'delivered',
+];
+
+export interface ExchangeAttachFacts {
+  /** The delivered order whose pieces came back (A). */
+  readonly original: {
+    readonly id: string;
+    readonly orderNo: string;
+    readonly customerId: string;
+    readonly createdAt: Date;
+  };
+  /** The order sent out as its exchange before exchanges existed (B). */
+  readonly candidate: {
+    readonly id: string;
+    readonly orderNo: string;
+    readonly customerId: string;
+    readonly createdAt: Date;
+    readonly status: OrderStatus;
+    readonly exchangeOfOrderId: string | null;
+    /** Verified advances and buyer credit: an attached order carries the exchange's credit only. */
+    readonly advancePaidPoisha: Poisha;
+    /** It has a take-back of its own (open or received): its delivered pieces moved since. */
+    readonly liveTakeback: boolean;
+    /** An outcome review (M58) may still change what its delivery booked. */
+    readonly reviewOpen: boolean;
+  };
+}
+
+/**
+ * Whether B may become A's exchange order (D-1070), or why not. The buyer's credit is A's buyer's
+ * (D-1065), so B is the same buyer's, placed after A; and it carries no money of its own in its
+ * advance column, which from now on holds only the exchange's credit.
+ */
+export function assertExchangeAttachable(facts: ExchangeAttachFacts): void {
+  const { original, candidate } = facts;
+  const no = candidate.orderNo;
+  if (candidate.id === original.id) {
+    throw new TakebackError('TAKEBACK_NOT_ALLOWED', 'An order cannot be its own exchange.');
+  }
+  if (candidate.customerId !== original.customerId) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no} is another buyer’s order. An exchange order is the same buyer’s.`,
+    );
+  }
+  if (candidate.createdAt.getTime() < original.createdAt.getTime()) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no} was placed before ${original.orderNo}, so it cannot be its exchange.`,
+    );
+  }
+  if (candidate.exchangeOfOrderId !== null) {
+    throw new TakebackError('TAKEBACK_NOT_ALLOWED', `${no} is already an exchange order.`);
+  }
+  if (candidate.status === 'partially_delivered') {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no} is partly delivered by the courier’s word. Settle that first (its outcome review, or its return), then attach it.`,
+    );
+  }
+  if (!EXCHANGE_ATTACHABLE_STATUSES.includes(candidate.status)) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no} is ${candidate.status.replaceAll('_', ' ')}, so it is not an exchange that reached the buyer or is on its way.`,
+    );
+  }
+  if (candidate.advancePaidPoisha !== 0n) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no} holds an advance or buyer credit. Only an order with none can be attached as an exchange.`,
+    );
+  }
+  if (candidate.liveTakeback) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no} has a return or exchange of its own, so it cannot become an exchange order.`,
+    );
+  }
+  if (candidate.reviewOpen) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no}’s courier outcome is being reviewed. Finish the review first.`,
+    );
+  }
+}
+
+/**
+ * The part of an order's order-level discount an agent typed (D-1070, ledger audit W3): the whole
+ * of it less what its offers give off its goods, never below 0. Only this can have been an old
+ * exchange's credit.
+ */
+export function exchangeAttachableDiscount(input: {
+  readonly orderDiscountPoisha: Poisha;
+  readonly offerDiscountPoisha: Poisha;
+}): Poisha {
+  const typed = input.orderDiscountPoisha - input.offerDiscountPoisha;
+  return poisha(typed > 0n ? typed : 0n);
+}
+
+/**
+ * Who may attach an old exchange that leaves the buyer something (D-1070, ledger audit W1): a
+ * supervisor. The leftover is money the brand pays or credits, and an old exchange's difference
+ * may have been settled by hand back then, so one agent's word is not enough. An exact exchange
+ * (nothing left) is any take-back worker's.
+ */
+export function mayLeaveAttachLeftover(roles: readonly string[], isSuperAdmin: boolean): boolean {
+  return isSuperAdmin || roles.includes('org_admin') || roles.includes('branch_manager');
+}
+
+export interface ExchangeAttachPlan {
+  /** U: the part of B's order discount that was the exchange's credit, now B's advance. */
+  readonly creditUsedPoisha: Poisha;
+  /** P − U: what the buyer is still owed once the old pieces are received. */
+  readonly leftoverPoisha: Poisha;
+  /** B's order-level discount that stays a discount. */
+  readonly discountLeftPoisha: Poisha;
+}
+
+/**
+ * How an exchange made the old way becomes one (D-1070). Before M59 the agent sent the new pieces as
+ * an ordinary order (B) and took the old pieces' value off it as an order discount. Attached, that
+ * discount, up to the exchange's credit P, is the credit spent: B's discount falls by U and its
+ * advance rises by U (its COD is unchanged), so B reads as an exchange order whose credit paid for
+ * its new pieces. By default U is all it can be, min(P, B's order discount); the agent may say less
+ * (part of the discount was a discount), and the rest of P is then the buyer's, as an exchange's
+ * leftover is.
+ */
+export function planExchangeAttach(input: {
+  /** P: the exchange's credit, what the buyer paid for the old pieces (`planExchange`). */
+  readonly creditPoisha: Poisha;
+  /** B's order-level discount (its discount less what its lines carry). */
+  readonly orderDiscountPoisha: Poisha;
+  /**
+   * What B's offers give off its goods (ledger audit W3): part of its order-level discount that
+   * no agent typed and its redemptions still hold, so never the exchange's credit.
+   */
+  readonly offerDiscountPoisha?: Poisha | undefined;
+  /** What the agent says B's discount gave of the credit; left out, as much as it can. */
+  readonly creditUsedPoisha?: Poisha | undefined;
+}): ExchangeAttachPlan {
+  const offers = input.offerDiscountPoisha ?? 0n;
+  if (input.creditPoisha < 0n || input.orderDiscountPoisha < 0n || offers < 0n) {
+    throw new TakebackError('BUYER_CREDIT_INVALID', 'An exchange cannot carry negative amounts.');
+  }
+  const typed = exchangeAttachableDiscount({
+    orderDiscountPoisha: input.orderDiscountPoisha,
+    offerDiscountPoisha: poisha(offers),
+  });
+  const most = input.creditPoisha < typed ? input.creditPoisha : typed;
+  const used = input.creditUsedPoisha ?? most;
+  if (used < 0n) {
+    throw new TakebackError('BUYER_CREDIT_INVALID', 'The credit used cannot be negative.');
+  }
+  if (used > typed) {
+    throw new TakebackError(
+      'BUYER_CREDIT_INVALID',
+      offers > 0n
+        ? 'The credit used cannot be more than the discount typed on the exchange order: what its offers give stays theirs.'
+        : 'The credit used cannot be more than the exchange order’s discount.',
+    );
+  }
+  if (used > input.creditPoisha) {
+    throw new TakebackError(
+      'BUYER_CREDIT_INVALID',
+      'The credit used cannot be more than the buyer paid for the pieces coming back.',
+    );
+  }
+  return {
+    creditUsedPoisha: used,
+    leftoverPoisha: sub(input.creditPoisha, used),
+    discountLeftPoisha: sub(input.orderDiscountPoisha, used),
+  };
+}
+
 // --- buyer credit (D-1055) ---------------------------------------------------------------
 
 /**

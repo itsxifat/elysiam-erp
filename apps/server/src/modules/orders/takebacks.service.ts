@@ -1,23 +1,33 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { CustomerReturnOpenInput, ExchangeOpenInput } from '@elysium/contracts/takebacks';
+import type {
+  CustomerReturnOpenInput,
+  ExchangeAttachInput,
+  ExchangeOpenInput,
+} from '@elysium/contracts/takebacks';
 import { withOrg, type Tx } from '@elysium/db';
 import {
   add,
+  assertExchangeAttachable,
   assertTakebackOpenable,
   businessDate,
   customerReturnMovesOrder,
   defaultReturnCharge,
+  exchangeAttachableDiscount,
   exchangeLeftover,
   isReturnReasonCode,
+  mayLeaveAttachLeftover,
   orderCustomerReturnDraft,
+  orderExchangeAttachedDraft,
   orderExchangeReceivedDraft,
   orderExchangeSwapDraft,
   planCustomerReturn,
   planExchange,
+  planExchangeAttach,
   poisha,
   receiveTakeback,
   sub,
   swapExchange,
+  takaText,
   TakebackError,
   ZERO,
   type AccountSubtype,
@@ -43,6 +53,7 @@ import * as repo from './orders.repository.js';
 import { deskActScopeSql, orderScopeSql } from './orders.scope.js';
 import { OwnershipGate } from './ownership.gate.js';
 import { CourierBookingRegistry } from './ports/courier-booking.port.js';
+import { PROMO_PORT, type PromoPort } from './ports/promo.port.js';
 import {
   ExchangeSwapRegistry,
   type ExchangeSwap,
@@ -131,7 +142,14 @@ export class TakebacksService implements ExchangeSwapHandler {
     private readonly station: TakebackStationRegistry,
     private readonly advances: AdvancesService,
     private readonly swaps: ExchangeSwapRegistry,
+    @Inject(PROMO_PORT) private readonly promo: PromoPort,
   ) {}
+
+  /** What an order's offers give off its goods: none of it can be an old exchange's credit. */
+  private async offerGoods(tx: Tx, orgId: string, orderId: string): Promise<Poisha> {
+    const offers = await this.promo.appliedOnOrder(tx, orgId, orderId);
+    return poisha(offers.reduce((total, offer) => total + BigInt(offer.discountPoisha), 0n));
+  }
 
   onModuleInit(): void {
     this.swaps.register(this);
@@ -433,7 +451,7 @@ export class TakebacksService implements ExchangeSwapHandler {
     tx: Tx,
     context: ActiveContext,
     order: repo.OrderRow,
-    input: ExchangeOpenInput,
+    input: Pick<ExchangeOpenInput, 'returnLines' | 'returnReason'>,
   ): Promise<TakebackPlan> {
     assertTakebackRole(context);
     const lines = await repo.orderLines(tx, context.orgId, order.id);
@@ -469,7 +487,7 @@ export class TakebacksService implements ExchangeSwapHandler {
     order: repo.OrderRow,
     exchangeOrder: { readonly id: string; readonly orderNo: string },
     plan: TakebackPlan,
-    input: ExchangeOpenInput,
+    input: Pick<ExchangeOpenInput, 'returnReason' | 'note' | 'refundChoice'>,
   ): Promise<string> {
     const takebackId = await takebacks.insertTakeback(tx, {
       orgId: context.orgId,
@@ -522,6 +540,276 @@ export class TakebacksService implements ExchangeSwapHandler {
       { orgId: context.orgId },
     );
     return takebackId;
+  }
+
+  // --- an exchange made the old way (D-1070) -----------------------------------------------
+
+  /**
+   * The buyer's orders placed after this one that are no exchange order yet: the ones an agent may
+   * have sent out as its exchange before M59, each with what it carries and, when it cannot be
+   * attached, why. Selling prices only.
+   */
+  async exchangeCandidates(context: ActiveContext, request: object, orderId: string) {
+    return mapOrderErrors(async () =>
+      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        const orgId = context.orgId;
+        const scope = orderScopeSql(context, request);
+        const order = await repo.orderByIdInScope(tx, orgId, orderId, scope);
+        if (order === undefined) throw new OrdersError('ORDER_NOT_FOUND', 'No such order.');
+        const rows = await repo.exchangeCandidates(
+          tx,
+          orgId,
+          { id: order.id, customerId: order.customer_id, createdAt: order.created_at },
+          orderScopeSql(context, request),
+        );
+        const items = [];
+        for (const row of rows) {
+          let refusal: string | null = null;
+          try {
+            assertExchangeAttachable({
+              original: originalFacts(order),
+              candidate: {
+                id: row.id,
+                orderNo: row.order_no,
+                customerId: order.customer_id,
+                createdAt: new Date(row.created_at),
+                status: row.status as OrderStatus,
+                exchangeOfOrderId: null,
+                advancePaidPoisha: poisha(BigInt(row.advance_paid_poisha)),
+                liveTakeback: await takebacks.hasLiveTakeback(tx, orgId, row.id),
+                reviewOpen: await this.reviewOpen(tx, orgId, row.id),
+              },
+            });
+          } catch (error) {
+            if (!(error instanceof TakebackError)) throw error;
+            refusal = error.message;
+          }
+          const lines = await repo.orderLines(tx, orgId, row.id);
+          items.push({
+            id: row.id,
+            orderNo: row.order_no,
+            status: row.status,
+            createdAt: iso(row.created_at),
+            deliveredAt: iso(row.delivered_at),
+            itemsPoisha: row.items_poisha,
+            discountPoisha: row.discount_poisha,
+            /**
+             * The discount typed on the order as a whole, its offers' left out (ledger audit W3):
+             * what can have been the exchange's credit.
+             */
+            orderDiscountPoisha: exchangeAttachableDiscount({
+              orderDiscountPoisha: poisha(orderLevelDiscount(row, lines)),
+              offerDiscountPoisha: await this.offerGoods(tx, orgId, row.id),
+            }).toString(),
+            deliveryChargePoisha: row.delivery_charge_poisha,
+            codAmountPoisha: row.cod_amount_poisha,
+            notes: row.notes,
+            /** Who handles it (D-710): attaching it is their act too, so the page asks first. */
+            assignedTo: row.assigned_to,
+            lines: lines.map((line) => ({
+              skuId: line.sku_id,
+              skuCode: line.sku_code,
+              productName: line.product_name,
+              qty: line.qty,
+              unitPricePoisha: line.unit_price_poisha,
+            })),
+            refusal,
+          });
+        }
+        return { orderId: order.id, items };
+      }),
+    );
+  }
+
+  /**
+   * Attach an order sent out as this order's exchange before M59 (D-1070). The agent then raised
+   * the new pieces as an ordinary order (B) and took the old pieces' value off it as an order
+   * discount, so the old pieces came back to an order still `delivered`, which the return station
+   * refuses, and a new exchange would owe the buyer the credit a second time.
+   *
+   * In one transaction, B locked first and then this order (A), the order B's own delivery locks
+   * them in:
+   *
+   * 1. **The plan**, as a new exchange's (`planExchangeIn`): the old pieces and the credit P, what
+   *    the buyer paid for them. Then the part U of B's order discount that was that credit
+   *    (`planExchangeAttach`, all it can be unless the agent says less).
+   * 2. **B becomes the exchange order**: `exchange_of_order_id`, its discount less U and its advance
+   *    U, its COD unchanged; the exchange's take-back opens on A, as a new exchange's does.
+   * 3. **Delivered already**, B swaps now, as its delivery would have (`beforeDelivery`): A becomes
+   *    `exchange`, the old pieces' sale reversed into P and their cost to Goods in transit. B's
+   *    delivery journal booked its sale net of U and applied no advance, so
+   *    `orderExchangeAttachedDraft` books the difference (Dr Customer advance U / Cr Sales revenue
+   *    U) and the take-back records the leftover P − U (`afterDelivery`), the buyer's once the old
+   *    pieces are received at the return station. **On its way**, B swaps at its delivery like any
+   *    exchange order.
+   */
+  async attachExchange(
+    context: ActiveContext,
+    request: AuditableRequest,
+    orderId: string,
+    input: ExchangeAttachInput,
+  ) {
+    return mapOrderErrors(async () =>
+      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
+        assertTakebackRole(context);
+        const orgId = context.orgId;
+        const scope = deskActScopeSql(context, request);
+        const attachable = async (original: repo.OrderRow, exchange: repo.OrderRow) =>
+          assertExchangeAttachable({
+            original: originalFacts(original),
+            candidate: {
+              id: exchange.id,
+              orderNo: exchange.order_no,
+              customerId: exchange.customer_id,
+              createdAt: new Date(exchange.created_at),
+              status: exchange.status as OrderStatus,
+              exchangeOfOrderId: exchange.exchange_of_order_id,
+              advancePaidPoisha: poisha(BigInt(exchange.advance_paid_poisha)),
+              liveTakeback: await takebacks.hasLiveTakeback(tx, orgId, exchange.id),
+              reviewOpen: await this.reviewOpen(tx, orgId, exchange.id),
+            },
+          });
+        // Refused on what is read before any lock (ledger audit): two requests naming the same
+        // two orders the other way round are told why instead of deadlocking on the locks below.
+        const peeked = await repo.orderByIdInScope(tx, orgId, orderId, scope);
+        if (peeked === undefined) throw new OrdersError('ORDER_NOT_FOUND', 'No such order.');
+        const peekedExchange = await repo.orderByIdInScope(tx, orgId, input.exchangeOrderId, scope);
+        if (peekedExchange === undefined) {
+          throw new OrdersError('ORDER_NOT_FOUND', 'No such exchange order.');
+        }
+        await attachable(peeked, peekedExchange);
+        const candidate = await repo.lockOrderInScope(tx, orgId, input.exchangeOrderId, scope);
+        if (candidate === undefined) {
+          throw new OrdersError('ORDER_NOT_FOUND', 'No such exchange order.');
+        }
+        const order = await repo.lockOrderInScope(tx, orgId, orderId, scope);
+        if (order === undefined) throw new OrdersError('ORDER_NOT_FOUND', 'No such order.');
+        await this.gate.check(tx, context, request, order, 'exchange');
+        await this.gate.check(tx, context, request, candidate, 'exchange');
+        await attachable(order, candidate);
+        const plan = await this.planExchangeIn(tx, context, order, input);
+        const candidateLines = await repo.orderLines(tx, orgId, candidate.id);
+        const attach = planExchangeAttach({
+          creditPoisha: plan.paidValuePoisha,
+          orderDiscountPoisha: poisha(orderLevelDiscount(candidate, candidateLines)),
+          offerDiscountPoisha: await this.offerGoods(tx, orgId, candidate.id),
+          creditUsedPoisha:
+            input.creditUsedPoisha === undefined
+              ? undefined
+              : poisha(BigInt(input.creditUsedPoisha)),
+        });
+        // Ledger audit W1: something left for the buyer is money the brand pays or credits, and
+        // an old exchange's difference may have been settled by hand then. A supervisor's call.
+        if (
+          attach.leftoverPoisha > 0n &&
+          !mayLeaveAttachLeftover(context.roles, context.isSuperAdmin)
+        ) {
+          throw new OrdersError(
+            'FORBIDDEN',
+            `Attaching ${candidate.order_no} leaves the buyer ${takaText(attach.leftoverPoisha)}. An admin or a branch manager attaches an exchange that leaves the buyer something.`,
+          );
+        }
+        if (
+          !(await repo.attachAsExchangeOrder(tx, {
+            orgId,
+            orderId: candidate.id,
+            exchangeOfOrderId: order.id,
+            creditPoisha: attach.creditUsedPoisha,
+          }))
+        ) {
+          throw new OrdersError('TAKEBACK_CLOSED', `${candidate.order_no} changed; open it again.`);
+        }
+        const takebackId = await this.recordExchangeOpened(
+          tx,
+          context,
+          request,
+          order,
+          { id: candidate.id, orderNo: candidate.order_no },
+          plan,
+          input,
+        );
+        await this.audit.record(tx, {
+          orgId,
+          actorUserId: context.userId,
+          operation: 'update',
+          action: 'order.exchange_attached',
+          entityType: 'order',
+          entityId: candidate.id,
+          before: {
+            exchangeOfOrderId: null,
+            status: candidate.status,
+            discountPoisha: candidate.discount_poisha,
+            advancePaidPoisha: candidate.advance_paid_poisha,
+          },
+          after: {
+            exchangeOfOrderId: order.id,
+            originalOrderNo: order.order_no,
+            takebackId,
+            discountPoisha: (
+              BigInt(candidate.discount_poisha) - attach.creditUsedPoisha
+            ).toString(),
+            advancePaidPoisha: attach.creditUsedPoisha.toString(),
+            creditPoisha: plan.paidValuePoisha.toString(),
+            creditUsedPoisha: attach.creditUsedPoisha.toString(),
+            leftoverPoisha: attach.leftoverPoisha.toString(),
+            swappedNow: candidate.status === 'delivered',
+          },
+          request,
+        });
+        if (candidate.status === 'delivered') {
+          const exchangeOrder = await repo.orderById(tx, orgId, candidate.id);
+          if (exchangeOrder === undefined) throw new Error('the order attached here is gone');
+          const at = new Date();
+          const swap = await this.beforeDelivery(tx, context, request, exchangeOrder, at);
+          if (swap === null) {
+            throw new OrdersError(
+              'TAKEBACK_CLOSED',
+              'This exchange changed while it was attached.',
+            );
+          }
+          if (attach.creditUsedPoisha > 0n) {
+            const accounts = await this.accounts(tx, orgId, ['customer_advance', 'sales_revenue']);
+            const posted = await this.ledger.post(
+              tx,
+              { orgId, userId: context.userId },
+              orderExchangeAttachedDraft({
+                takebackId,
+                occurredAt: at,
+                customerAdvance: accounts('customer_advance'),
+                salesRevenue: accounts('sales_revenue'),
+                creditUsedPoisha: attach.creditUsedPoisha,
+                branchId: exchangeOrder.branch_id,
+                memo: `Order ${exchangeOrder.order_no} attached as the exchange of ${order.order_no}`,
+              }),
+            );
+            if (!posted.created) {
+              throw new OrdersError('TAKEBACK_CLOSED', 'This exchange was already attached.');
+            }
+            // Its delivery added its sale net of U to the buyer's lifetime value; now it is all.
+            await this.customers.applyStats(tx, orgId, exchangeOrder.customer_id, {
+              ltvPoisha: attach.creditUsedPoisha,
+            });
+          }
+          // As if its delivery had applied U of its advance: the leftover is P − U.
+          await this.afterDelivery(tx, context, exchangeOrder, swap, attach.creditUsedPoisha);
+        }
+        await emit(
+          tx,
+          'order.exchange_attached',
+          {
+            id: candidate.id,
+            orderNo: candidate.order_no,
+            originalOrderId: order.id,
+            takebackId,
+            at: new Date().toISOString(),
+            deliveredAt: iso(candidate.delivered_at),
+          },
+          { orgId },
+        );
+        const fresh = await repo.orderById(tx, orgId, order.id);
+        return this.orderView(tx, orgId, fresh ?? order);
+      }),
+    );
   }
 
   /**
@@ -1613,6 +1901,16 @@ export class TakebacksService implements ExchangeSwapHandler {
       }),
     };
   }
+}
+
+/** The original order of an exchange being attached (D-1070), as the domain's check reads it. */
+function originalFacts(order: repo.OrderRow) {
+  return {
+    id: order.id,
+    orderNo: order.order_no,
+    customerId: order.customer_id,
+    createdAt: new Date(order.created_at),
+  };
 }
 
 /** The order's lines as the take-back rules read them; the dispatch cost stays server-side. */

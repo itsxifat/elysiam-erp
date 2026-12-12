@@ -202,6 +202,9 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'POST /v1/orders/:id/exchange',
   // M59: customer returns after delivery, buyer credit and its refunds (D-1054, D-1055).
   'GET /v1/orders/:id/takebacks',
+  // D-1070: an exchange made before M59, attached to the order it exchanged.
+  'GET /v1/orders/:id/exchange-candidates',
+  'POST /v1/orders/:id/exchange-attach',
   'POST /v1/orders/:id/customer-returns',
   'POST /v1/order-takebacks/:id/cancel',
   'POST /v1/order-takebacks/:id/refund-choice',

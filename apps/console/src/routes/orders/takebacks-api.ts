@@ -1,4 +1,5 @@
 import { api } from '../../api.js';
+import type { OrderStatus } from './api.js';
 import type { ReturnReason } from './returns-logic.js';
 import { ackHeaders } from './owner-ack.js';
 
@@ -135,6 +136,58 @@ export function openExchange(
   ack?: boolean,
 ): Promise<ExchangeOpened> {
   return api.post(`/v1/orders/${orderId}/exchange`, input, ackHeaders(ack));
+}
+
+/**
+ * D-1070: an order the buyer had after this one, which may have been sent as its exchange before
+ * exchanges existed. `refusal` says why it cannot be attached, in the server's words.
+ */
+export interface ExchangeCandidate {
+  readonly id: string;
+  readonly orderNo: string;
+  readonly status: OrderStatus;
+  readonly createdAt: string;
+  readonly deliveredAt: string | null;
+  readonly itemsPoisha: string;
+  readonly discountPoisha: string;
+  /** The discount on the order as a whole: what can have been the exchange's credit. */
+  readonly orderDiscountPoisha: string;
+  readonly deliveryChargePoisha: string;
+  readonly codAmountPoisha: string;
+  readonly notes: string | null;
+  readonly assignedTo: string | null;
+  readonly lines: readonly {
+    readonly skuId: string;
+    readonly skuCode: string;
+    readonly productName: string;
+    readonly qty: number;
+    readonly unitPricePoisha: string;
+  }[];
+  readonly refusal: string | null;
+}
+
+export function exchangeCandidates(
+  orderId: string,
+): Promise<{ readonly orderId: string; readonly items: readonly ExchangeCandidate[] }> {
+  return api.get(`/v1/orders/${orderId}/exchange-candidates`);
+}
+
+export interface ExchangeAttachInput {
+  readonly exchangeOrderId: string;
+  readonly returnLines: readonly { readonly orderLineId: string; readonly qty: number }[];
+  readonly returnReason: ReturnReason;
+  readonly note?: string;
+  /** How much of its discount was the credit; left out, as much as it can be. */
+  readonly creditUsedPoisha?: string;
+  readonly refundChoice: RefundChoice;
+}
+
+export function attachExchange(
+  orderId: string,
+  input: ExchangeAttachInput,
+  ack?: boolean,
+): Promise<OrderTakebacks> {
+  return api.post(`/v1/orders/${orderId}/exchange-attach`, input, ackHeaders(ack));
 }
 
 export function cancelTakeback(id: string, reason: string, ack?: boolean): Promise<OrderTakebacks> {

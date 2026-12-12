@@ -2679,6 +2679,79 @@ export async function exchangeLinks(
 }
 
 /**
+ * D-1070: an order sent out as an exchange before M59 becomes one. `credit` of its discount is the
+ * exchange's credit, moved to its advance column, so its COD (`items − discount + delivery −
+ * advance`) is unchanged. Conditional, never read then write: it holds only while the order is
+ * still no exchange order, carries no money of its own and has that much discount.
+ */
+export async function attachAsExchangeOrder(
+  tx: Tx,
+  input: {
+    readonly orgId: string;
+    readonly orderId: string;
+    readonly exchangeOfOrderId: string;
+    readonly creditPoisha: bigint;
+  },
+): Promise<boolean> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    update sales.orders
+    set exchange_of_order_id = ${input.exchangeOfOrderId}::uuid,
+        discount_poisha = discount_poisha - ${input.creditPoisha.toString()}::bigint,
+        advance_paid_poisha = advance_paid_poisha + ${input.creditPoisha.toString()}::bigint,
+        updated_at = now()
+    where org_id = ${input.orgId} and id = ${input.orderId}
+      and exchange_of_order_id is null
+      and advance_paid_poisha = 0 and buyer_credit_poisha = 0
+      and discount_poisha >= ${input.creditPoisha.toString()}::bigint
+    returning id
+  `);
+  return rows.length === 1;
+}
+
+/** One order a delivered order's exchange may be attached from (D-1070), as the agent sees it. */
+export interface ExchangeCandidateRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly order_no: string;
+  readonly status: string;
+  readonly created_at: string;
+  readonly delivered_at: string | null;
+  readonly items_poisha: string;
+  readonly discount_poisha: string;
+  readonly delivery_charge_poisha: string;
+  readonly advance_paid_poisha: string;
+  readonly cod_amount_poisha: string;
+  readonly notes: string | null;
+  readonly assigned_to: string | null;
+}
+
+/**
+ * The buyer's orders placed after `original` that are no exchange order yet, newest first, in the
+ * caller's scope: the ones an agent may have sent out as this order's exchange before M59.
+ */
+export async function exchangeCandidates(
+  tx: Tx,
+  orgId: string,
+  original: { readonly id: string; readonly customerId: string; readonly createdAt: string },
+  scope: SQL,
+): Promise<ExchangeCandidateRow[]> {
+  return tx.execute<ExchangeCandidateRow>(sql`
+    select o.id, o.order_no, o.status::text as status, o.created_at, o.delivered_at,
+           o.items_poisha, o.discount_poisha, o.delivery_charge_poisha, o.advance_paid_poisha, o.cod_amount_poisha, o.notes,
+           o.assigned_to
+    from sales.orders o
+    where o.org_id = ${orgId}
+      and o.customer_id = ${original.customerId}
+      and o.id <> ${original.id}
+      and o.created_at >= ${original.createdAt}::timestamptz
+      and o.exchange_of_order_id is null
+      and o.status not in ('cancelled', 'returned', 'return_in_transit', 'exchange')
+      and ${scope}
+    order by o.created_at desc, o.id
+    limit 20
+  `);
+}
+
+/**
  * The desk's single promo code reference follows the offers an edit applied (M50): the first
  * code among them, or none. The redemptions are the record; this column only names one.
  */

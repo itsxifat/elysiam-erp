@@ -547,6 +547,22 @@ export const orderExchangeSwappedPayload = z
   })
   .strict();
 
+/**
+ * D-1070: an order sent out as an exchange before M59 (B, `id`) was attached to the order it
+ * exchanged: its discount became the exchange's credit. `deliveredAt` is B's delivery date when B
+ * was already delivered, for the rollups and targets to recount that day. Ids only.
+ */
+export const orderExchangeAttachedPayload = z
+  .object({
+    id: uuid,
+    orderNo: z.string(),
+    originalOrderId: uuid,
+    takebackId: uuid,
+    at: z.string(),
+    deliveredAt: z.string().nullable(),
+  })
+  .strict();
+
 /** M59 (D-1056): the exchange parcel was cancelled or refused before delivery; A is untouched. */
 export const orderExchangeCalledOffPayload = z
   .object({
@@ -768,6 +784,9 @@ export const EVENTS = {
     roles: ['sales', 'warehouse', 'accounts'],
   }),
   'order.exchange_swapped': defineEvent('order.exchange_swapped', orderExchangeSwappedPayload, {
+    roles: ['sales', 'warehouse', 'accounts'],
+  }),
+  'order.exchange_attached': defineEvent('order.exchange_attached', orderExchangeAttachedPayload, {
     roles: ['sales', 'warehouse', 'accounts'],
   }),
   'order.exchange_called_off': defineEvent(

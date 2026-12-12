@@ -251,6 +251,12 @@ export interface CourierTriggerInput {
    * shortfall then needs a reason and stays within the person's ceiling (D-365).
    */
   readonly typedByPerson?: true | undefined;
+  /**
+   * The courier's own word (a webhook or a poll), not a person's. A courier's partial on an
+   * exchange order is held for a person (M59's ledger audit W1); it is checked again here,
+   * after the lock, for an order that became an exchange order meanwhile (D-1070, W2).
+   */
+  readonly fromCourier?: true | undefined;
   /** Set for a partial delivery: what actually arrived, per SKU. */
   readonly deliveredLines?: readonly { readonly skuId: string; readonly deliveredQty: number }[];
   /** Set on `receive_return`: why the parcel came back, from the fixed list (M17, D-234). */
@@ -2477,6 +2483,20 @@ export class OrdersApiService implements OrdersApi {
      */
     const order = await repo.orderForUpdate(tx, context.orgId, input.orderId);
     if (order === undefined) return null;
+
+    /*
+     * D-1070 (ledger audit W2): the courier sync decides from a read taken before this lock. An
+     * old exchange attached to its original in between made this order an exchange order, whose
+     * courier partial would swap the exchange for good though the buyer may have kept the old
+     * pieces. It waits for a person, as the sync makes every exchange order's partial wait.
+     */
+    if (
+      input.fromCourier === true &&
+      input.trigger === 'deliver_partially' &&
+      order.exchange_of_order_id !== null
+    ) {
+      return null;
+    }
 
     const from = order.status as OrderStatus;
     if (transitionFor(from, input.trigger) === undefined && alreadyThere(from, input.trigger)) {

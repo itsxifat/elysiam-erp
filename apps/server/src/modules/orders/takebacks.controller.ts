@@ -15,6 +15,7 @@ import {
   buyerRefundPaySchema,
   buyerRefundsQuerySchema,
   customerReturnOpenSchema,
+  exchangeAttachSchema,
   takebackCancelSchema,
   takebackPickupSchema,
   takebackRefundChoiceSchema,
@@ -65,6 +66,37 @@ export class TakebacksController {
   @Get('orders/:id/takebacks')
   async forOrder(@Req() request: FastifyRequest, @Param('id') id: string) {
     return this.takebacks.forOrder(requireContext(request), request, parse(orderIdSchema, id));
+  }
+
+  /** D-1070: the buyer's later orders this order's exchange may have been sent out as. */
+  @RequireAbility('read', 'Order')
+  @Get('orders/:id/exchange-candidates')
+  async exchangeCandidates(@Req() request: FastifyRequest, @Param('id') id: string) {
+    return this.takebacks.exchangeCandidates(
+      requireContext(request),
+      request,
+      parse(orderIdSchema, id),
+    );
+  }
+
+  /**
+   * D-1070: attach an order sent out as this order's exchange before M59. It changes the other
+   * order's money (its discount becomes the exchange's credit), hence `update Order` and the
+   * owner's gate on both orders.
+   */
+  @RequireAbility('update', 'Order')
+  @Post('orders/:id/exchange-attach')
+  async attachExchange(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.takebacks.attachExchange(
+      requireContext(request),
+      auditable(request),
+      parse(orderIdSchema, id),
+      parse(exchangeAttachSchema, body),
+    );
   }
 
   @RequireAbility('update', 'Order')
