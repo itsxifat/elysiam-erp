@@ -57,7 +57,19 @@ import { OffersService, type WorkflowSettings } from './offers.service.js';
 import { OrdersService, type CreateOrderOptions, type CreatedOrder } from './orders.service.js';
 import { CourierBookingRegistry } from './ports/courier-booking.port.js';
 import { DocumentsService } from './documents.service.js';
+import {
+  ReviewBookingService,
+  type AppliedReview,
+  type ReviewChoicesInput,
+  type ReviewPriceOption,
+} from './review-booking.service.js';
 import type { DocumentPaper } from './order-documents.js';
+import {
+  TakebacksService,
+  type StationTakeback,
+  type TakebackReceiptInput,
+  type TakebackReceived,
+} from './takebacks.service.js';
 import { TransitionsService, type MoveOptions } from './transitions.service.js';
 import { mapOrderErrors, OrdersError } from './orders.errors.js';
 import * as repo from './orders.repository.js';
@@ -173,6 +185,10 @@ export interface OrderBookingSnapshot {
    * the courier then declares its configured default.
    */
   readonly weightGrams: number | null;
+  /** M59 (D-1056): the order this one exchanges, by number; null for an ordinary order. */
+  readonly exchangeOfOrderNo: string | null;
+  /** M59 (D-1053): an exchange order booked by hand in the courier's own panel. */
+  readonly exchangeByHand: boolean;
 }
 
 /**
@@ -185,6 +201,25 @@ export interface OrderBookingSnapshot {
  * response, and the field name is in `COST_FIELDS`, so `serializeFor` would strip it if
  * anything ever did.
  */
+/** M58: an order as its courier outcome review shows it. Money as poisha strings. */
+export interface ReviewOrderFacts {
+  readonly id: string;
+  readonly orderNo: string;
+  readonly status: OrderStatus;
+  readonly customerId: string;
+  readonly assignedTo: string | null;
+  readonly courierId: string | null;
+  readonly branchId: string | null;
+  readonly shipName: string;
+  readonly shipPhoneE164: string;
+  readonly codAmountPoisha: string;
+  readonly deliveryChargePoisha: string;
+  readonly advancePaidPoisha: string;
+  readonly deliveredAt: string | null;
+}
+
+export type { AppliedReview, ReviewChoicesInput, ReviewPriceOption, WorkflowSettings };
+
 export interface ReturnableLine {
   readonly skuId: string;
   readonly skuCode: string;
@@ -725,7 +760,10 @@ export interface OrdersApi {
     options?: { readonly forUpdate?: boolean },
   ): Promise<OrderBookingSnapshot | null>;
 
-  /** Just the status and the ids a consignment row needs. Null when not found. */
+  /**
+   * Just the status, the ids a consignment row needs, and who made and holds the order (an `own`
+   * scope's fields, M59). Null when not found.
+   */
   statusOf(
     tx: Tx,
     orgId: string,
@@ -735,6 +773,10 @@ export interface OrdersApi {
     readonly branchId: string | null;
     readonly locationId: string | null;
     readonly courierId: string | null;
+    readonly createdBy: string;
+    readonly assignedTo: string | null;
+    /** M59: the original this order exchanges, if it is an exchange order (D-1056). */
+    readonly exchangeOfOrderId: string | null;
   } | null>;
 
   /** What can still come back off this order, for the returns screen. */
@@ -770,6 +812,33 @@ export interface OrdersApi {
     request: AuditableRequest | undefined,
     input: CourierTriggerInput,
   ): Promise<AppliedTrigger | null>;
+
+  // --- M58: courier outcome reviews (D-1037 to D-1045) ------------------------------------------
+
+  /** The order as an outcome review shows it. Undefined for an order not of this brand. */
+  reviewOrderFacts(tx: Tx, orgId: string, orderId: string): Promise<ReviewOrderFacts | undefined>;
+
+  /** Each line with the prices a review may choose: the order's, the regular, a running flash. */
+  reviewPriceOptions(tx: Tx, orgId: string, orderId: string): Promise<readonly ReviewPriceOption[]>;
+
+  /** The offers the kept pieces qualify for, the chosen ones' discount, the totals and plan. */
+  reviewQuote(
+    tx: Tx,
+    context: ActiveContext,
+    input: ReviewChoicesInput,
+    showCodes: boolean,
+  ): Promise<Awaited<ReturnType<ReviewBookingService['quote']>>>;
+
+  /**
+   * Save a review's outcome on the order (D-1041): a shipped order's first booking through §9's
+   * rows, or a booked order's correction (its delivery bookings reversed, the review's posted).
+   */
+  applyOutcomeReview(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    input: Parameters<ReviewBookingService['apply']>[3],
+  ): Promise<AppliedReview>;
 
   /** Orders confirmed, delivered or returned on a Dhaka date in the period (M18, D-255). */
   marketingFacts(
@@ -1290,7 +1359,53 @@ export interface OrdersApi {
       };
     },
   ): Promise<{ readonly id: string; readonly created: boolean }>;
+
+  // --- M59: customer returns after delivery (D-1054, D-1058) -----------------------------------
+
+  /** The order's open take-back, for the return station. Undefined when none is open. */
+  openTakebackForStation(
+    tx: Tx,
+    orgId: string,
+    orderId: string,
+  ): Promise<StationTakeback | undefined>;
+
+  /** One take-back as the station and the courier's pickup job read it, whatever its status. */
+  takebackForStation(
+    tx: Tx,
+    orgId: string,
+    takebackId: string,
+  ): Promise<StationTakeback | undefined>;
+
+  /**
+   * A take-back's pieces are in (D-1054), in the station's transaction: stock back at the dispatch
+   * cost, the journal, the lines, what the buyer is owed, and the order `returned` when every
+   * delivered piece is back. Throws the orders module's problems (mapped, as `applyTrigger`'s).
+   */
+  receiveTakeback(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    takebackId: string,
+    input: TakebackReceiptInput,
+  ): Promise<TakebackReceived>;
+
+  /** The courier's answer to a pickup request, from its job (D-1058). False once it closed. */
+  recordTakebackPickup(
+    tx: Tx,
+    orgId: string,
+    takebackId: string,
+    outcome: {
+      readonly state: 'requested' | 'refused' | 'failed';
+      readonly ref?: string | null;
+      readonly message?: string | null;
+    },
+  ): Promise<boolean>;
+
+  /** Whether the order has a take-back open or received: an outcome review leaves it alone. */
+  hasLiveTakeback(tx: Tx, orgId: string, orderId: string): Promise<boolean>;
 }
+
+export type { StationTakeback, TakebackReceiptInput, TakebackReceived };
 
 /** M49 (D-890): the inbox's customer card, with the pinned note's author as an id. */
 export interface CustomerCardFacts extends Omit<CustomerCardView, 'pinnedNote'> {
@@ -1464,7 +1579,57 @@ export class OrdersApiService implements OrdersApi {
     // M49 (D-890): the inbox's customer card writes through the buyer page's own logic.
     private readonly customers: CustomersService,
     private readonly numbersService: CustomerNumbersService,
+    // M58: the order half of a courier outcome review.
+    private readonly reviews: ReviewBookingService,
+    // M59: customer returns after delivery, for the return station and the courier's job.
+    private readonly takebacks: TakebacksService,
   ) {}
+
+  // --- M59: customer returns after delivery (D-1054, D-1058) -----------------------------------
+
+  async openTakebackForStation(
+    tx: Tx,
+    orgId: string,
+    orderId: string,
+  ): Promise<StationTakeback | undefined> {
+    return this.takebacks.openForStation(tx, orgId, orderId);
+  }
+
+  async takebackForStation(
+    tx: Tx,
+    orgId: string,
+    takebackId: string,
+  ): Promise<StationTakeback | undefined> {
+    return this.takebacks.forStation(tx, orgId, takebackId);
+  }
+
+  async receiveTakeback(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    takebackId: string,
+    input: TakebackReceiptInput,
+  ): Promise<TakebackReceived> {
+    // Mapped here, as `applyTrigger`'s refusals are: the station's mapper knows its own codes.
+    return mapOrderErrors(() => this.takebacks.receive(tx, context, request, takebackId, input));
+  }
+
+  async recordTakebackPickup(
+    tx: Tx,
+    orgId: string,
+    takebackId: string,
+    outcome: {
+      readonly state: 'requested' | 'refused' | 'failed';
+      readonly ref?: string | null;
+      readonly message?: string | null;
+    },
+  ): Promise<boolean> {
+    return this.takebacks.recordPickupOutcome(tx, orgId, takebackId, outcome);
+  }
+
+  async hasLiveTakeback(tx: Tx, orgId: string, orderId: string): Promise<boolean> {
+    return this.takebacks.hasLiveTakeback(tx, orgId, orderId);
+  }
 
   // --- M49: the inbox's customer card (D-890 to D-895) ----------------------------------------
 
@@ -2099,6 +2264,11 @@ export class OrdersApiService implements OrdersApi {
 
     const area = await repo.areaNames(tx, order.ship_district_id, order.ship_thana_id);
     const lines = await repo.orderLines(tx, orgId, orderId);
+    // M59 (D-1056): an exchange order's parcel says so, and is booked by hand unless chosen.
+    const exchangeOf =
+      order.exchange_of_order_id === null
+        ? undefined
+        : await repo.orderById(tx, orgId, order.exchange_of_order_id);
     // What the parcel weighs (D-645), through the catalog's interface (invariant 12).
     const weights = await this.catalog.skuWeights(
       tx,
@@ -2133,6 +2303,9 @@ export class OrdersApiService implements OrdersApi {
       weightGrams: parcelWeightGrams(
         lines.map((line) => ({ qty: line.qty, grams: weights.get(line.sku_id) ?? null })),
       ),
+      exchangeOfOrderNo: exchangeOf?.order_no ?? null,
+      exchangeByHand:
+        exchangeOf !== undefined && (await repo.exchangeBookingSetting(tx, orgId)) === 'by_hand',
     };
   }
 
@@ -2145,6 +2318,9 @@ export class OrdersApiService implements OrdersApi {
     branchId: string | null;
     locationId: string | null;
     courierId: string | null;
+    createdBy: string;
+    assignedTo: string | null;
+    exchangeOfOrderId: string | null;
   } | null> {
     const order = await repo.orderById(tx, orgId, orderId);
     if (order === undefined) return null;
@@ -2153,6 +2329,9 @@ export class OrdersApiService implements OrdersApi {
       branchId: order.branch_id,
       locationId: order.location_id,
       courierId: order.courier_id,
+      createdBy: order.created_by,
+      assignedTo: order.assigned_to,
+      exchangeOfOrderId: order.exchange_of_order_id,
     };
   }
 
@@ -2344,6 +2523,53 @@ export class OrdersApiService implements OrdersApi {
       businessDate: moved.result.businessDate,
       journalId: moved.journalId,
     };
+  }
+
+  // --- M58: courier outcome reviews -----------------------------------------------------------
+
+  async reviewOrderFacts(
+    tx: Tx,
+    orgId: string,
+    orderId: string,
+  ): Promise<ReviewOrderFacts | undefined> {
+    const order = await repo.orderById(tx, orgId, orderId);
+    if (order === undefined) return undefined;
+    return {
+      id: order.id,
+      orderNo: order.order_no,
+      status: order.status as OrderStatus,
+      customerId: order.customer_id,
+      assignedTo: order.assigned_to,
+      courierId: order.courier_id,
+      branchId: order.branch_id,
+      shipName: order.ship_name,
+      shipPhoneE164: order.ship_phone_e164,
+      codAmountPoisha: order.cod_amount_poisha,
+      deliveryChargePoisha: order.delivery_charge_poisha,
+      advancePaidPoisha: order.advance_paid_poisha,
+      deliveredAt: order.delivered_at === null ? null : new Date(order.delivered_at).toISOString(),
+    };
+  }
+
+  async reviewPriceOptions(
+    tx: Tx,
+    orgId: string,
+    orderId: string,
+  ): Promise<readonly ReviewPriceOption[]> {
+    return this.reviews.priceOptions(tx, orgId, orderId);
+  }
+
+  async reviewQuote(tx: Tx, context: ActiveContext, input: ReviewChoicesInput, showCodes: boolean) {
+    return mapOrderErrors(() => this.reviews.quote(tx, context, input, showCodes));
+  }
+
+  async applyOutcomeReview(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    input: Parameters<ReviewBookingService['apply']>[3],
+  ): Promise<AppliedReview> {
+    return mapOrderErrors(() => this.reviews.apply(tx, context, request, input));
   }
 
   async staffCounts(

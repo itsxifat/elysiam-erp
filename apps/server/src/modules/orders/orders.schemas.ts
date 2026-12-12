@@ -6,7 +6,6 @@ import {
   BUYER_CHECKS,
   PHONE_RELATIONS,
   PLACED_FOR,
-  RETURN_REASON_CODES,
 } from '@elysium/domain';
 import { RFM_SEGMENTS } from '@elysium/domain/crm';
 import { z } from 'zod';
@@ -568,30 +567,11 @@ export const deliverOrderSchema = z
 
 export type DeliverOrderInput = z.infer<typeof deliverOrderSchema>;
 
-/** Why the goods came back, from the fixed list (M17, D-234). Required on every return. */
-const returnReason = z.enum(RETURN_REASON_CODES);
-
 export const startReturnSchema = z.object({ reason: reason.optional() }).strict();
 
-export const exchangeOrderSchema = z
-  .object({
-    reason,
-    returnReason,
-    /** Which of the delivered units are coming back. */
-    returnLines: z
-      .array(z.object({ skuId: uuid, qty: z.number().int().min(1).max(100_000) }).strict())
-      .min(1)
-      .max(100),
-    /** The replacement order's lines. May be a different SKU, a different size, more. */
-    lines: z.array(createOrderLineSchema).min(1).max(100),
-    /** The replacement's delivery charge. Left out, the original order's. */
-    deliveryChargePoisha: poishaString.optional(),
-    locationId: uuid.optional(),
-    occurredAt: z.string().datetime().optional(),
-  })
-  .strict();
-
-export type ExchangeOrderInput = z.infer<typeof exchangeOrderSchema>;
+/** M59 (D-1056): a courier exchange, as the agent opens it (the shape the console builds). */
+export { exchangeOpenSchema as exchangeOrderSchema } from '@elysium/contracts/takebacks';
+export type { ExchangeOpenInput as ExchangeOrderInput } from '@elysium/contracts/takebacks';
 
 /** A positive amount: an advance of nothing is not a claim. */
 const positivePoisha = poishaString.refine((value) => BigInt(value) > 0n, {

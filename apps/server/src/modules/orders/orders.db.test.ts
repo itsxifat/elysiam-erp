@@ -15,6 +15,7 @@ import {
   startHttpHarness,
   type HttpHarness,
 } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { INVENTORY_API, type InventoryApi } from '../inventory/inventory.api.js';
 import {
   makeLocation,
@@ -25,6 +26,7 @@ import {
 import { ORDERS_API, type OrdersApi } from './orders.api.js';
 import { OrdersModule } from './orders.module.js';
 import { OrdersService } from './orders.service.js';
+import { TakebacksService } from './takebacks.service.js';
 import { AdvancesService } from './advances.service.js';
 import {
   applyOrderMigrations,
@@ -78,6 +80,7 @@ const SYSTEM_USER = 'usr_orders_db_test';
 
 let harness: HttpHarness;
 let orders: OrdersService;
+let takebacksService: TakebacksService;
 let advances: AdvancesService;
 let inventory: InventoryApi;
 
@@ -85,6 +88,7 @@ beforeAll(async () => {
   harness = await startHttpHarness('orders-db', { extraModules: [OrdersModule] });
   await applyOrderMigrations();
   orders = harness.app.get(OrdersService);
+  takebacksService = harness.app.get(TakebacksService);
   advances = harness.app.get(AdvancesService);
   inventory = harness.app.get<InventoryApi>(INVENTORY_API);
 }, 420_000);
@@ -107,6 +111,38 @@ function request(): AuditableRequest {
   const value = {} as AuditableRequest;
   attachScope(value, 'update', 'Order', { kind: 'all' });
   return value;
+}
+
+/**
+ * The hub's order of work (D-928): a person's Ship needs the order packed, and a Pack needs its
+ * label printed with a consignment number.
+ */
+async function packForShip(orgId: string, orderId: string): Promise<void> {
+  await printLabelsForTest({ orgId, orderId, userId: SYSTEM_USER });
+  await orders.transition(context(orgId), request(), orderId, 'pack');
+}
+
+/** The order line of a SKU on an order: an exchange names its pieces by line (M59). */
+async function lineIdOf(orgId: string, orderId: string, skuId: string): Promise<string> {
+  const rows = await withSystem(
+    async (tx) =>
+      tx.execute<{ id: string }>(sql`
+        select id from sales.order_lines where order_id = ${orderId} and sku_id = ${skuId}
+      `),
+    { orgId },
+  );
+  return rows[0]?.id ?? '';
+}
+
+/** The return station's receipt of an exchange's old pieces, without the station (M59). */
+async function receiveExchange(
+  orgId: string,
+  takebackId: string,
+  lines: { skuId: string; sellableQty: number; damagedQty: number }[],
+): Promise<void> {
+  await withOrg({ orgId, userId: SYSTEM_USER }, (tx) =>
+    takebacksService.receive(tx, context(orgId), request(), takebackId, { lines }),
+  );
 }
 
 function context(orgId: string, userId = SYSTEM_USER): ActiveContext {
@@ -318,6 +354,7 @@ describe('check 4: supply → 3 orders → ship all → 2 delivered, 1 returned'
     expect(await stockAt(place.orgId, target, place.location)).toEqual({ onHand: 10, reserved: 6 });
 
     for (const id of ids) {
+      await packForShip(place.orgId, id);
       await orders.transition(context(place.orgId), request(), id, 'ship', {
         courierId: place.courierId,
       });
@@ -402,6 +439,7 @@ describe('check 5: a partial delivery', () => {
       '5000',
     );
     await orders.confirm(context(place.orgId), request(), id);
+    await packForShip(place.orgId, id);
     await orders.transition(context(place.orgId), request(), id, 'ship', {
       courierId: place.courierId,
     });
@@ -522,6 +560,7 @@ describe('a partial delivery of a mostly-prepaid order', () => {
     );
 
     await orders.confirm(context(place.orgId), request(), id);
+    await packForShip(place.orgId, id);
     await orders.transition(context(place.orgId), request(), id, 'ship', {
       courierId: place.courierId,
     });
@@ -557,14 +596,16 @@ describe('check 7: exchanging a delivered order for a different SKU', () => {
    *   deliver        Dr Courier receivable 206,000
    *                    Cr Sales revenue 200,000, Cr Delivery income 6,000
    *                  Dr COGS 40,000 / Cr Goods in transit 40,000
-   *   exchange       Dr Sales revenue 200,000 / Cr Customer advance 200,000
-   *                  Dr Inventory      40,000 / Cr COGS              40,000
+   *   exchange       opened: nothing posts (M59, D-1056)
    *   replacement    1 × B @ 250,000, delivery 0, credit 200,000 applied
    *                    → COD 50,000, which *is* the price difference
    *   ship B         Dr Goods in transit 60,000 / Cr Inventory 60,000
+   *   swap           Dr Sales revenue 200,000 / Cr Customer advance 200,000
+   *                  Dr Goods in transit 40,000 / Cr COGS            40,000
    *   deliver B      Dr Courier receivable 50,000, Dr Customer advance 200,000
    *                    Cr Sales revenue 250,000
    *                  Dr COGS 60,000 / Cr Goods in transit 60,000
+   *   receipt        Dr Inventory 40,000 / Cr Goods in transit 40,000
    *
    * Closing: inventory 940,000 (A 10 × 40,000 + B 9 × 60,000), goods in transit 0,
    * customer advance 0, courier receivable 256,000, revenue −250,000, delivery income
@@ -579,6 +620,7 @@ describe('check 7: exchanging a delivered order for a different SKU', () => {
 
     const id = await takeOrder(place, [{ skuId: first, qty: 1, unitPricePoisha: '200000' }]);
     await orders.confirm(context(place.orgId), request(), id);
+    await packForShip(place.orgId, id);
     await orders.transition(context(place.orgId), request(), id, 'ship', {
       courierId: place.courierId,
     });
@@ -586,29 +628,41 @@ describe('check 7: exchanging a delivered order for a different SKU', () => {
 
     const exchanged = await orders.exchange(context(place.orgId), request(), id, {
       returnReason: 'size_issue',
-      reason: 'Wrong size delivered',
-      returnLines: [{ skuId: first, qty: 1 }],
+      note: 'Wrong size delivered',
+      returnLines: [{ orderLineId: await lineIdOf(place.orgId, id, first), qty: 1 }],
       lines: [{ skuId: second, qty: 1, unitPricePoisha: '250000' }],
       deliveryChargePoisha: '0',
-      locationId: place.location,
+      refundChoice: 'credit',
     });
 
-    expect(await statusOf(place.orgId, id)).toBe('exchange');
-    // The credit is what was paid for the returned units, and the replacement's COD is the
+    // M59 (D-1056): nothing happens to the original until the exchange parcel is delivered.
+    expect(await statusOf(place.orgId, id)).toBe('delivered');
+    // The credit is what was paid for the returned units, and the exchange order's COD is the
     // price difference — not a journal, just the formula (§9).
     expect(exchanged.creditPoisha).toBe('200000');
-    expect(exchanged.replacement.advancePaidPoisha).toBe('200000');
-    expect(exchanged.replacement.codAmountPoisha).toBe('50000');
-    // The delivered unit came back, so the line can no longer claim it was delivered.
-    expect(await lineOf(place.orgId, id, first)).toMatchObject({ delivered: 0, returned: 1 });
-    expect(await stockAt(place.orgId, first, place.location)).toEqual({ onHand: 10, reserved: 0 });
+    expect(exchanged.exchangeOrder.status).toBe('confirmed');
+    expect(exchanged.exchangeOrder.amounts.advancePaidPoisha).toBe('200000');
+    expect(exchanged.exchangeOrder.amounts.codAmountPoisha).toBe('50000');
+    expect(await lineOf(place.orgId, id, first)).toMatchObject({ delivered: 1, returned: 0 });
 
-    const replacementId = exchanged.replacement.id;
-    await orders.confirm(context(place.orgId), request(), replacementId);
+    const replacementId = exchanged.exchangeOrder.id;
+    await packForShip(place.orgId, replacementId);
     await orders.transition(context(place.orgId), request(), replacementId, 'ship', {
       courierId: place.courierId,
     });
     await orders.transition(context(place.orgId), request(), replacementId, 'deliver');
+
+    // The swap: the original is an exchange now, and its piece is with the rider.
+    expect(await statusOf(place.orgId, id)).toBe('exchange');
+    expect(await lineOf(place.orgId, id, first)).toMatchObject({ delivered: 0, returned: 1 });
+    expect(await stockAt(place.orgId, first, place.location)).toEqual({ onHand: 9, reserved: 0 });
+    expect(balance(await balancesBySubtype(place.orgId), 'goods_in_transit')).toBe(40_000n);
+
+    // The rider's bag at the station.
+    await receiveExchange(place.orgId, exchanged.takebackId, [
+      { skuId: first, sellableQty: 1, damagedQty: 0 },
+    ]);
+    expect(await stockAt(place.orgId, first, place.location)).toEqual({ onHand: 10, reserved: 0 });
 
     const balances = await balancesBySubtype(place.orgId);
     expect(balance(balances, 'inventory')).toBe(940_000n);
@@ -722,6 +776,7 @@ describe('a return and an exchange after the average cost has moved', () => {
       await receive(place, target, 10, 40_000n);
       orderId = await takeOrder(place, [{ skuId: target, qty: 2, unitPricePoisha: '150000' }]);
       await orders.confirm(context(place.orgId), request(), orderId);
+      await packForShip(place.orgId, orderId);
       await orders.transition(context(place.orgId), request(), orderId, 'ship', {
         courierId: place.courierId,
       });
@@ -767,6 +822,7 @@ describe('a return and an exchange after the average cost has moved', () => {
       await receive(place, second, 10, 70_000n);
       orderId = await takeOrder(place, [{ skuId: first, qty: 1, unitPricePoisha: '200000' }]);
       await orders.confirm(context(place.orgId), request(), orderId);
+      await packForShip(place.orgId, orderId);
       await orders.transition(context(place.orgId), request(), orderId, 'ship', {
         courierId: place.courierId,
       });
@@ -777,21 +833,24 @@ describe('a return and an exchange after the average cost has moved', () => {
 
       const exchanged = await orders.exchange(context(place.orgId), request(), orderId, {
         returnReason: 'size_issue',
-        reason: 'Wrong size delivered',
-        returnLines: [{ skuId: first, qty: 1 }],
+        note: 'Wrong size delivered',
+        returnLines: [{ orderLineId: await lineIdOf(place.orgId, orderId, first), qty: 1 }],
         lines: [{ skuId: second, qty: 1, unitPricePoisha: '250000' }],
         deliveryChargePoisha: '0',
-        locationId: place.location,
+        refundChoice: 'credit',
       });
       expect(exchanged.creditPoisha).toBe('200000');
-      expect(exchanged.replacement.codAmountPoisha).toBe('50000');
-      replacementId = exchanged.replacement.id;
+      expect(exchanged.exchangeOrder.amounts.codAmountPoisha).toBe('50000');
+      replacementId = exchanged.exchangeOrder.id;
 
-      await orders.confirm(context(place.orgId), request(), replacementId);
+      await packForShip(place.orgId, replacementId);
       await orders.transition(context(place.orgId), request(), replacementId, 'ship', {
         courierId: place.courierId,
       });
       await orders.transition(context(place.orgId), request(), replacementId, 'deliver');
+      await receiveExchange(place.orgId, exchanged.takebackId, [
+        { skuId: first, sellableQty: 1, damagedQty: 0 },
+      ]);
     });
 
     expect(await returnMovementCosts(place.orgId, orderId)).toEqual(['40000']);
@@ -968,6 +1027,7 @@ describe('what an exchange will not do', () => {
 
     const id = await takeOrder(place, [{ skuId: first, qty: 2, unitPricePoisha: '200000' }]);
     await orders.confirm(context(place.orgId), request(), id);
+    await packForShip(place.orgId, id);
     await orders.transition(context(place.orgId), request(), id, 'ship', {
       courierId: place.courierId,
     });
@@ -987,17 +1047,17 @@ describe('what an exchange will not do', () => {
     await expect(
       orders.exchange(context(place.orgId), request(), id, {
         returnReason: 'size_issue',
-        reason: 'Wrong size delivered',
+        note: 'Wrong size delivered',
         returnLines: [
-          { skuId: first, qty: 2 },
-          { skuId: first, qty: 2 },
+          { orderLineId: await lineIdOf(place.orgId, id, first), qty: 2 },
+          { orderLineId: await lineIdOf(place.orgId, id, first), qty: 2 },
         ],
         lines: [{ skuId: second, qty: 1, unitPricePoisha: '250000' }],
-        locationId: place.location,
+        refundChoice: 'credit',
       }),
     ).rejects.toThrow();
 
-    // Nothing moved and nothing posted: the refusal happens before the first movement.
+    // Nothing moved and nothing posted: the refusal happens before anything is written.
     expect(await statusOf(place.orgId, id)).toBe('delivered');
     expect(await stockAt(place.orgId, first, place.location)).toEqual(stockBefore);
     const after = await balancesBySubtype(place.orgId);
@@ -1016,27 +1076,31 @@ describe('what an exchange will not do', () => {
 
     const id = await takeOrder(place, [{ skuId: first, qty: 2, unitPricePoisha: '200000' }]);
     await orders.confirm(context(place.orgId), request(), id);
+    await packForShip(place.orgId, id);
     await orders.transition(context(place.orgId), request(), id, 'ship', {
       courierId: place.courierId,
     });
     await orders.transition(context(place.orgId), request(), id, 'deliver');
 
+    const lineId = await lineIdOf(place.orgId, id, first);
     const exchanged = await orders.exchange(context(place.orgId), request(), id, {
       returnReason: 'size_issue',
-      reason: 'Both pieces were the wrong size',
+      note: 'Both pieces were the wrong size',
       // One and one: the same two units the aggregate refusal above would have doubled.
       returnLines: [
-        { skuId: first, qty: 1 },
-        { skuId: first, qty: 1 },
+        { orderLineId: lineId, qty: 1 },
+        { orderLineId: lineId, qty: 1 },
       ],
       lines: [{ skuId: second, qty: 1, unitPricePoisha: '500000' }],
       deliveryChargePoisha: '0',
-      locationId: place.location,
+      refundChoice: 'credit',
     });
 
-    // 2 × 200,000 sold, both back: the credit is the line's whole net value, once.
+    // 2 × 200,000 sold, both coming back: the credit is the line's whole net value, once.
     expect(exchanged.creditPoisha).toBe('400000');
-    expect(await lineOf(place.orgId, id, first)).toMatchObject({ delivered: 0, returned: 2 });
+    expect(exchanged.exchangeOrder.amounts.codAmountPoisha).toBe('100000');
+    // Nothing moves on the original before the exchange parcel is delivered (D-1056).
+    expect(await lineOf(place.orgId, id, first)).toMatchObject({ delivered: 2, returned: 0 });
     expect(await trialBalanceDifference(place.orgId)).toBe(0n);
   }, 180_000);
 });
@@ -1048,6 +1112,7 @@ describe('§7’s posting window and §8’s location kinds', () => {
     await receive(place, target, 4, 40_000n);
     const id = await takeOrder(place, [{ skuId: target, qty: 1, unitPricePoisha: '100000' }]);
     await orders.confirm(context(place.orgId), request(), id);
+    await packForShip(place.orgId, id);
     await orders.transition(context(place.orgId), request(), id, 'ship', {
       courierId: place.courierId,
     });
@@ -1116,6 +1181,7 @@ describe('the courier port’s applyTrigger', () => {
 
     const id = await takeOrder(place, [{ skuId: target, qty: 2, unitPricePoisha: '150000' }]);
     await orders.confirm(context(place.orgId), request(), id);
+    await packForShip(place.orgId, id);
     await orders.transition(context(place.orgId), request(), id, 'ship', {
       courierId: place.courierId,
     });

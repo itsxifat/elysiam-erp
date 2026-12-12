@@ -77,6 +77,10 @@ const BEAT_MS = 30_000;
 const NOTICE_MS = 15_000;
 const INPUT_EVENTS = ['keydown', 'pointerdown', 'touchstart', 'wheel'] as const;
 
+/** M58 (D-1043): courier-outcome review offers, in their own chunk off the first download. */
+const ReviewOfferCards = lazy(() =>
+  import('./review-offer-cards.js').then((module) => ({ default: module.ReviewOfferCards })),
+);
 /** D-900: the print station's loop, fetched only on a label computer. */
 const BackgroundPrintStation = lazy(() =>
   import('../routes/labels/background-station.js').then((module) => ({
@@ -151,6 +155,9 @@ function Dock() {
     enabled: takesOrders,
     refetchInterval: 15_000,
   });
+  // M58: courier-outcome review offers, from a lazy chunk; it reports how many it shows.
+  const takesReviews = takesOrders && ability.can('update', 'Order');
+  const [reviewCount, setReviewCount] = useState(0);
   const takesMessages =
     ability.can('read', 'Conversation') &&
     (desk.data?.profile.workTypes.includes('messages') ?? false);
@@ -216,7 +223,8 @@ function Dock() {
   // The countdown's clock, only while an offer is showing.
   const liveOffers = offers.data?.items ?? [];
   const liveConversationOffers = conversationOffers.data?.items ?? [];
-  const showing = liveOffers.length + liveConversationOffers.length;
+  const showing =
+    liveOffers.length + liveConversationOffers.length + (takesReviews ? reviewCount : 0);
   useEffect(() => {
     if (showing === 0) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 500);
@@ -364,6 +372,16 @@ function Dock() {
         />
       ))}
 
+      {takesReviews ? (
+        <Suspense fallback={null}>
+          <ReviewOfferCards
+            now={now}
+            locale={locale}
+            onCount={setReviewCount}
+            onAnnounce={setSaid}
+          />
+        </Suspense>
+      ) : null}
       {liveConversationOffers.map((offer) => (
         <ConversationOfferCardView
           key={offer.id}
@@ -485,7 +503,7 @@ const rung = new Set<string>();
  * the urgent tone and a soft ring around the card while it waits; the countdown turns amber in
  * its last quarter (M44a, D-765, D-766).
  */
-function OfferShell({
+export function OfferShell({
   id,
   testId,
   dataLabel,

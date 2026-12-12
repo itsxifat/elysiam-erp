@@ -36,6 +36,10 @@
     "./packing-returns": {
       "types": "./dist/packing-returns.d.ts",
       "default": "./dist/packing-returns.js"
+    },
+    "./takebacks": {
+      "types": "./dist/takebacks.d.ts",
+      "default": "./dist/takebacks.js"
     }
   },
   "files": [

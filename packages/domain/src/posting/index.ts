@@ -33,8 +33,13 @@ export * from './supplier-payment.js';
 export * from './order-delivered.js';
 export * from './order-return.js';
 export * from './order-partial-return.js';
+export * from './order-paid-return.js';
+export * from './order-reviewed.js';
 export * from './order-exchange.js';
 export * from './customer-advance.js';
+// M59: a customer return's receipt and a buyer's credit paid back (D-1054, D-1055).
+export * from './order-customer-return.js';
+export * from './buyer-refund.js';
 // The aggregator, not the three files individually: exporting both would give the
 // root barrel two paths to each name (TS2308).
 export * from './investors.js';

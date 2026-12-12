@@ -38,10 +38,13 @@ export type StackRole =
   | 'inboxadmin'
   | 'agent'
   | 'agent2'
+  | 'reviewadmin'
   | 'supervisor'
   | 'activityadmin'
   | 'activityagent'
-  | 'activitypeer';
+  | 'activitypeer'
+  | 'returns'
+  | 'returnsadmin';
 
 export function user(role: StackRole) {
   const found = stack().users.find((entry) => entry.role === role);

@@ -35,6 +35,7 @@ import { mapOrderErrors, OrdersError } from './orders.errors.js';
 import * as repo from './orders.repository.js';
 import type { RecordAdvanceInput, RefundAdvanceInput } from './orders.schemas.js';
 import { deskActScopeSql, orderScopeSql } from './orders.scope.js';
+import { BuyerCreditService } from './buyer-credit.service.js';
 import { OwnershipGate } from './ownership.gate.js';
 import { CourierBookingRegistry } from './ports/courier-booking.port.js';
 
@@ -65,6 +66,8 @@ export class AdvancesService {
     private readonly audit: AuditService,
     private readonly courier: CourierBookingRegistry,
     private readonly gate: OwnershipGate,
+    // M59 (D-1055): the buyer's credit on an order is spent and given back beside its advances.
+    private readonly credit: BuyerCreditService,
   ) {}
 
   // --- the agent ------------------------------------------------------------------
@@ -702,6 +705,8 @@ export class AdvancesService {
     order: repo.OrderRow,
     appliedPoisha: bigint,
   ): Promise<void> {
+    // Buyer credit is part of the column's credit, which a delivery spends first (D-1055).
+    await this.credit.spendOnDelivery(tx, orgId, order, appliedPoisha);
     const rows = await advances.lockHeldAdvances(tx, orgId, order.id);
     if (rows.length === 0) return;
     const holding = rows.map(held);
@@ -729,6 +734,16 @@ export class AdvancesService {
   }
 
   /**
+   * The order's credit that is not a verified payment (M10, D-1055): its advance column less the
+   * verified advances it holds. For an exchange order, which takes no buyer credit, it is the
+   * exchange's credit (M59, D-1056).
+   */
+  async otherCreditOf(tx: Tx, orgId: string, order: repo.OrderRow): Promise<bigint> {
+    const rows = await advances.lockHeldAdvances(tx, orgId, order.id);
+    return BigInt(order.advance_paid_poisha) - BigInt(totalOf(rows.map(held)));
+  }
+
+  /**
    * `settle_advances` (D-232): what is left of each held advance is refunded or kept, per
    * the brand's policy for this ending.
    */
@@ -739,6 +754,8 @@ export class AdvancesService {
     ending: 'cancel' | 'return',
     occurredAt: Date,
   ): Promise<void> {
+    // What the order did not spend of the buyer's credit goes back on it, never forfeited (D-1055).
+    await this.credit.releaseOnEnding(tx, context.orgId, order, context.userId);
     const rows = await advances.lockHeldAdvances(tx, context.orgId, order.id);
     if (rows.length === 0) return;
     const policy = await this.policy(tx, context.orgId);

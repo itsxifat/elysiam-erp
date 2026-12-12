@@ -9,6 +9,7 @@ import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js
 import { attachScope } from '../../platform/auth/scope.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import { startHttpHarness, type HttpHarness } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { INVENTORY_API, type InventoryApi } from '../inventory/inventory.api.js';
 import {
   seedProductWithSkus,
@@ -165,6 +166,13 @@ async function move(
   trigger: Parameters<OrdersService['transition']>[3],
   options: Parameters<OrdersService['transition']>[4] = {},
 ): Promise<void> {
+  // The hub's order of work (D-928): a person's Ship needs the order packed, its label printed.
+  if (trigger === 'ship' && (await orderAmounts(place.orgId, orderId))?.status === 'confirmed') {
+    await printLabelsForTest({ orgId: place.orgId, orderId, userId: AGENT });
+    await orders.transition(context(place.orgId, AGENT), request(), orderId, 'pack', {
+      ...(options?.courierId === undefined ? {} : { courierId: options.courierId }),
+    });
+  }
   await orders.transition(context(place.orgId, AGENT), request(), orderId, trigger, options);
 }
 
@@ -617,13 +625,23 @@ describe('check 3: return reasons on every return, reported by reason', () => {
     await move(place, delivered, 'confirm');
     await move(place, delivered, 'ship', { courierId: place.courierId });
     await move(place, delivered, 'deliver');
-    await orders.exchange(context(place.orgId, AGENT), request(), delivered, {
-      reason: 'Needs the next size',
+    const [deliveredLine] = await withSystem(
+      (tx) =>
+        tx.execute<{ id: string }>(
+          sql`select id from sales.order_lines where order_id = ${delivered}`,
+        ),
+      { orgId: place.orgId },
+    );
+    const exchanged = await orders.exchange(context(place.orgId, AGENT), request(), delivered, {
+      note: 'Needs the next size',
       returnReason: 'size_issue',
-      returnLines: [{ skuId: place.sku.id, qty: 1 }],
+      returnLines: [{ orderLineId: deliveredLine?.id ?? '', qty: 1 }],
       lines: [{ skuId: place.sku.id, qty: 1, unitPricePoisha: '150000' }],
-      locationId: place.location,
+      refundChoice: 'credit',
     });
+    // M59 (D-1056): the reason is recorded when the exchange parcel is delivered.
+    await move(place, exchanged.exchangeOrder.id, 'ship', { courierId: place.courierId });
+    await move(place, exchanged.exchangeOrder.id, 'deliver');
 
     const recorded = await withSystem(
       async (tx) =>
@@ -816,6 +834,16 @@ describe('undoing a mistaken verification (D-236)', () => {
       advances.void(context(place.orgId, SECOND_ACCOUNTANT), request(), advanceId, 'Too late'),
     ).rejects.toMatchObject({ response: { code: 'ADVANCE_PARCEL_IN_FLIGHT' } });
     expect(await advanceRow(place.orgId, advanceId)).toMatchObject({ status: 'verified' });
+    // The org's own rider is every scene's courier here: left with an active account, each later
+    // confirm in this org would book through the fake courier, which needs a jobs runtime.
+    await withSystem(
+      (tx) =>
+        tx.execute(sql`
+          update courier.courier_accounts set is_active = false
+           where org_id = ${place.orgId} and courier_id = ${place.courierId}
+        `),
+      { orgId: place.orgId },
+    );
   }, 240_000);
 });
 
@@ -892,10 +920,10 @@ describe('the keep cap and the exchange credit', () => {
   }, 240_000);
 
   /*
-   * A replacement order carrying a ৳2,000 exchange credit and a ৳500 verified advance, two
-   * units at ৳1,500 and a ৳60 charge. One unit arrives: the delivery applies ৳1,560, all of
-   * it from the credit, so the cash advance is untouched and owed back at the return, and the
-   * ৳440 of credit left stays the buyer's store credit (M10).
+   * An exchange order carrying a ৳2,000 exchange credit and a ৳500 verified advance, two
+   * units at ৳1,500 and a ৳60 charge. One unit arrives: the swap funds the credit (M59,
+   * D-1056), the delivery applies ৳1,560, all of it from the credit, so the cash advance is
+   * untouched and owed back at the return, and the ৳440 of credit left is the buyer's balance.
    */
   it('applies an exchange credit before a cash advance', async () => {
     const place = await scene(ORG_KEEP, 'm17credit');
@@ -903,15 +931,22 @@ describe('the keep cap and the exchange credit', () => {
     await move(place, original, 'confirm');
     await move(place, original, 'ship', { courierId: place.courierId });
     await move(place, original, 'deliver');
+    const [line] = await withSystem(
+      (tx) =>
+        tx.execute<{ id: string }>(
+          sql`select id from sales.order_lines where order_id = ${original}`,
+        ),
+      { orgId: place.orgId },
+    );
     const exchanged = await orders.exchange(context(place.orgId, AGENT), request(), original, {
-      reason: 'Wanted two of the other size',
       returnReason: 'size_issue',
-      returnLines: [{ skuId: place.sku.id, qty: 1 }],
+      note: 'Wanted two of the other size',
+      returnLines: [{ orderLineId: line?.id ?? '', qty: 1 }],
       lines: [{ skuId: place.sku.id, qty: 2, unitPricePoisha: '150000' }],
       deliveryChargePoisha: '6000',
-      locationId: place.location,
+      refundChoice: 'credit',
     });
-    const replacement = exchanged.replacement.id;
+    const replacement = exchanged.exchangeOrder.id;
     const advanceId = await claim(place, replacement, '50000');
     await verify(place, advanceId);
     expect(await orderAmounts(place.orgId, replacement)).toMatchObject({
@@ -919,7 +954,6 @@ describe('the keep cap and the exchange credit', () => {
       cod: '56000',
     });
 
-    await move(place, replacement, 'confirm');
     await move(place, replacement, 'ship', { courierId: place.courierId });
     await move(place, replacement, 'deliver_partially', {
       deliver: { lines: [{ skuId: place.sku.id, deliveredQty: 1 }], collectedPoisha: '0' },
@@ -952,7 +986,7 @@ describe('the keep cap and the exchange credit', () => {
           join ledger.accounts a on a.org_id = l.org_id and a.id = l.account_id
           where l.org_id = ${place.orgId} and a.subtype = 'customer_advance'
             and (j.source_id = ${replacement} or j.source_id = ${original}
-                 or j.source_id = ${advanceId})
+                 or j.source_id = ${advanceId} or j.source_id = ${exchanged.takebackId})
         `),
       { orgId: place.orgId },
     );

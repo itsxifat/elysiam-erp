@@ -363,7 +363,8 @@ export const OPERATION_CATALOG: Readonly<Record<string, OperationSpec>> = {
   },
   'GET /v1/orders/team-board': {
     operationId: 'teamBoard',
-    summary: "Who is active, idle or away, their open orders, today's confirmations and offers.",
+    summary:
+      "Who is active, idle or away, their open orders and reviews, today's confirmations and offers.",
   },
 
   'GET /v1/approvals': {

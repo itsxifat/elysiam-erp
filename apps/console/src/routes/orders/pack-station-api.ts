@@ -435,6 +435,20 @@ export interface ReturnLine {
 
 export interface ReturnView {
   readonly kind: 'return';
+  /**
+   * M59 (D-1054): the customer return this inspection receives; null for a courier's parcel. It
+   * keeps the reason the agent chose with the buyer, so the station does not ask for one.
+   */
+  readonly takeback?: {
+    readonly id: string;
+    readonly kind: 'customer_return' | 'exchange';
+    readonly how: string;
+    readonly status: string;
+    readonly returnReason: string;
+    /** M59 (D-1057): the original's number and, for an exchange, its parcel's order. */
+    readonly orderNo?: string;
+    readonly exchangeOrderNo?: string | null;
+  } | null;
   readonly idlePauseMs: number;
   readonly recordings: readonly LotRecording[];
   readonly labelNeeded: boolean;

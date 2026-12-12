@@ -83,6 +83,8 @@ export interface ReturnCounts {
   readonly received: number;
   readonly piecesReceived: number;
   readonly damagedPieces: number;
+  /** Courier outcome reviews they saved (M58, D-1043): the sales desk's work on a courier's word. */
+  readonly reviewsDone: number;
 }
 
 export const ZERO_ORDERS: OrderCounts = {
@@ -132,7 +134,12 @@ export const ZERO_PACKING: PackingCounts = {
   piecesReturned: 0,
 };
 
-export const ZERO_RETURNS: ReturnCounts = { received: 0, piecesReceived: 0, damagedPieces: 0 };
+export const ZERO_RETURNS: ReturnCounts = {
+  received: 0,
+  piecesReceived: 0,
+  damagedPieces: 0,
+  reviewsDone: 0,
+};
 
 /** What a mistake or a timeline item points at; the console turns it into a link. */
 export interface StaffRef {

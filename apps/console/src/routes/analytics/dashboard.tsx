@@ -17,6 +17,7 @@ import { Database, Download, Info, RefreshCw, TriangleAlert } from 'lucide-react
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 
 import { useAbility } from '../../auth/session.js';
+import '../../i18n/analytics-insights.js';
 import { useLocale, useT } from '../../i18n/locale.js';
 import { DateRangePicker } from '../../ui/date-picker.js';
 import {

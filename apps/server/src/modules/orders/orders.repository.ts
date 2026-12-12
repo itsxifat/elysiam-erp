@@ -1,4 +1,4 @@
-import type { CourierBookingPolicy } from '@elysium/contracts';
+import type { CourierBookingPolicy, ExchangeBookingPolicy } from '@elysium/contracts';
 import type { Tx } from '@elysium/db';
 import { scannedOrderParts } from '@elysium/domain/packing';
 import { sql, type SQL } from 'drizzle-orm';
@@ -714,6 +714,20 @@ export async function courierBookingSetting(tx: Tx, orgId: string): Promise<Cour
 }
 
 /**
+ * M59 (D-1053): how an exchange order's parcel is booked, `orders.exchange_booking`: `by_hand` in
+ * the courier's own panel (Steadfast's API has no exchange) until the brand chooses `api`.
+ */
+export async function exchangeBookingSetting(
+  tx: Tx,
+  orgId: string,
+): Promise<ExchangeBookingPolicy> {
+  const rows = await tx.execute<{ value: unknown }>(sql`
+    select value from org.settings where org_id = ${orgId} and key = 'orders.exchange_booking'
+  `);
+  return rows[0]?.value === 'api' ? 'api' : 'by_hand';
+}
+
+/**
  * Hours after the handover before a parcel the courier has not received is listed (D-903),
  * `orders.not_received_hours`; null when the brand never chose. The courier module reads the
  * same key (`org` is global, §5).
@@ -752,7 +766,11 @@ export async function deleteOrgSetting(
 export async function saveOrgSetting(
   tx: Tx,
   orgId: string,
-  key: 'orders.courier_booking' | 'orders.not_received_hours' | 'orders.default_courier',
+  key:
+    | 'orders.courier_booking'
+    | 'orders.not_received_hours'
+    | 'orders.default_courier'
+    | 'orders.exchange_booking',
   value: string | number,
 ): Promise<void> {
   await tx.execute(sql`
@@ -793,7 +811,11 @@ export interface OrderRow extends Record<string, unknown> {
   readonly items_poisha: string;
   readonly discount_poisha: string;
   readonly delivery_charge_poisha: string;
+  readonly return_charge_paid_poisha: string;
   readonly advance_paid_poisha: string;
+  /** M59 (D-1055): buyer credit this order uses as advance, and what its delivery spent. */
+  readonly buyer_credit_poisha: string;
+  readonly buyer_credit_spent_poisha: string;
   readonly cod_amount_poisha: string;
   readonly status: string;
   readonly hold_reason: string | null;
@@ -832,7 +854,8 @@ const ORDER_COLUMNS = sql`o.id, o.branch_id, o.order_no, o.channel::text as chan
   o.customer_id, c.name as customer_name, c.phone_e164 as customer_phone,
   o.ship_name, o.ship_phone_e164, o.ship_district_id, o.ship_thana_id, o.ship_area,
   o.ship_address_line, o.delivery_zone_id, o.courier_id, o.location_id,
-  o.items_poisha, o.discount_poisha, o.delivery_charge_poisha, o.advance_paid_poisha,
+  o.items_poisha, o.discount_poisha, o.delivery_charge_poisha, o.return_charge_paid_poisha,
+  o.advance_paid_poisha, o.buyer_credit_poisha, o.buyer_credit_spent_poisha,
   o.cod_amount_poisha, o.status::text as status, o.hold_reason, o.assigned_to, o.created_by,
   o.confirmed_at, o.packed_at, o.handed_over_at, o.delivered_at, o.returned_at,
   o.cancelled_at, o.cancel_reason, o.reseller_id, o.exchange_of_order_id, o.promo_code_id,
@@ -1201,7 +1224,7 @@ export async function setStatus(
       packed_at = case when ${input.next} = 'packed' then ${at}::timestamptz else packed_at end,
       handed_over_at = case when ${input.next} = 'shipped' then ${at}::timestamptz else handed_over_at end,
       delivered_at = case when ${input.next} in ('delivered', 'partially_delivered')
-                          then ${at}::timestamptz else delivered_at end,
+                          then coalesce(delivered_at, ${at}::timestamptz) else delivered_at end,
       returned_at = case when ${input.next} = 'returned' then ${at}::timestamptz else returned_at end,
       cancelled_at = case when ${input.next} = 'cancelled' then ${at}::timestamptz else cancelled_at end,
       cancel_reason = case when ${input.next} = 'cancelled' then ${input.reason} else cancel_reason end,
@@ -1359,6 +1382,19 @@ export async function setLineDispatchCost(
     update sales.order_lines
     set dispatch_unit_cost_poisha = ${input.unitCostPoisha.toString()}::bigint, updated_at = now()
     where org_id = ${input.orgId} and order_id = ${input.orderId} and sku_id = ${input.skuId}
+  `);
+}
+
+/** M58 (D-1040): the delivery charge a returning buyer paid at the door, or zero. */
+export async function setReturnChargePaid(
+  tx: Tx,
+  orgId: string,
+  orderId: string,
+  amountPoisha: bigint,
+): Promise<void> {
+  await tx.execute(sql`
+    update sales.orders set return_charge_paid_poisha = ${amountPoisha.toString()}, updated_at = now()
+    where org_id = ${orgId} and id = ${orderId}
   `);
 }
 
@@ -2607,6 +2643,39 @@ export async function replacementLinks(
     return row === undefined ? null : { id: row.id, orderNo: row.order_no };
   };
   return { replaces: pick('replaces'), replacedBy: pick('replaced_by') };
+}
+
+/**
+ * M59 (D-1056): the delivered order an exchange order exchanges, and the exchange orders raised
+ * from this one (a called-off exchange leaves its order, cancelled or returned, and another can
+ * follow), oldest first.
+ */
+export async function exchangeLinks(
+  tx: Tx,
+  orgId: string,
+  orderId: string,
+): Promise<{
+  exchangeOf: { id: string; orderNo: string } | null;
+  exchangedBy: { id: string; orderNo: string; status: string }[];
+}> {
+  const rows = await tx.execute<{ id: string; order_no: string; status: string; side: string }>(sql`
+    select p.id, p.order_no, p.status::text as status, 'of' as side, p.created_at
+    from sales.orders o
+    join sales.orders p on p.org_id = o.org_id and p.id = o.exchange_of_order_id
+    where o.org_id = ${orgId} and o.id = ${orderId}
+    union all
+    select n.id, n.order_no, n.status::text as status, 'by' as side, n.created_at
+    from sales.orders n
+    where n.org_id = ${orgId} and n.exchange_of_order_id = ${orderId}
+    order by created_at, id
+  `);
+  const of = rows.find((row) => row.side === 'of');
+  return {
+    exchangeOf: of === undefined ? null : { id: of.id, orderNo: of.order_no },
+    exchangedBy: rows
+      .filter((row) => row.side === 'by')
+      .map((row) => ({ id: row.id, orderNo: row.order_no, status: row.status })),
+  };
 }
 
 /**

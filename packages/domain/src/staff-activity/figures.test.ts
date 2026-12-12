@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ZERO_ORDERS, ZERO_PACKING, type TimelineItem } from './facts.js';
+import { ZERO_ORDERS, ZERO_PACKING, ZERO_RETURNS, type TimelineItem } from './facts.js';
 import {
   comparison,
   mergeTimeline,
@@ -63,6 +63,20 @@ describe('personFigures', () => {
     expect(figures.mistakeRateTenths).toBe(37);
     expect(figures.deliveryRateBps).toBe(9000);
     expect(figures.desks).toEqual(['orders']);
+  });
+
+  it('counts saved outcome reviews as actions and as the order desk’s work (M58, D-1048)', () => {
+    const reviewer = personFigures({
+      userId: 'u',
+      presence: online(4),
+      returns: { ...ZERO_RETURNS, reviewsDone: 8, received: 2 },
+      mistakes: 1,
+    });
+    expect(reviewer.actions).toBe(10);
+    // 1 per 10 actions = 10 per 100: 100 tenths.
+    expect(reviewer.mistakeRateTenths).toBe(100);
+    // Eight reviews outweigh two receipts: the order desk first.
+    expect(reviewer.desks).toEqual(['orders', 'returns']);
   });
 
   it('has no rate with no actions', () => {

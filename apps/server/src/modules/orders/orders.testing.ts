@@ -510,3 +510,113 @@ export async function seedAdvance(
     return id;
   });
 }
+
+// --- M59: customer returns, buyer credit and refunds ---------------------------------------------
+
+/**
+ * An open customer return on a delivered order (M59), written directly: for a route's fixture,
+ * not for anything that reads the books (the agent's route opens one with every check).
+ */
+export async function seedTakeback(
+  orgId: string,
+  input: {
+    readonly orderId: string;
+    readonly how?: 'courier_pickup' | 'customer_sends' | 'in_hand';
+    readonly courierRequestState?: 'queued' | 'requested' | 'refused' | 'failed' | null;
+    readonly refundChoice?: 'refund' | 'credit';
+    readonly qty?: number;
+  },
+): Promise<string> {
+  return withSystem(
+    async (tx) => {
+      const lines = await tx.execute<{ id: string; sku_id: string; customer_id: string }>(sql`
+        select l.id, l.sku_id, o.customer_id
+        from sales.order_lines l
+        join sales.orders o on o.org_id = l.org_id and o.id = l.order_id
+        where l.org_id = ${orgId} and l.order_id = ${input.orderId} and l.delivered_qty > 0
+        order by l.position limit 1
+      `);
+      const line = lines[0];
+      if (line === undefined) throw new Error('seedTakeback needs a delivered line');
+      const how = input.how ?? 'customer_sends';
+      const rows = await tx.execute<{ id: string }>(sql`
+        insert into sales.order_takebacks
+          (org_id, order_id, customer_id, kind, how, return_reason, charge_poisha, refund_choice,
+           courier_request_state, opened_by)
+        values (${orgId}, ${input.orderId}, ${line.customer_id}, 'customer_return', ${how},
+                'size_issue', 0, ${input.refundChoice ?? 'credit'},
+                ${how === 'courier_pickup' ? (input.courierRequestState ?? 'refused') : null},
+                'usr_orders_fixture')
+        returning id
+      `);
+      const id = rows[0]?.id;
+      if (id === undefined) throw new Error('seeding a take-back returned no id');
+      await tx.execute(sql`
+        insert into sales.order_takeback_lines (org_id, takeback_id, order_line_id, sku_id, qty)
+        values (${orgId}, ${id}, ${line.id}, ${line.sku_id}, ${input.qty ?? 1})
+      `);
+      return id;
+    },
+    { orgId },
+  );
+}
+
+/**
+ * Buyer credit, as an order's unspent credit given back (a `released` entry beside the balance):
+ * for a route's fixture. The books are not touched; an e2e test earns credit by a receipt.
+ */
+export async function seedBuyerCredit(
+  orgId: string,
+  input: { readonly customerId: string; readonly orderId: string; readonly amountPoisha: bigint },
+): Promise<void> {
+  await withSystem(
+    async (tx) => {
+      await tx.execute(sql`
+        insert into sales.buyer_credit_balances (org_id, customer_id, balance_poisha)
+        values (${orgId}, ${input.customerId}, ${input.amountPoisha.toString()}::bigint)
+        on conflict (org_id, customer_id) do update
+          set balance_poisha = sales.buyer_credit_balances.balance_poisha + excluded.balance_poisha
+      `);
+      await tx.execute(sql`
+        insert into sales.buyer_credit_entries
+          (org_id, customer_id, kind, amount_poisha, order_id, created_by)
+        values (${orgId}, ${input.customerId}, 'released', ${input.amountPoisha.toString()}::bigint,
+                ${input.orderId}, 'usr_orders_fixture')
+      `);
+    },
+    { orgId },
+  );
+}
+
+/** A refund asked of accounts, moved off the buyer's credit (for a route's fixture). */
+export async function seedBuyerRefund(
+  orgId: string,
+  input: { readonly customerId: string; readonly orderId: string; readonly amountPoisha: bigint },
+): Promise<string> {
+  await seedBuyerCredit(orgId, input);
+  return withSystem(
+    async (tx) => {
+      const rows = await tx.execute<{ id: string }>(sql`
+        insert into sales.buyer_refunds (org_id, customer_id, amount_poisha, requested_by)
+        values (${orgId}, ${input.customerId}, ${input.amountPoisha.toString()}::bigint,
+                'usr_orders_fixture')
+        returning id
+      `);
+      const id = rows[0]?.id;
+      if (id === undefined) throw new Error('seeding a refund returned no id');
+      await tx.execute(sql`
+        update sales.buyer_credit_balances
+           set balance_poisha = balance_poisha - ${input.amountPoisha.toString()}::bigint
+         where org_id = ${orgId} and customer_id = ${input.customerId}
+      `);
+      await tx.execute(sql`
+        insert into sales.buyer_credit_entries
+          (org_id, customer_id, kind, amount_poisha, refund_id, created_by)
+        values (${orgId}, ${input.customerId}, 'refund_requested',
+                ${(-input.amountPoisha).toString()}::bigint, ${id}, 'usr_orders_fixture')
+      `);
+      return id;
+    },
+    { orgId },
+  );
+}

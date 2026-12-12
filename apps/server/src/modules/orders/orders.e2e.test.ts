@@ -15,6 +15,7 @@ import {
   type InjectedResponse,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { describeRoutes } from '../../platform/auth/route-map.js';
 import { attachScope } from '../../platform/auth/scope.js';
 import type { ActiveContext } from '../../platform/http/context.js';
@@ -330,6 +331,10 @@ describe('invariant 7, over HTTP', () => {
     expect(order.codAmountPoisha).toBe('156000');
 
     for (const step of ['confirm', 'pack']) {
+      // The hub's order of work (D-928): the label is printed before the Pack.
+      if (step === 'pack') {
+        await printLabelsForTest({ orgId: ORG_A, orderId: order.id, userId: admin.userId });
+      }
       const response = await admin.client.request('POST', `/v1/orders/${order.id}/${step}`);
       expect(response.statusCode, `${step}: ${response.body}`).toBe(201);
     }
@@ -761,6 +766,8 @@ describe('the route gate (D-070), scoped to this module', () => {
         // M48's buyer numbers, merges and an order's buyer.
         'CustomerNumbersController',
         'OrderBuyerController',
+        // M59's customer returns, buyer credit and its refunds.
+        'TakebacksController',
       ].includes(route.controller),
     );
 
@@ -941,6 +948,10 @@ describe('M30: a short collection at the desk needs a reason', () => {
   it('refuses a shortfall with no reason, and takes it with one', async () => {
     const order = await takeOrder(admin, { assignedTo: sales.userId });
     for (const step of ['confirm', 'pack']) {
+      // The hub's order of work (D-928): the label is printed before the Pack.
+      if (step === 'pack') {
+        await printLabelsForTest({ orgId: ORG_A, orderId: order.id, userId: admin.userId });
+      }
       // M41 (D-710): the order is the agent's, so the admin acknowledges them to confirm it.
       const response = await admin.client.request('POST', `/v1/orders/${order.id}/${step}`, {
         headers: { 'x-acknowledge-owner': '1' },
@@ -973,12 +984,17 @@ describe('M30: a short collection at the desk needs a reason', () => {
 
     // An exchange's replacement is priced by whoever makes it, with no ceiling (D-1033): a
     // free replacement is the agent's call.
+    const page = await sales.client.request('GET', `/v1/orders/${order.id}`);
+    const returned = body<{ lines: { id: string; skuId: string }[] }>(page).lines.find(
+      (line) => line.skuId === sku(0),
+    );
     const freeReplacement = await sales.client.request('POST', `/v1/orders/${order.id}/exchange`, {
       body: {
-        reason: 'Wrong size',
-        returnReason: 'customer_refused',
-        returnLines: [{ skuId: sku(0), qty: 1 }],
+        returnLines: [{ orderLineId: returned?.id, qty: 1 }],
+        returnReason: 'size_issue',
+        note: 'Wrong size',
         lines: [{ skuId: sku(1), qty: 1, unitPricePoisha: '0' }],
+        refundChoice: 'credit',
       },
     });
     expect(freeReplacement.statusCode, freeReplacement.body).toBe(201);

@@ -132,11 +132,11 @@ describe('check 5: requests below and above a threshold behave differently', () 
   });
 });
 
-describe('check 4: the requester cannot be the approver', () => {
-  it('refuses self-approval', () => {
-    expect(canDecide({ requestedBy: 'u1', decidedBy: 'u1', status: 'pending' })).toMatchObject({
-      ok: false,
-    });
+// M02b's check 4 was "the requester cannot be the approver"; D-954 (2026-11-08) made the
+// permission the only rule: whoever's role may decide the type decides it, the requester too.
+describe('check 4, since D-954: the permission decides, not who raised it', () => {
+  it('lets the requester decide their own request', () => {
+    expect(canDecide({ requestedBy: 'u1', decidedBy: 'u1', status: 'pending' }).ok).toBe(true);
   });
 
   it('allows anyone else', () => {

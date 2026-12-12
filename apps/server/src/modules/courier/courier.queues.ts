@@ -68,9 +68,39 @@ export const COURIER_QUEUES = {
    * is booked again, for a day after the order's first booking. Global: one pass over the brands.
    */
   rebookSweep: 'delivery.rebook_sweep',
+  /** M58 (D-1043): offer one outcome review (or every waiting one) to the right person. */
+  reviewOfferDispatch: 'courier.review_offer_dispatch',
+  /** M58: one review offer's deadline. */
+  reviewOfferExpire: 'courier.review_offer_expire',
+  /** M58: every minute, lapse what ran out and offer what waits. Global. */
+  reviewOfferSweep: 'courier.review_offer_sweep',
+  /** M59 (D-1058): ask the courier to fetch a customer return from the buyer. */
+  returnRequest: 'courier.return_request',
 } as const;
 
 export const COURIER_QUEUE_DEFINITIONS: readonly QueueDefinition[] = [
+  // M58: review offers, as M41's order offers.
+  {
+    name: COURIER_QUEUES.reviewOfferDispatch,
+    scope: 'org',
+    retryLimit: 3,
+    retryDelaySeconds: 2,
+    expireInSeconds: 120,
+  },
+  {
+    name: COURIER_QUEUES.reviewOfferExpire,
+    scope: 'org',
+    retryLimit: 3,
+    retryDelaySeconds: 2,
+    expireInSeconds: 120,
+  },
+  {
+    name: COURIER_QUEUES.reviewOfferSweep,
+    scope: 'global',
+    cron: '* * * * *',
+    retryLimit: 0,
+    expireInSeconds: 50,
+  },
   {
     name: COURIER_QUEUES.book,
     scope: 'org',
@@ -199,6 +229,18 @@ export const COURIER_QUEUE_DEFINITIONS: readonly QueueDefinition[] = [
     retryDelaySeconds: 10,
     expireInSeconds: 120,
   },
+  {
+    name: COURIER_QUEUES.returnRequest,
+    scope: 'org',
+    // `exclusive`, so the singleton key collapses a duplicate (D-207): two workers on one
+    // take-back would ask the courier for two pickups. The one enqueue site always sets a key.
+    policy: 'exclusive',
+    // Never retried (ledger audit W3, as D-1026): a lost answer may hide a pickup already made,
+    // and a second request may be a second pickup. A job that dies mid-call reports failed once,
+    // and the agent checks the courier's panel before asking again (D-1058).
+    retryLimit: 0,
+    expireInSeconds: 120,
+  },
 ];
 
 /*
@@ -218,6 +260,17 @@ export const bookParcelPayload = z
     actorUserId: z.string().min(1).max(200),
   })
   .strict();
+
+/** M59 (D-1058): one customer return's pickup request. */
+export const returnRequestPayload = z
+  .object({
+    takebackId: z.string().uuid(),
+    orderId: z.string().uuid(),
+    consignmentId: z.string().uuid(),
+    actorUserId: z.string().min(1).max(200),
+  })
+  .strict();
+export type ReturnRequestPayload = z.infer<typeof returnRequestPayload>;
 
 export const cancelParcelPayload = z
   .object({ consignmentId: z.string().uuid(), actorUserId: z.string().min(1).max(200) })
@@ -262,3 +315,10 @@ export const recordHandoverPayload = z
   })
   .strict();
 export type RecordHandoverPayload = z.infer<typeof recordHandoverPayload>;
+
+/** M58: offer one review, or with null every waiting one in the brand. */
+export const reviewOfferDispatchPayload = z
+  .object({ reviewId: z.string().uuid().nullable() })
+  .strict();
+/** M58: one review offer's deadline. */
+export const reviewOfferExpirePayload = z.object({ offerId: z.string().uuid() }).strict();

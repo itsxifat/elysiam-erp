@@ -33,6 +33,10 @@ import { SettlementsService } from './settlements.service.js';
 import { StuckParcelsService } from './stuck.service.js';
 import { LEDGER_READ_PORT, type LedgerReadPort } from './ports/ledger-read.port.js';
 import { ORDERS_PORT, type OrdersPort } from './ports/orders.port.js';
+import { OutcomeReviewsController } from './reviews.controller.js';
+import { ReviewOffersService } from './review-offers.service.js';
+import { OutcomeReviewsService } from './reviews.service.js';
+import { TeamModule } from '../team/team.module.js';
 import { WALLETS_PORT, type WalletsPort } from './ports/wallets.port.js';
 import { CourierSyncService } from './sync.service.js';
 import { TrackingController } from './tracking.controller.js';
@@ -44,6 +48,7 @@ import {
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { CourierReferencesBinding } from './references.binding.js';
+import { ReviewBoardBinding } from './review-board.binding.js';
 
 /**
  * Couriers, parcels, returns and settlements (architecture §9, §20, §21; M12).
@@ -100,13 +105,17 @@ import { CourierReferencesBinding } from './references.binding.js';
     FilesModule,
     CatalogModule,
     InventoryModule,
+    // M58: presence and desk profiles, for offering reviews.
+    TeamModule,
   ],
-  controllers: [CourierController, TrackingController],
+  controllers: [CourierController, TrackingController, OutcomeReviewsController],
   providers: [
     // M51 (D-934): the return station books a received return through this.
     { provide: COURIER_API, useClass: CourierApiService },
     // M39a: what a received return holds about a SKU or a location (D-621, D-629).
     CourierReferencesBinding,
+    // M58: each person's open outcome reviews, for the orders module's team board.
+    ReviewBoardBinding,
     {
       provide: COURIER_ADAPTERS,
       useFactory: (): CourierAdapterRegistry => {
@@ -166,8 +175,13 @@ import { CourierReferencesBinding } from './references.binding.js';
     StuckParcelsService,
     CourierLabelsService,
     TrackingService,
+    // M58: courier outcome reviews and their offers.
+    OutcomeReviewsService,
+    ReviewOffersService,
   ],
   exports: [
+    OutcomeReviewsService,
+    ReviewOffersService,
     COURIER_API,
     BookingService,
     CourierSyncService,

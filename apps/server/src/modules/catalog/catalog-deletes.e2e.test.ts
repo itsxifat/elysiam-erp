@@ -273,6 +273,8 @@ describe('every module that points at catalog rows answers (D-621)', () => {
       'pos.sale_lines->catalog.skus': 'pos',
       'promo.flash_sale_items->catalog.skus': 'promo',
       'sales.order_lines->catalog.skus': 'orders',
+      // M59: the pieces of a customer return or an exchange (D-1054).
+      'sales.order_takeback_lines->catalog.skus': 'orders',
       // M35b, joined at integration: a campaign link opening a category (D-551).
       'storefront.custom_links->catalog.categories': 'storefront',
       'storefront.nav_items->catalog.categories': 'storefront',

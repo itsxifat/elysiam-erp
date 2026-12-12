@@ -121,8 +121,16 @@ export function StuckParcelsPage() {
   const items = queue.data?.items ?? [];
   // A parcel that never reached a courier cannot be asked about.
   const pollable = items.filter((item) => item.bookingState === 'booked');
+  // An exchange waiting to be booked in the courier's panel (M59, D-1053) is not booked again.
   const failedOrders = [
-    ...new Set(items.filter((item) => item.bookingState === 'failed').map((item) => item.orderId)),
+    ...new Set(
+      items
+        .filter(
+          (item) =>
+            item.bookingState === 'failed' && item.bookingFailureCode !== 'EXCHANGE_BY_HAND',
+        )
+        .map((item) => item.orderId),
+    ),
   ].slice(0, 100);
 
   function toggle(id: string) {

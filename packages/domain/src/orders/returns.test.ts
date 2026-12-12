@@ -70,16 +70,33 @@ describe('the report by reason', () => {
       { reason: 'size_issue', kind: 'exchange', count: 2 },
       { reason: 'size_issue', kind: 'return', count: 1 },
       { reason: 'other', kind: 'return', count: 1 },
+      // M59: pieces given back after delivery, in a column of their own.
+      { reason: 'size_issue', kind: 'customer_return', count: 1 },
     ];
     const report = summarizeReturnReasons(rows);
     expect(report).toEqual({
-      total: 9,
+      total: 10,
       returns: 7,
       exchanges: 2,
+      customerReturns: 1,
       reasons: [
-        { reason: 'customer_refused', returns: 5, exchanges: 0, total: 5, shareBps: 5556 },
-        { reason: 'size_issue', returns: 1, exchanges: 2, total: 3, shareBps: 3333 },
-        { reason: 'other', returns: 1, exchanges: 0, total: 1, shareBps: 1111 },
+        {
+          reason: 'customer_refused',
+          returns: 5,
+          exchanges: 0,
+          customerReturns: 0,
+          total: 5,
+          shareBps: 5000,
+        },
+        {
+          reason: 'size_issue',
+          returns: 1,
+          exchanges: 2,
+          customerReturns: 1,
+          total: 4,
+          shareBps: 4000,
+        },
+        { reason: 'other', returns: 1, exchanges: 0, customerReturns: 0, total: 1, shareBps: 1000 },
       ],
     });
   });
@@ -96,7 +113,13 @@ describe('the report by reason', () => {
       'wrong_item',
     ]);
     expect(report.reasons.map((line) => line.shareBps)).toEqual([3334, 3333, 3333]);
-    expect(summarizeReturnReasons([])).toEqual({ total: 0, returns: 0, exchanges: 0, reasons: [] });
+    expect(summarizeReturnReasons([])).toEqual({
+      total: 0,
+      returns: 0,
+      exchanges: 0,
+      customerReturns: 0,
+      reasons: [],
+    });
   });
 
   it('refuses a count or a reason it cannot report', () => {

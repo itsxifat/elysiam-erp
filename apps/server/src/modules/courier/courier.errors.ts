@@ -71,6 +71,14 @@ const STATUS: Readonly<Partial<Record<ErrorCode, number>>> = {
   APPROVAL_REQUIRED: 409,
   IDEMPOTENCY_CONFLICT: 409,
   FORBIDDEN: 403,
+
+  // M58: outcome reviews. Out of scope answers as absent.
+  REVIEW_NOT_FOUND: 404,
+  REVIEW_HELD_BY_OTHER: 409,
+  REVIEW_CLOSED: 409,
+  REVIEW_OFFER_GONE: 409,
+  REVIEW_PENDING: 409,
+  REVIEW_ADVANCE_ORDER: 409,
 };
 
 export function courierHttpError(code: ErrorCode, message: string): HttpException {

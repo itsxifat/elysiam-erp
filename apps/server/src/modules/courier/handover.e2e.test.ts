@@ -14,6 +14,7 @@ import {
   type InjectedResponse,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { seedProductWithSkus, warehouseId } from '../inventory/inventory.testing.js';
 import {
   applyOrderMigrations,
@@ -139,16 +140,31 @@ async function orderAt(status: 'confirmed' | 'packed'): Promise<{ id: string; co
   const confirmed = await admin.client.request('POST', `/v1/orders/${id}/confirm`);
   expect(confirmed.statusCode, confirmed.body).toBe(201);
   if (status === 'packed') {
+    // The hub's order of work (D-928): its label printed before the Pack.
+    await printLabelsForTest({ orgId: ORG_A, orderId: id, userId: admin.userId });
     const packed = await admin.client.request('POST', `/v1/orders/${id}/pack`);
     expect(packed.statusCode, packed.body).toBe(201);
   }
   return { id, cod: BigInt(codAmountPoisha) };
 }
 
-/** A booked parcel for the order, as the booking worker would have left it. */
+/**
+ * A booked parcel for the order, as the booking worker would have left it. The confirm already
+ * queued one with the active fake courier (D-927); that row is the order's parcel, booked here.
+ */
 async function bookedParcel(orderId: string, cod: bigint): Promise<string> {
   return withSystem(
     async (tx) => {
+      const queued = await tx.execute<{ id: string }>(sql`
+        update courier.consignments
+           set booking_state = 'booked', status = 'booked',
+               consignment_no = coalesce(consignment_no, ${`GAP-${randomUUID().slice(0, 8)}`}),
+               cod_amount_poisha = ${cod.toString()}, booked_at = coalesce(booked_at, now())
+         where org_id = ${ORG_A} and order_id = ${orderId}
+           and booking_state in ('pending', 'failed', 'booked')
+        returning id
+      `);
+      if (queued[0] !== undefined) return queued[0].id;
       const rows = await tx.execute<{ id: string }>(sql`
         insert into courier.consignments
           (org_id, order_id, courier_account_id, courier_id, branch_id, consignment_no,
@@ -624,8 +640,9 @@ describe('the order detail offers the moves §9 allows (D-392)', () => {
     const detail = body<{
       transitions: { trigger: string; to: string; requiresReason: boolean }[];
     }>(response);
+    // A confirmed order is packed before it is handed over (D-928): Ship is not offered yet.
     expect(detail.transitions.map((row) => row.trigger).sort()).toEqual(
-      ['cancel', 'hold', 'pack', 'ship'].sort(),
+      ['cancel', 'hold', 'pack'].sort(),
     );
     expect(detail.transitions.find((row) => row.trigger === 'hold')?.requiresReason).toBe(true);
     expect(detail.transitions.find((row) => row.trigger === 'pack')?.requiresReason).toBe(false);
@@ -648,6 +665,10 @@ describe('bulk pack and ship (D-393)', () => {
     const first = await orderAt('confirmed');
     const second = await orderAt('confirmed');
     const already = await orderAt('packed');
+    // The hub's order of work (D-928): a Pack, the bulk one too, needs the label printed.
+    for (const order of [first, second]) {
+      await printLabelsForTest({ orgId: ORG_A, orderId: order.id, userId: admin.userId });
+    }
     const response = await admin.client.request('POST', '/v1/orders/bulk-transition', {
       body: { ids: [first.id, second.id, already.id], trigger: 'pack' },
     });

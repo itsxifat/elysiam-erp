@@ -325,8 +325,8 @@ export async function markVoided(
 
 /**
  * The most a brand may still keep of this order's advances (D-232): the delivery charge, less
- * what its advances already kept, and nothing at all once a delivery was booked (the
- * delivery journal earned the charge).
+ * what its advances already kept and what a returning buyer paid at the door (M58, D-1040), and
+ * nothing at all once a delivery was booked (the delivery journal earned the charge).
  *
  * "Booked" is `delivered_at`, which stays once set, and not a delivered line: a partly delivered
  * order whose kept pieces all came back has no delivered line any more (D-1028), yet its delivery
@@ -340,6 +340,7 @@ export async function keepCap(tx: Tx, orgId: string, orderId: string): Promise<b
              where l.org_id = o.org_id and l.order_id = o.id and l.delivered_qty > 0
            ) then 0
            else o.delivery_charge_poisha end
+      - o.return_charge_paid_poisha
       - coalesce((select sum(a.kept_poisha) from sales.order_advances a
                   where a.org_id = o.org_id and a.order_id = o.id), 0),
       0)::text as cap
@@ -374,6 +375,8 @@ export async function insertReturnReason(
     readonly note: string | null;
     readonly businessDate: string;
     readonly recordedBy: string;
+    /** Leave a reason the order already has (M59: an earlier customer return's). */
+    readonly ifAbsent?: boolean;
   },
 ): Promise<void> {
   await tx.execute(sql`
@@ -381,6 +384,7 @@ export async function insertReturnReason(
       (org_id, order_id, kind, reason_code, note, business_date, recorded_by)
     values (${input.orgId}, ${input.orderId}, ${input.kind}, ${input.reasonCode}, ${input.note},
             ${input.businessDate}::date, ${input.recordedBy})
+    ${input.ifAbsent === true ? sql`on conflict do nothing` : sql``}
   `);
 }
 

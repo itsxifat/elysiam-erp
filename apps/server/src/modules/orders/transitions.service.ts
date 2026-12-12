@@ -6,12 +6,19 @@ import {
   deliveryPostsNothing,
   dispatchValue,
   orderDeliveredDraft,
+  orderPaidReturnDraft,
   orderPartialReturnDraft,
+  orderReviewedDraft,
+  orderStatsContribution,
+  reachedAfterReview,
+  reviewedPostsNothing,
+  statsChange,
   orderReturnDraft,
   partialReturnAmounts,
   poisha,
   returnableQty,
   returnShortDraft,
+  splitReleasedAdvance,
   splitReturn,
   stillOutQty,
   transition,
@@ -21,6 +28,8 @@ import {
   type OrderTrigger,
   type Poisha,
   type PostingAccount,
+  type ReviewOutcome,
+  type ReviewTotals,
   type TransitionResult,
   basisPointsAsPercent,
   shortCollectionCeilingBps,
@@ -37,11 +46,14 @@ import { CustomersService } from './customers.service.js';
 import * as repo from './orders.repository.js';
 import { OrdersError } from './orders.errors.js';
 import { AdvancesService } from './advances.service.js';
+import { BuyerCreditService } from './buyer-credit.service.js';
 import { OffersService } from './offers.service.js';
 import * as advancesRepo from './advances.repository.js';
 import { CourierBookingRegistry } from './ports/courier-booking.port.js';
 import { DeliveryObserverRegistry } from './ports/delivery-observer.port.js';
+import { ExchangeSwapRegistry, type ExchangeSwap } from './ports/exchange-swap.port.js';
 import { ParcelObserverRegistry } from './ports/parcel-observer.port.js';
+import * as numbers from './numbers.repository.js';
 import { deliveredNetItems, orderLevelDiscount } from './revenue.js';
 import { PROMO_PORT, type PromoPort } from './ports/promo.port.js';
 
@@ -128,6 +140,32 @@ export interface DeliverOptions {
   /** Set for a partial delivery: what actually arrived, per SKU. */
   readonly lines?: readonly { readonly skuId: string; readonly deliveredQty: number }[] | undefined;
   readonly occurredAt?: Date | undefined;
+  /**
+   * M58 (D-1039): the delivery charge the buyer paid, from an outcome review. It is delivery
+   * income in place of the order's charge, so a waived or part-paid charge is never a discount.
+   */
+  readonly deliveryChargePoisha?: string | undefined;
+  /** A review applies the prepaid balance to the price actually agreed with the buyer. */
+  readonly advanceAppliedPoisha?: Poisha | undefined;
+}
+
+/**
+ * An outcome review correcting a booked order (M58, D-1041): what the review found, already
+ * checked and totalled by the domain (`reviewPlan`).
+ */
+export interface ReviewCorrection {
+  readonly revision: number;
+  /** The parcel's courier, the party the receivable is booked against (ledger audit N2). */
+  readonly courierId?: string | null;
+  readonly previousOutcome: ReviewOutcome | null;
+  readonly outcome: ReviewOutcome;
+  readonly kept: readonly { readonly skuId: string; readonly keptQty: number }[];
+  readonly totals: ReviewTotals;
+  readonly booking: 'delivery' | 'paid_return' | 'none';
+  /** The Sales discounts line's reason: the review, its prices and offers. */
+  readonly differenceReason: string;
+  /** The reversals' reason. */
+  readonly reason: string;
 }
 
 export interface ReturnOptions {
@@ -172,8 +210,21 @@ export interface MoveOptions {
   readonly courierId?: string | null;
   readonly deliver?: DeliverOptions;
   readonly ret?: ReturnOptions;
-  /** True when the caller performs `create_exchange_order` itself (see OrdersService). */
-  readonly callerHandlesExchange?: boolean;
+  /**
+   * M59 (D-1056): true when an exchange's swap moves the original. It has reversed the old
+   * pieces' sale, moved them to Goods in transit and moved the lines and the buyer's figures.
+   */
+  readonly exchangeSwap?: true;
+  /** M58 (D-1040): the delivery charge a returning buyer paid, for `post_paid_return`. */
+  readonly paidReturn?: { readonly amountPoisha: string } | undefined;
+  /** M58 (D-1041): the review a `correct_delivery` books. */
+  readonly review?: ReviewCorrection | undefined;
+  readonly reviewed?: true;
+  /**
+   * M59 (D-1054): true when a take-back's receipt moves the order. It has put the pieces back,
+   * posted, moved the lines and the buyer's figures and recorded the reason itself.
+   */
+  readonly takebackReceipt?: true;
 }
 
 @Injectable()
@@ -189,18 +240,19 @@ export class TransitionsService {
     private readonly courier: CourierBookingRegistry,
     private readonly deliveries: DeliveryObserverRegistry,
     private readonly advances: AdvancesService,
+    private readonly credit: BuyerCreditService,
     private readonly offers: OffersService,
     private readonly parcels: ParcelObserverRegistry,
+    private readonly exchanges: ExchangeSwapRegistry,
   ) {}
 
   /**
    * Move one order through `trigger`, performing §9's effects.
    *
-   * Public because two callers need it: the controller's transition routes, and
-   * `OrdersService.exchange`, which has to create the replacement order itself and then
-   * move the original. Keeping `create_exchange_order` with the caller rather than here
-   * avoids a circular dependency between the two services, and the effect list is
-   * returned so the caller can assert it was asked to do that work rather than assume.
+   * Public because its callers live in other services: the controller's transition routes, and
+   * the take-backs (M59), which move the original to `exchange` in the exchange order's delivery
+   * and to `returned` on a customer return's receipt. The effect list is returned so a caller
+   * can assert it was asked to do that work rather than assume.
    */
   async move(
     tx: Tx,
@@ -255,8 +307,37 @@ export class TransitionsService {
       awaitingConsignment: false,
     };
 
+    /*
+     * M59 (D-1056): an exchange order's first delivery is the exchange's swap. Its rider has the
+     * original's old pieces now, so their sale is reversed into the buyer's credit before this
+     * order's own delivery journal spends that credit as its advance. Refused when nothing can
+     * swap it: delivered without the swap, the credit it spends was never funded.
+     */
+    const delivering =
+      (result.to === 'delivered' || result.to === 'partially_delivered') &&
+      order.status !== 'delivered' &&
+      order.status !== 'partially_delivered';
+    let swap: ExchangeSwap | null = null;
+    if (delivering && order.exchange_of_order_id !== null) {
+      const handler = this.exchanges.current();
+      if (handler === undefined) {
+        throw new OrdersError(
+          'ORDER_TRANSITION_INVALID',
+          'This deployment cannot swap an exchange, so its parcel cannot be delivered here.',
+        );
+      }
+      swap = await handler.beforeDelivery(tx, context, request, order, at);
+    }
+
     for (const effect of result.effects) {
       await this.perform(tx, context, order, effect, result, options, posted);
+    }
+
+    // What the delivery applied of its advance is known now: the credit it left is the buyer's.
+    if (swap !== null) {
+      await this.exchanges
+        .current()
+        ?.afterDelivery(tx, context, order, swap, posted.advanceAppliedPoisha);
     }
 
     const moved = await repo.setStatus(tx, {
@@ -301,6 +382,7 @@ export class TransitionsService {
         at: at.toISOString(),
         resellerId: order.reseller_id,
         branchId: order.branch_id,
+        ...(options.reviewed ? { reviewed: options.reviewed } : {}),
       },
       { orgId: context.orgId },
     );
@@ -381,6 +463,22 @@ export class TransitionsService {
           `a returned order's inspection did not close for order ${order.id}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
+    }
+
+    /*
+     * M59 (D-1056): an exchange order cancelled, or refused and coming back, before it was
+     * delivered: the exchange is called off. Nothing was posted on the original, and the credit
+     * this order carried was never funded, so nothing is left in Customer advance.
+     */
+    if (
+      order.exchange_of_order_id !== null &&
+      (result.to === 'cancelled' ||
+        result.to === 'return_in_transit' ||
+        result.to === 'returned') &&
+      order.status !== 'delivered' &&
+      order.status !== 'partially_delivered'
+    ) {
+      await this.exchanges.current()?.callOff(tx, context, order, result.to, at);
     }
 
     // M41 (D-717): an order that left New is offered to nobody any more, whichever path moved
@@ -525,6 +623,9 @@ export class TransitionsService {
           note: result.reason,
           businessDate: result.businessDate,
           recordedBy: context.userId,
+          // M59: an order keeps one reason row, and an earlier customer return of some of its
+          // pieces may have written it; that first reason stands (as a second return's does).
+          ifAbsent: options.exchangeSwap === true,
         });
         return;
       }
@@ -552,15 +653,71 @@ export class TransitionsService {
         return;
       }
 
-      case 'create_exchange_order':
-        if (options.callerHandlesExchange !== true) {
-          // A guard rather than a comment: if a future caller reaches the exchange
-          // transition through the ordinary transition route, the original order would
-          // be marked `exchange` with no replacement order in existence, and the
-          // customer's credit would sit in `customer_advance` with nothing pointing at it.
+      case 'post_paid_return':
+        posted.journalId = await this.postPaidReturn(tx, context, order, options);
+        return;
+
+      case 'correct_delivery': {
+        // A courier can start an unpaid return before the desk finds that the buyer kept goods.
+        // Its review is the first delivery booking, including the usual advance application.
+        if (
+          order.status === 'return_in_transit' &&
+          options.deliver !== undefined &&
+          (result.to === 'delivered' || result.to === 'partially_delivered')
+        ) {
+          await this.postDelivery(
+            tx,
+            context,
+            order,
+            result.to === 'partially_delivered',
+            options,
+            posted,
+          );
+          await this.advances.applyOnDelivery(
+            tx,
+            context.orgId,
+            order,
+            posted.advanceAppliedPoisha,
+          );
+          await this.updateStats(tx, context, order, result);
+          return;
+        }
+        if (options.review === undefined) {
           throw new OrdersError(
             'ORDER_TRANSITION_INVALID',
-            'An exchange is raised through the exchange endpoint, which creates the replacement order.',
+            'An order is corrected only by an outcome review.',
+          );
+        }
+        posted.journalId = await this.correctDelivery(
+          tx,
+          context,
+          order,
+          options.review,
+          result.to,
+          options.occurredAt ?? new Date(),
+        );
+        return;
+      }
+
+      case 'receive_customer_return':
+        if (options.takebackReceipt !== true) {
+          // As `swap_exchange`: reached by any other route, the order would be `returned` with
+          // its pieces still counted delivered, its sale standing and nothing owed to the buyer.
+          throw new OrdersError(
+            'ORDER_TRANSITION_INVALID',
+            'A delivered order is taken back by a customer return, received at the return station.',
+          );
+        }
+        return;
+
+      case 'swap_exchange':
+        if (options.exchangeSwap !== true) {
+          // A guard rather than a comment (D-1056): reached by any other route, the original
+          // would be `exchange` with its old pieces still counted delivered, their sale standing
+          // and the exchange order's credit never funded.
+          throw new OrdersError(
+            'ORDER_TRANSITION_INVALID',
+            'An order becomes an exchange when its exchange parcel is delivered, never by hand.',
           );
         }
         return;
@@ -687,6 +844,13 @@ export class TransitionsService {
   ): Promise<void> {
     const occurredAt = options.occurredAt ?? new Date();
     const lines = await repo.orderLines(tx, context.orgId, order.id);
+    // D-1039: a review's charge paid is the delivery income; otherwise the order's own charge.
+    const charge = poisha(
+      BigInt(options.deliver?.deliveryChargePoisha ?? order.delivery_charge_poisha),
+    );
+    if (charge < 0n) {
+      throw new OrdersError('ORDER_TOTAL_INVALID', 'A delivery charge cannot be negative.');
+    }
     const reported = new Map(
       (options.deliver?.lines ?? []).map((line) => [line.skuId, line.deliveredQty]),
     );
@@ -707,7 +871,7 @@ export class TransitionsService {
       // adding them twice is how an order's revenue comes out short by exactly its
       // discount.
       orderDiscountPoisha: poisha(this.orderLevelDiscount(order, lines)),
-      deliveryChargePoisha: poisha(BigInt(order.delivery_charge_poisha)),
+      deliveryChargePoisha: charge,
     });
 
     const costPoisha = dispatchValue(
@@ -736,10 +900,10 @@ export class TransitionsService {
      */
     const { appliedPoisha: advanceAppliedPoisha } = applicableAdvance({
       netItemsPoisha: split.deliveredNetItemsPoisha,
-      deliveryChargePoisha: poisha(BigInt(order.delivery_charge_poisha)),
+      deliveryChargePoisha: charge,
       creditPoisha: poisha(BigInt(order.advance_paid_poisha)),
     });
-    const advanceApplied = BigInt(advanceAppliedPoisha);
+    const advanceApplied = BigInt(options.deliver?.advanceAppliedPoisha ?? advanceAppliedPoisha);
     const collected =
       options.deliver?.collectedPoisha === undefined
         ? // Nothing reported: assume the rider collected what the order says, which is
@@ -809,7 +973,7 @@ export class TransitionsService {
       customerAdvance: pick(accounts, 'customer_advance'),
       salesDiscounts: pick(accounts, 'sales_discounts'),
       netItemsPoisha: split.deliveredNetItemsPoisha,
-      deliveryChargePoisha: poisha(BigInt(order.delivery_charge_poisha)),
+      deliveryChargePoisha: charge,
       advanceAppliedPoisha: poisha(advanceApplied),
       collectedPoisha: poisha(collected),
       costPoisha,
@@ -836,6 +1000,229 @@ export class TransitionsService {
         deliveredQty: deliveredFor(line),
       });
     }
+  }
+
+  /**
+   * M58, D-1040: the delivery charge a returning buyer paid at the door. Dr Courier receivable /
+   * Cr Delivery charge income, and the order remembers it so the advance's keep cap (D-232) does
+   * not take the charge a second time.
+   */
+  async postPaidReturn(
+    tx: Tx,
+    context: ActiveContext,
+    order: repo.OrderRow,
+    options: MoveOptions,
+  ): Promise<string> {
+    const amount = BigInt(options.paidReturn?.amountPoisha ?? '0');
+    if (amount <= 0n) {
+      throw new OrdersError(
+        'ORDER_TOTAL_INVALID',
+        'A paid return names what the buyer paid for delivery.',
+      );
+    }
+    const courierId = await this.courierFor(tx, context, order, options);
+    const accounts = await this.accounts(tx, context.orgId, [
+      'courier_receivable',
+      'delivery_charge_income',
+    ]);
+    const journal = await this.ledger.post(
+      tx,
+      { orgId: context.orgId, userId: context.userId },
+      orderPaidReturnDraft({
+        orderId: order.id,
+        occurredAt: options.occurredAt ?? new Date(),
+        courierReceivable: pick(accounts, 'courier_receivable'),
+        courierId,
+        deliveryIncome: pick(accounts, 'delivery_charge_income'),
+        amountPoisha: poisha(amount),
+        branchId: order.branch_id,
+        memo: `Order ${order.order_no}: delivery charge paid on a return`,
+      }),
+    );
+    await repo.setReturnChargePaid(tx, context.orgId, order.id, amount);
+    return journal.journalId;
+  }
+
+  /**
+   * M58, D-1041: an outcome review in place of what the order was booked as.
+   *
+   * The order's live delivery bookings (the delivery on the courier's word, any D-1028 take-back,
+   * a paid return, an earlier review) are reversed, each by the ledger's own reversal pointing at
+   * it, and the review's booking is posted in their place (`orderReviewedDraft`): the kept pieces'
+   * delivery or the charge on a return, the pieces already back moved off transit, and, on a parcel
+   * already received, the pieces neither kept nor back claimed from the courier. The lines' kept
+   * counts, the charge paid on a return and the buyer's counters follow. Dated today: the
+   * correction is today's event (the reversals and the review share the date).
+   *
+   * Public for a correction that keeps the status, which has no transition to ride.
+   */
+  async correctDelivery(
+    tx: Tx,
+    context: ActiveContext,
+    order: repo.OrderRow,
+    review: ReviewCorrection,
+    toStatus: OrderStatus,
+    at: Date,
+  ): Promise<string | null> {
+    const actor = { orgId: context.orgId, userId: context.userId };
+    if (BigInt(order.advance_paid_poisha) > 0n) {
+      // The advance rows only ever grow what they applied (0088), so reversing a delivery that
+      // relieved Customer advance would leave them out of step. None exists on either brand; a
+      // follow-up gives it a path.
+      throw new OrdersError(
+        'ORDER_TRANSITION_INVALID',
+        'This order holds an advance, so its delivery cannot be corrected here yet. Ask accounts to correct it.',
+      );
+    }
+    const lines = await repo.orderLines(tx, context.orgId, order.id);
+    const keptOf = new Map(review.kept.map((line) => [line.skuId, line.keptQty]));
+    const costOf = (pieces: (line: repo.OrderLineRow) => number): bigint =>
+      lines.reduce(
+        (total, line) =>
+          total + BigInt(pieces(line)) * BigInt(line.dispatch_unit_cost_poisha ?? '0'),
+        0n,
+      );
+
+    // The buyer's counters as the order counted them, before anything moves.
+    const reached = new Set(
+      (await numbers.statusesReached(tx, context.orgId, order.id)) as OrderStatus[],
+    );
+    const before = orderStatsContribution({
+      reached:
+        review.previousOutcome !== null
+          ? reachedAfterReview({
+              reached,
+              toStatus: order.status as OrderStatus,
+              outcome: review.previousOutcome,
+            })
+          : reached,
+      deliveredNetPoisha: BigInt(deliveredNetItems(order, lines)),
+    });
+
+    // Reverse what the order's delivery was booked as.
+    const BOOKINGS = /^(delivered|partially_delivered|partial_returned|paid_return|reviewed_\d+)$/;
+    const live = (
+      await this.ledger.liveJournalsOf(tx, context.orgId, { type: 'order', id: order.id })
+    ).filter((journal) => BOOKINGS.test(journal.event));
+    let backCost = 0n;
+    let claimed = 0n;
+    for (const journal of live) {
+      // Inventory a reversed journal had restocked (a take-back, an earlier review's pieces back)
+      // has to be restocked again, off transit this time.
+      for (const line of await this.ledger.journalLines(tx, context.orgId, journal.id)) {
+        if (line.subtype === 'inventory') backCost += line.debitPoisha - line.creditPoisha;
+      }
+      await this.ledger.reverse(tx, actor, journal.id, review.reason, at);
+    }
+    // What the station's short receipt already claimed from the courier stays claimed.
+    const short = (
+      await this.ledger.liveJournalsOf(tx, context.orgId, { type: 'order', id: order.id })
+    ).find((journal) => journal.event === 'return_short');
+    if (short !== undefined) {
+      for (const line of await this.ledger.journalLines(tx, context.orgId, short.id)) {
+        if (line.subtype === 'other_receivable') claimed += line.debitPoisha - line.creditPoisha;
+      }
+    }
+    // A received parcel: whatever was neither kept nor back is with the courier for good.
+    const missingCost =
+      order.status === 'returned'
+        ? costOf((line) => line.qty - line.returned_qty - (keptOf.get(line.sku_id) ?? 0)) - claimed
+        : 0n;
+    if (missingCost < 0n || backCost < 0n) {
+      throw new OrdersError(
+        'ORDER_TRANSITION_INVALID',
+        'This order’s returns do not add up to a correction. Ask accounts to look at it.',
+      );
+    }
+
+    // The parcel's own courier, the party the reversed delivery and the adjustment name (N2).
+    const courierId = review.courierId ?? (await this.courierFor(tx, context, order, {}));
+    const accounts = await this.accounts(tx, context.orgId, [
+      'courier_receivable',
+      'sales_revenue',
+      'delivery_charge_income',
+      'cogs',
+      'goods_in_transit',
+      'inventory',
+      'other_receivable',
+      'customer_advance',
+      'sales_discounts',
+    ]);
+    const totals = review.totals;
+    const input = {
+      orderId: order.id,
+      occurredAt: at,
+      revision: review.revision,
+      courierReceivable: pick(accounts, 'courier_receivable'),
+      courierId,
+      salesRevenue: pick(accounts, 'sales_revenue'),
+      deliveryIncome: pick(accounts, 'delivery_charge_income'),
+      cogs: pick(accounts, 'cogs'),
+      goodsInTransit: pick(accounts, 'goods_in_transit'),
+      inventory: pick(accounts, 'inventory'),
+      otherReceivable: pick(accounts, 'other_receivable'),
+      customerAdvance: pick(accounts, 'customer_advance'),
+      salesDiscounts: pick(accounts, 'sales_discounts'),
+      delivery:
+        review.booking === 'delivery'
+          ? {
+              netItemsPoisha: totals.bookedNetPoisha,
+              deliveryChargePoisha: totals.deliveryPaidPoisha,
+              advanceAppliedPoisha: totals.advanceAppliedPoisha,
+              collectedPoisha: totals.totalPaidPoisha,
+              costPoisha: poisha(costOf((line) => keptOf.get(line.sku_id) ?? 0)),
+              differenceReason: review.differenceReason,
+            }
+          : null,
+      paidReturnPoisha: review.booking === 'paid_return' ? totals.deliveryPaidPoisha : poisha(0n),
+      backCostPoisha: poisha(backCost),
+      missingCostPoisha: poisha(missingCost),
+      branchId: order.branch_id,
+      memo: `Order ${order.order_no}: outcome review`,
+    };
+    let journalId: string | null = null;
+    if (!reviewedPostsNothing(input)) {
+      journalId = (await this.ledger.post(tx, actor, orderReviewedDraft(input))).journalId;
+    }
+
+    for (const line of lines) {
+      await repo.setLineFulfilment(tx, {
+        orgId: context.orgId,
+        orderId: order.id,
+        skuId: line.sku_id,
+        deliveredQty: keptOf.get(line.sku_id) ?? 0,
+      });
+    }
+    await repo.setReturnChargePaid(
+      tx,
+      context.orgId,
+      order.id,
+      review.booking === 'paid_return' ? BigInt(totals.deliveryPaidPoisha) : 0n,
+    );
+
+    // The buyer's counters move from what the courier's word counted to the truth.
+    const keptLines = lines.map((line) => ({
+      ...line,
+      delivered_qty: keptOf.get(line.sku_id) ?? 0,
+    }));
+    const after = orderStatsContribution({
+      reached: reachedAfterReview({
+        reached,
+        toStatus,
+        outcome: review.outcome,
+      }),
+      deliveredNetPoisha: BigInt(deliveredNetItems(order, keptLines)),
+    });
+    const change = statsChange(before, after);
+    if (
+      change.delivered !== 0 ||
+      change.returned !== 0 ||
+      change.cancelled !== 0 ||
+      change.ltvPoisha !== 0n
+    ) {
+      await this.customers.applyStats(tx, context.orgId, order.customer_id, change);
+    }
+    return journalId;
   }
 
   private async receiveReturn(
@@ -1072,12 +1459,18 @@ export class TransitionsService {
     if (revenue === 0n && amounts.advanceReleasedPoisha === 0n && input.costPoisha === 0n) {
       return null;
     }
+    // The buyer credit of it goes back on their balance, the cash to Other payables (W4).
+    const released = splitReleasedAdvance({
+      releasedPoisha: amounts.advanceReleasedPoisha,
+      creditSpentPoisha: poisha(BigInt(order.buyer_credit_spent_poisha)),
+    });
     const accounts = await this.accounts(tx, context.orgId, [
       'sales_revenue',
       'sales_discounts',
       'inventory',
       'cogs',
-      ...(amounts.advanceReleasedPoisha > 0n ? (['other_payable'] as const) : []),
+      ...(released.cashPoisha > 0n ? (['other_payable'] as const) : []),
+      ...(released.creditPoisha > 0n ? (['customer_advance'] as const) : []),
     ]);
     const journal = await this.ledger.post(
       tx,
@@ -1089,16 +1482,27 @@ export class TransitionsService {
         salesDiscounts: pick(accounts, 'sales_discounts'),
         inventory: pick(accounts, 'inventory'),
         cogs: pick(accounts, 'cogs'),
-        otherPayable:
-          amounts.advanceReleasedPoisha > 0n ? pick(accounts, 'other_payable') : undefined,
+        otherPayable: released.cashPoisha > 0n ? pick(accounts, 'other_payable') : undefined,
+        customerAdvance:
+          released.creditPoisha > 0n ? pick(accounts, 'customer_advance') : undefined,
         netBeforePoisha: amounts.netBeforePoisha,
         netAfterPoisha: amounts.netAfterPoisha,
         advanceReleasedPoisha: amounts.advanceReleasedPoisha,
+        creditReleasedPoisha: released.creditPoisha,
         costPoisha: poisha(input.costPoisha),
         branchId: order.branch_id,
         memo: `Order ${order.order_no}: pieces of a partial delivery came back`,
       }),
     );
+    if (journal.created) {
+      await this.credit.releaseOnPartialReturn(
+        tx,
+        context.orgId,
+        order,
+        released.creditPoisha,
+        context.userId,
+      );
+    }
     return journal.journalId;
   }
 
@@ -1202,8 +1606,8 @@ export class TransitionsService {
     return batches;
   }
 
-  /** The brand's damaged shelf, or a refusal naming what is missing (§7). */
-  private async damagedLocation(tx: Tx, context: ActiveContext): Promise<string> {
+  /** The brand's damaged shelf, or a refusal naming what is missing (§7). M59's receipt uses it. */
+  async damagedLocation(tx: Tx, context: ActiveContext): Promise<string> {
     const damaged = await repo.damagedLocation(tx, context.orgId);
     if (damaged === undefined) {
       throw new OrdersError(

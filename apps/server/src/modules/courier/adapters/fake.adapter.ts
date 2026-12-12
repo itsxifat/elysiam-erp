@@ -77,6 +77,52 @@ export class FakeCourierAdapter implements CourierAdapter {
     this.loseNextAnswers = 0;
     this.hangNextAnswers = 0;
     this.notIdempotent = false;
+    this.returnRequests.length = 0;
+    this.refuseReturnRequests = false;
+    this.loseNextReturnAnswers = 0;
+  }
+
+  /** Test-only (M59): the pickups asked of the fake courier, oldest first. */
+  readonly returnRequests: { readonly consignmentNo: string; readonly reason: string | null }[] =
+    [];
+
+  /** Test-only (M59): refuse pickups, as Steadfast probably does for a delivered parcel. */
+  refuseReturnRequests = false;
+
+  /**
+   * Test-only (M59): the next `n` pickups reach the courier and are created, then the answer is
+   * lost on the way back, as a timeout would lose it.
+   */
+  loseNextReturnAnswers = 0;
+
+  /**
+   * M59 (D-1058): a pickup of a customer return. Accepted for a parcel it carried, with an id of
+   * its own; refused when told to, or for a parcel it never had.
+   */
+  async requestReturn(
+    _context: AdapterContext,
+    input: { readonly ref: ParcelRef; readonly reason: string | null },
+  ): Promise<
+    | { readonly accepted: true; readonly requestRef: string | null }
+    | { readonly accepted: false; readonly message: string }
+  > {
+    if (this.refuseReturnRequests || !this.parcels.has(input.ref.consignmentNo)) {
+      return Promise.resolve({
+        accepted: false,
+        message: 'The fake courier refused the pickup request. Book it in its panel.',
+      });
+    }
+    this.returnRequests.push({ consignmentNo: input.ref.consignmentNo, reason: input.reason });
+    if (this.loseNextReturnAnswers > 0) {
+      this.loseNextReturnAnswers -= 1;
+      return Promise.reject(
+        new CourierError('COURIER_UNAVAILABLE', 'The courier did not answer.', true),
+      );
+    }
+    return Promise.resolve({
+      accepted: true,
+      requestRef: `RR-${String(this.returnRequests.length)}`,
+    });
   }
 
   /** Test-only: make the next `n` status questions fail as a courier outage would (D-903). */

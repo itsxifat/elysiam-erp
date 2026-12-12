@@ -6,13 +6,17 @@ import type { BookingService } from './booking.service.js';
 import {
   bookParcelPayload,
   cancelParcelPayload,
+  returnRequestPayload,
   COURIER_QUEUES,
   fetchAccountSettlementsPayload,
   pollOrgPayload,
   processWebhookPayload,
   recordHandoverPayload,
   repollPayload,
+  reviewOfferDispatchPayload,
+  reviewOfferExpirePayload,
 } from './courier.queues.js';
+import type { ReviewOffersService } from './review-offers.service.js';
 import type { SettlementsService } from './settlements.service.js';
 import type { StuckParcelsService } from './stuck.service.js';
 import type { CourierSyncService } from './sync.service.js';
@@ -54,10 +58,42 @@ export interface CourierWorkerDependencies {
   readonly settlements?: SettlementsService;
   /** D-903: the not-received sweep. Optional so a test's worker need not run it. */
   readonly stuck?: StuckParcelsService;
+  /** M58: courier outcome review offers. */
+  readonly reviewOffers?: ReviewOffersService;
 }
 
 export async function registerCourierJobs(deps: CourierWorkerDependencies): Promise<void> {
-  const { jobs, booking, sync, report, logger, settlements, stuck } = deps;
+  const { jobs, booking, sync, report, logger, settlements, stuck, reviewOffers } = deps;
+
+  // M58 (D-1043): outcome reviews offered like new orders.
+  if (reviewOffers !== undefined) {
+    await jobs.work(
+      COURIER_QUEUES.reviewOfferDispatch,
+      async (job) => {
+        const payload = reviewOfferDispatchPayload.parse(job.payload);
+        if (job.orgId === null) throw new Error('courier.review_offer_dispatch is tenant-scoped');
+        await reviewOffers.dispatch(job.orgId, payload.reviewId);
+      },
+      report,
+    );
+    await jobs.work(
+      COURIER_QUEUES.reviewOfferExpire,
+      async (job) => {
+        const payload = reviewOfferExpirePayload.parse(job.payload);
+        if (job.orgId === null) throw new Error('courier.review_offer_expire is tenant-scoped');
+        await reviewOffers.expire(job.orgId, payload.offerId);
+      },
+      report,
+    );
+    await jobs.work(
+      COURIER_QUEUES.reviewOfferSweep,
+      async () => {
+        const outcome = await reviewOffers.sweep();
+        if (outcome.expired > 0 || outcome.offered > 0) logger.info(outcome, 'review offers swept');
+      },
+      report,
+    );
+  }
 
   // D-903: a ship's handover, when the parcel's row was locked as the order shipped.
   await jobs.work(
@@ -143,6 +179,26 @@ export async function registerCourierJobs(deps: CourierWorkerDependencies): Prom
       await booking.runCancel({ orgId: job.orgId, payload });
     },
     report,
+  );
+
+  // M59 (D-1058): a customer return's pickup request; spent, the take-back says it failed.
+  await jobs.work(
+    COURIER_QUEUES.returnRequest,
+    async (job) => {
+      const payload = returnRequestPayload.parse(job.payload);
+      if (job.orgId === null) throw new Error('courier.return_request is tenant-scoped');
+      await booking.runReturnRequest({ orgId: job.orgId, payload });
+    },
+    async (failure) => {
+      const takebackId =
+        failure.ref !== null && z.string().uuid().safeParse(failure.ref).success
+          ? failure.ref
+          : null;
+      if (failure.orgId !== null && takebackId !== null) {
+        await booking.reportReturnRequestFailed({ orgId: failure.orgId, takebackId });
+      }
+      await report({ ...failure, code: 'COURIER_UNAVAILABLE' });
+    },
   );
 
   await jobs.work(

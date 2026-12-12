@@ -31,6 +31,8 @@ export const USAGE_REASONS = [
   'stock_documents',
   // Orders, the till, supply, couriers.
   'order_lines',
+  // M59: a piece a buyer is sending back, or swapping, after delivery.
+  'takeback_lines',
   'orders',
   'pos_lines',
   'pos_registers',

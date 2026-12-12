@@ -12,7 +12,16 @@ import {
 } from '@elysium/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
-import { ArrowLeft, ClipboardList, FileText, PackageOpen, Pencil, Tag } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ClipboardList,
+  FileText,
+  PackageOpen,
+  Pencil,
+  Tag,
+  Undo2,
+} from 'lucide-react';
 import { lazy, Suspense, useMemo } from 'react';
 
 import { ApiError } from '../../api.js';
@@ -21,6 +30,7 @@ import { useLocale, useT } from '../../i18n/locale.js';
 import { useStaffNames } from '../../staff-names.js';
 import '../../i18n/workflow.js';
 import '../../i18n/order-edit.js';
+import '../../i18n/takebacks.js';
 import {
   documentUrl,
   getOrder,
@@ -33,6 +43,7 @@ import { AdvancesPanel } from './advances-panel.js';
 import { DeliveryRecordPanel } from '../courier/delivery-record.js';
 import { CallsPanel } from './calls-panel.js';
 import { OrderPeople } from '../people/order-people.js';
+import { OrderReviewHistory } from './review-queue.js';
 import { OwnerGuardProvider, OwnershipBanner } from './owner-guard.js';
 import { OrderActions } from './order-actions.js';
 import { ParcelPanel } from './parcel-panel.js';
@@ -43,10 +54,18 @@ import { useOrdersT, type OrdersMessageKey } from './messages.js';
 import { OrderStatusBadge } from './parts.js';
 import { DEFAULT_ORDER_SEARCH } from './search.js';
 import { ordersPath } from './paths.js';
+import { useMayWorkTakebacks } from './takeback-roles.js';
 import { ProductImage } from '../../ui/product-image.js';
 
 const TrackingPanel = lazy(() =>
   import('./tracking-panel.js').then((module) => ({ default: module.TrackingPanel })),
+);
+// M59: returns after delivery and the buyer's credit, in a chunk of their own.
+const TakebacksPanel = lazy(() =>
+  import('./takebacks-panel.js').then((module) => ({ default: module.TakebacksPanel })),
+);
+const OrderCreditPanel = lazy(() =>
+  import('./takebacks-panel.js').then((module) => ({ default: module.OrderCreditPanel })),
 );
 
 /**
@@ -182,6 +201,7 @@ function Loaded({ order }: { readonly order: OrderDetail }) {
   const zone = areas.data?.zones.find((entry) => entry.id === order.deliveryZoneId);
 
   const mayUpdate = ability.can('update', 'Order');
+  const mayWorkTakebacks = useMayWorkTakebacks();
   const source = order.source ?? {};
   const sourceEntries = Object.entries(source).filter(([, value]) => typeof value === 'string');
 
@@ -194,6 +214,10 @@ function Loaded({ order }: { readonly order: OrderDetail }) {
             <h1 className="flex items-center gap-3 text-lg font-semibold tracking-tight">
               <span className="tabular-nums">{order.orderNo}</span>
               <OrderStatusBadge status={order.status} />
+              {/* M59 (D-1056): an order raised to exchange a delivered order's pieces. */}
+              {order.exchangeOf == null ? null : (
+                <StatusBadge tone="info">{tw('tb.detail.exchange')}</StatusBadge>
+              )}
               {order.hubStage == null ? null : (
                 <span data-testid="hub-stage">
                   <StatusBadge tone="info">
@@ -226,6 +250,31 @@ function Loaded({ order }: { readonly order: OrderDetail }) {
               >
                 <PackageOpen aria-hidden="true" />
                 {tw('oe.detail.return')}
+              </Link>
+            ) : null}
+            {/* M59 (D-1054): the buyer called to give back pieces they received. */}
+            {mayUpdate &&
+            mayWorkTakebacks &&
+            ['delivered', 'partially_delivered'].includes(order.status) ? (
+              <Link
+                to={ordersPath(`/orders/${order.id}/customer-return`)}
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
+              >
+                <Undo2 aria-hidden="true" />
+                {tw('tb.detail.customerReturn')}
+              </Link>
+            ) : null}
+            {/* M59 (D-1056): the buyer called to swap pieces; booked as a courier exchange. */}
+            {mayUpdate &&
+            mayWorkTakebacks &&
+            ability.can('create', 'Order') &&
+            ['delivered', 'partially_delivered'].includes(order.status) ? (
+              <Link
+                to={ordersPath(`/orders/${order.id}/exchange`)}
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
+              >
+                <ArrowLeftRight aria-hidden="true" />
+                {tw('tb.detail.exchange')}
               </Link>
             ) : null}
             <OrderActions
@@ -264,6 +313,30 @@ function Loaded({ order }: { readonly order: OrderDetail }) {
         </header>
 
         <OwnershipBanner order={order} nameOf={nameOf} />
+        <OrderReviewHistory orderId={order.id} />
+
+        {order.exchangeOf == null && (order.exchangedBy ?? []).length === 0 ? null : (
+          <p className="flex flex-wrap gap-3 text-sm" data-testid="exchange-links">
+            {order.exchangeOf == null ? null : (
+              <Link
+                to={ordersPath(`/orders/${order.exchangeOf.id}`)}
+                className="rounded-sm text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                {tw('tb.detail.exchangeOf').replace('{no}', order.exchangeOf.orderNo)}
+              </Link>
+            )}
+            {(order.exchangedBy ?? []).map((exchange) => (
+              <Link
+                key={exchange.id}
+                to={ordersPath(`/orders/${exchange.id}`)}
+                className="inline-flex items-center gap-1.5 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                {tw('tb.detail.exchangedBy').replace('{no}', exchange.orderNo)}
+                <OrderStatusBadge status={exchange.status} />
+              </Link>
+            ))}
+          </p>
+        )}
 
         {order.replaces == null && order.replacedBy == null ? null : (
           <p className="flex flex-wrap gap-3 text-sm">
@@ -425,6 +498,10 @@ function Loaded({ order }: { readonly order: OrderDetail }) {
             <ParcelPanel order={order} mayUpdate={mayUpdate} />
 
             <AdvancesPanel order={order} />
+            <Suspense fallback={null}>
+              <OrderCreditPanel order={order} />
+              <TakebacksPanel order={order} />
+            </Suspense>
 
             <WebsitePanel orderId={order.id} channel={order.channel} />
 

@@ -25,6 +25,7 @@ import {
   type InjectedResponse,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { makeLocation, seedProductWithSkus, warehouseId } from '../inventory/inventory.testing.js';
 import { OFFER_QUEUE_DEFINITIONS } from './offers.queues.js';
 import { OffersService } from './offers.service.js';
@@ -433,10 +434,12 @@ describe('check 2: a non-owner must acknowledge the owner, at every desk step', 
       [
         `/v1/orders/${delivered}/exchange`,
         {
-          reason: 'Wrong size',
-          returnReason: 'customer_refused',
-          returnLines: [{ skuId, qty: 1 }],
+          // M59: the owner's guard refuses before the pieces are looked at.
+          returnLines: [{ orderLineId: '00000000-0000-4000-8000-000000000001', qty: 1 }],
+          returnReason: 'size_issue',
+          note: 'Wrong size',
           lines: [{ skuId, qty: 1 }],
+          refundChoice: 'credit',
         },
       ],
     ];
@@ -474,7 +477,9 @@ describe('check 2: a non-owner must acknowledge the owner, at every desk step', 
     });
     expect(body<{ confirmed: number }>(confirmed).confirmed).toBe(1);
 
-    // The hub packs Rahim's confirmed order without acknowledging anybody (D-710).
+    // The hub packs Rahim's confirmed order without acknowledging anybody (D-710), once its
+    // label is printed (D-928).
+    await printLabelsForTest({ orgId: ORG_A, orderId: order.id, userId: warehouse.userId });
     const packed = await warehouse.client.request('POST', `/v1/orders/${order.id}/pack`);
     expect(packed.statusCode, packed.body).toBe(201);
   }, 120_000);
@@ -960,6 +965,8 @@ describe('check 5: the hub and the desk', () => {
     );
     expect((await detail(atHub.id, rahim)).hubStage).toBe('packing');
 
+    // "Mark printed" moves the hub's stage; the Pack still waits for the printed label (D-928).
+    await printLabelsForTest({ orgId: ORG_A, orderId: atHub.id, userId: warehouse.userId });
     expect((await warehouse.client.request('POST', `/v1/orders/${atHub.id}/pack`)).statusCode).toBe(
       201,
     );

@@ -41,15 +41,25 @@ function brandMigrationsFolder(): string {
 
 /**
  * What this build expects a brand to hold: the migrations `@elysium/db` ships with, counted
- * from its journal, and the hash of the last one, computed the way drizzle records it.
+ * from its journal, and the hash of the latest one, computed the way drizzle records it.
+ *
+ * The latest is the entry with the greatest `when`, which drizzle stores as the row's
+ * `created_at` and `readVersion` orders by. It need not be the journal's last entry: a hotfix's
+ * migration merged in after later ones keeps its earlier `when`, so that a brand which already
+ * ran it does not run it again (D-1052: `0185_hero_tablet_image` sits after M58's 0180 to 0184
+ * with the `when` it was deployed with).
  */
 export function expectedBrandSchema(): SchemaVersion {
   if (expected !== undefined) return expected;
   const folder = brandMigrationsFolder();
   const journal = JSON.parse(readFileSync(path.join(folder, 'meta/_journal.json'), 'utf8')) as {
-    entries: { tag: string }[];
+    entries: { tag: string; when: number }[];
   };
-  const last = journal.entries.at(-1);
+  // Ties go to the later entry, as `readVersion`'s `id desc` does.
+  const last = journal.entries.reduce<{ tag: string; when: number } | undefined>(
+    (latest, entry) => (latest === undefined || entry.when >= latest.when ? entry : latest),
+    undefined,
+  );
   const lastHash =
     last === undefined
       ? null

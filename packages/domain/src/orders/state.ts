@@ -70,7 +70,35 @@ export const ORDER_TRIGGERS = [
   'start_return',
   'receive_return',
   'exchange',
+  /**
+   * M58 (D-1040): a review found the buyer gave every piece back and paid the delivery charge.
+   * The parcel comes home as any return does, and the charge the rider collected is booked.
+   */
+  'start_paid_return',
+  /**
+   * M58 (D-1041): an outcome review corrects an order already booked, on a courier's word or by
+   * an earlier review. One trigger per destination; a correction that keeps the status needs none.
+   */
+  'review_deliver',
+  'review_deliver_partially',
+  'review_return',
+  /**
+   * M59 (D-1054): an agent's customer return brought every delivered piece back. Applied by the
+   * take-back's receipt at the return station, never by an order route.
+   */
+  'customer_return',
 ] as const;
+
+/** M58: the triggers only an outcome review applies; no order route and no order page offers them. */
+export const REVIEW_ONLY_TRIGGERS: readonly OrderTrigger[] = [
+  'start_paid_return',
+  'review_deliver',
+  'review_deliver_partially',
+  'review_return',
+];
+
+/** M59: the triggers only a take-back's receipt applies; no order route and no order page offers them. */
+export const TAKEBACK_ONLY_TRIGGERS: readonly OrderTrigger[] = ['customer_return'];
 
 export type OrderTrigger = (typeof ORDER_TRIGGERS)[number];
 
@@ -98,8 +126,14 @@ export const ORDER_EFFECTS = [
   /** Units back on a shelf at their dispatch cost, and Dr Inventory / Cr Goods in transit. */
   'receive_return_stock',
   'post_return',
-  /** The replacement order, with `exchange_of_order_id` set. */
-  'create_exchange_order',
+  /**
+   * M59 (D-1056): the exchange parcel was delivered and its rider has the old pieces. The swap
+   * already reversed their sale into the buyer's credit, moved them from COGS to Goods in transit,
+   * moved the lines' counts and the buyer's figures; the move changes the status and records the
+   * reason (D-234). Any other caller is refused: the original would be `exchange` with nothing
+   * booked.
+   */
+  'swap_exchange',
   /** §9: only if the org's booking setting is `on_confirm` / `on_pack`. */
   'enqueue_courier_booking',
   /** §9: only if the parcel was already booked. */
@@ -135,6 +169,22 @@ export const ORDER_EFFECTS = [
   'settle_advances',
   /** M17, D-234: the return reason, on every return and every exchange. */
   'record_return_reason',
+  /** M58, D-1040: Dr Courier receivable / Cr Delivery charge income for the charge a returning buyer paid. */
+  'post_paid_return',
+  /**
+   * M58, D-1041: the order's delivery bookings are reversed and the review's booking posted in
+   * their place, its lines' delivered counts set to what was kept, the buyer's counters moved
+   * from the old figures to the new and the courier's figure adjusted. One effect, because the
+   * steps only balance together.
+   */
+  'correct_delivery',
+  /**
+   * M59 (D-1054): the take-back's receipt already put the pieces back, posted the journal, moved
+   * the lines' counts and the buyer's figures and recorded the reason, as it does for a receipt
+   * that leaves some pieces kept. The move only changes the status; a caller that is not that
+   * receipt is refused, as `swap_exchange` refuses one that is not the exchange's swap.
+   */
+  'receive_customer_return',
 ] as const;
 
 export type OrderEffect = (typeof ORDER_EFFECTS)[number];
@@ -158,7 +208,7 @@ export interface OrderTransition {
 /**
  * §9's transition table, transcribed row for row.
  *
- * Fifteen entries. Every pair not listed here is refused, and the test asserts every
+ * Twenty-three entries (M58 added seven, M59 one). Every pair not listed here is refused, and the test asserts every
  * one of the 11 × 11 pairs is either present with its trigger or absent — which is
  * acceptance check 1, and the reason the table is data rather than a `switch`.
  */
@@ -293,8 +343,70 @@ export const TRANSITIONS: readonly OrderTransition[] = [
     from: 'delivered',
     to: 'exchange',
     trigger: 'exchange',
-    effects: ['create_exchange_order', 'record_return_reason'],
+    effects: ['swap_exchange', 'record_return_reason'],
     requiresReason: true,
+  },
+  // M58, D-1040: a returning buyer paid the delivery charge. The order is coming back as on
+  // `start_return`; the charge the rider collected is the only money in it.
+  {
+    from: 'shipped',
+    to: 'return_in_transit',
+    trigger: 'start_paid_return',
+    effects: ['post_paid_return'],
+    requiresReason: false,
+  },
+  // M58, D-1041: an outcome review correcting a booked order. Each destination from the two
+  // statuses a booked review can leave an order in; staying where it is needs no row.
+  {
+    from: 'partially_delivered',
+    to: 'delivered',
+    trigger: 'review_deliver',
+    effects: ['correct_delivery'],
+    requiresReason: true,
+  },
+  {
+    from: 'return_in_transit',
+    to: 'delivered',
+    trigger: 'review_deliver',
+    effects: ['correct_delivery'],
+    requiresReason: true,
+  },
+  {
+    from: 'delivered',
+    to: 'partially_delivered',
+    trigger: 'review_deliver_partially',
+    effects: ['correct_delivery'],
+    requiresReason: true,
+  },
+  {
+    from: 'return_in_transit',
+    to: 'partially_delivered',
+    trigger: 'review_deliver_partially',
+    effects: ['correct_delivery'],
+    requiresReason: true,
+  },
+  {
+    from: 'delivered',
+    to: 'return_in_transit',
+    trigger: 'review_return',
+    effects: ['correct_delivery'],
+    requiresReason: true,
+  },
+  {
+    from: 'partially_delivered',
+    to: 'return_in_transit',
+    trigger: 'review_return',
+    effects: ['correct_delivery'],
+    requiresReason: true,
+  },
+  // M59, D-1054: the buyer gave every delivered piece back, received at the return station. The
+  // take-back carries its reason code and note, and its receipt records them.
+  {
+    from: 'delivered',
+    to: 'returned',
+    trigger: 'customer_return',
+    effects: ['receive_customer_return'],
+    requiresReason: false,
   },
 ];
 
@@ -501,6 +613,16 @@ function describeTrigger(trigger: OrderTrigger): string {
       return 'received as a return';
     case 'exchange':
       return 'exchanged';
+    case 'start_paid_return':
+      return 'sent back with the delivery charge paid';
+    case 'review_deliver':
+      return 'corrected to delivered';
+    case 'review_deliver_partially':
+      return 'corrected to partly delivered';
+    case 'review_return':
+      return 'corrected to coming back';
+    case 'customer_return':
+      return 'taken back from the buyer';
   }
 }
 

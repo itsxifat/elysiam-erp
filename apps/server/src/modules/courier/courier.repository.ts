@@ -310,7 +310,7 @@ export async function consignmentByOrder(
   const rows = await tx.execute<ConsignmentRow>(sql`
     select ${CONSIGNMENT_COLUMNS} from courier.consignments
     where org_id = ${orgId} and order_id = ${orderId}
-    order by created_at desc
+    order by created_at desc, id desc
     limit 1
   `);
   return rows[0];
@@ -419,12 +419,18 @@ export async function linkFailedConsignment(
     rawStatus: string;
     status: string;
     at: Date;
+    /**
+     * M59 (D-1053): an exchange booked by hand carries the COD the person typed into the
+     * courier's panel from the order as it is now, so the row takes the order's COD.
+     */
+    codAmountPoisha?: bigint;
   },
 ): Promise<boolean> {
   const rows = await tx.execute<{ id: string }>(sql`
     update courier.consignments set
       booking_state = 'booked',
       consignment_no = ${input.consignmentNo},
+      cod_amount_poisha = coalesce(${input.codAmountPoisha?.toString() ?? null}::bigint, cod_amount_poisha),
       raw_status = ${input.rawStatus},
       status = ${input.status}::courier.parcel_status,
       booked_at = ${input.at.toISOString()}::timestamptz,
@@ -439,7 +445,10 @@ export async function linkFailedConsignment(
   return rows.length > 0;
 }
 
-/** The COD each consignment of this order on this account sent its courier (D-1026's link). */
+/**
+ * The COD each consignment of this order on this account sent its courier (D-1026's link). An
+ * exchange's booking left to be done by hand (M59, D-1053) sent the courier nothing.
+ */
 export async function orderConsignmentCods(
   tx: Tx,
   orgId: string,
@@ -449,6 +458,7 @@ export async function orderConsignmentCods(
   const rows = await tx.execute<{ cod_amount_poisha: string }>(sql`
     select cod_amount_poisha::text as cod_amount_poisha from courier.consignments
     where org_id = ${orgId} and order_id = ${orderId} and courier_account_id = ${courierAccountId}
+      and not (booking_state = 'failed' and booking_failure_code is not distinct from 'EXCHANGE_BY_HAND')
   `);
   return rows.map((row) => row.cod_amount_poisha);
 }
@@ -989,6 +999,38 @@ export interface SettlementCandidateRow extends Record<string, unknown> {
   readonly settled: boolean;
 }
 
+/** Lock only the statement's parcels, in a stable order, before reading their receivables.
+ * The next query gets a fresh snapshot if a review committed while we waited. */
+export async function lockStatementParcels(
+  tx: Tx,
+  orgId: string,
+  courierId: string,
+  lines: readonly { consignmentNo: string; reference: string | null }[],
+): Promise<void> {
+  const numbers = lines.map((line) => line.consignmentNo.trim().toLowerCase()).filter(Boolean);
+  const references = lines.map((line) => line.reference?.trim().toLowerCase()).filter(Boolean);
+  await tx.execute(sql`
+    select id from courier.consignments where org_id = ${orgId} and courier_id = ${courierId}
+    and (lower(trim(consignment_no)) in (select jsonb_array_elements_text(${JSON.stringify(numbers)}::jsonb))
+      or lower(trim(reference)) in (select jsonb_array_elements_text(${JSON.stringify(references)}::jsonb)))
+    order by id for update
+  `);
+}
+
+export async function hasMatchedStatement(
+  tx: Tx,
+  orgId: string,
+  consignmentId: string,
+): Promise<boolean> {
+  const rows = await tx.execute(sql`
+    select 1 from courier.settlement_lines l join courier.settlements s
+      on s.org_id = l.org_id and s.id = l.settlement_id
+    where l.org_id = ${orgId} and l.consignment_id = ${consignmentId}
+      and l.match = 'matched' and s.status <> 'rejected' limit 1
+  `);
+  return rows.length > 0;
+}
+
 export async function settlementCandidates(
   tx: Tx,
   orgId: string,
@@ -999,7 +1041,11 @@ export async function settlementCandidates(
            c.order_id,
            c.reference as order_no,
            coalesce(c.consignment_no, '') as consignment_no,
-           coalesce(c.collected_poisha, 0)::text as receivable_poisha,
+           -- M58 (D-1041): the delivery's figure plus what reviews adjusted it by, a paid return's
+           -- charge included.
+           (coalesce(c.collected_poisha, 0) + coalesce((
+             select sum(a.amount_poisha) from courier.collection_adjustments a
+             where a.org_id = c.org_id and a.consignment_id = c.id), 0))::text as receivable_poisha,
            (c.settlement_id is not null) as settled
     from courier.consignments c
     where c.org_id = ${orgId}
@@ -1008,7 +1054,10 @@ export async function settlementCandidates(
       -- receivable exists once the journal does, and a candidate keyed on tracking alone drops
       -- a posted delivery out of matching the day the tracking lags (M15 ledger audit M1).
       and (c.status in ('delivered', 'partial_delivered', 'returned_to_merchant')
-           or c.delivered_at is not null or c.returned_at is not null)
+           or c.delivered_at is not null or c.returned_at is not null
+           -- M58: a paid return on a parcel the courier called cancelled is owed too.
+           or exists (select 1 from courier.collection_adjustments a
+                      where a.org_id = c.org_id and a.consignment_id = c.id))
     order by c.delivered_at nulls last, c.returned_at nulls last
   `);
   return [...rows];
@@ -1368,8 +1417,9 @@ export async function reconciliation(
            c.reference as order_no,
            c.consignment_no,
            c.status::text as status,
-           (c.delivered_at at time zone 'Asia/Dhaka')::date::text as delivered_on,
-           coalesce(c.collected_poisha, 0)::text as collected_poisha,
+           coalesce((c.delivered_at at time zone 'Asia/Dhaka')::date, adj.first_day)::text as delivered_on,
+           -- M58: what the courier owes now, reviews' adjustments included.
+           (coalesce(c.collected_poisha, 0) + coalesce(adj.amount, 0))::text as collected_poisha,
            (c.settlement_id is not null) as settled,
            c.settlement_id,
            s.posting_business_date::text as settled_on,
@@ -1377,16 +1427,32 @@ export async function reconciliation(
              as settled_charges_poisha,
            coalesce(l.net_poisha, 0)::text as settled_net_poisha
     from courier.consignments c
+    left join lateral (
+      select sum(amount_poisha) as amount, min(effective_day) as first_day
+      from (
+        select a.amount_poisha, coalesce(a.effective_on,
+          ((case when r.status_before = 'shipped' then r.courier_reported_at else a.created_at end) at time zone 'Asia/Dhaka')::date
+        ) as effective_day
+        from courier.collection_adjustments a
+        left join courier.outcome_reviews r on r.org_id = a.org_id and r.id = a.review_id
+        where a.org_id = c.org_id and a.consignment_id = c.id
+      ) changes where effective_day <= ${options.asOf}::date
+    ) adj on true
     left join courier.settlements s on s.org_id = c.org_id and s.id = c.settlement_id
     left join courier.settlement_lines l
            on l.org_id = c.org_id and l.settlement_id = c.settlement_id
           and l.consignment_id = c.id and l.match = 'matched'
     where c.org_id = ${orgId}
-      and c.status in ('delivered', 'partial_delivered', 'returned_to_merchant')
+      and (c.delivered_at is not null
+        or c.status in ('delivered', 'partial_delivered', 'returned_to_merchant')
+        or adj.amount is not null)
       -- On or before asOf, in Asia/Dhaka. See the note above the function.
-      and coalesce(
-            (c.delivered_at at time zone 'Asia/Dhaka')::date,
-            (c.returned_at at time zone 'Asia/Dhaka')::date
+      and least(
+            coalesce(
+              (c.delivered_at at time zone 'Asia/Dhaka')::date,
+              (c.returned_at at time zone 'Asia/Dhaka')::date
+            ),
+            adj.first_day
           ) <= ${options.asOf}::date
       and (${options.courierId ?? null}::uuid is null or c.courier_id = ${options.courierId ?? null}::uuid)
       and ${options.branchWhere}
@@ -1731,7 +1797,12 @@ export async function stuckCandidates(
         -- gave no figure for, or one that reached an order not at shipped. Terminal to the
         -- courier, so no other clause would ever list it (M15 ledger audit M2).
         or (c.booking_state = 'booked' and c.status in ('delivered', 'partial_delivered')
-            and c.delivered_at is null)
+            and c.delivered_at is null
+            -- M58: an outcome review is waiting on it, or recorded that nothing was delivered.
+            and not exists (
+              select 1 from courier.outcome_reviews ov
+              where ov.org_id = c.org_id and ov.order_id = c.order_id and ov.status <> 'withdrawn'
+            ))
         -- The courier says it returned the parcel and the warehouse has not received it within
         -- the threshold: goods, and their cost, still in transit on our books.
         or (c.booking_state = 'booked' and c.status = 'returned_to_merchant'
@@ -1862,6 +1933,8 @@ export interface ParcelListRow extends Record<string, unknown> {
   readonly has_return_receipt: boolean;
   /** The adapter's own sentence (never the courier's body, invariant 10), for a failed booking. */
   readonly booking_failure_message: string | null;
+  /** M59 (D-1053): `EXCHANGE_BY_HAND` marks an exchange waiting to be booked in the panel. */
+  readonly booking_failure_code: string | null;
 }
 
 export async function listParcels(
@@ -1896,7 +1969,7 @@ export async function listParcels(
            c.branch_id, c.consignment_no, c.tracking_code,
            c.booking_state::text as booking_state, c.status::text as status, c.raw_status,
            c.cod_amount_poisha::text, c.collected_poisha::text, c.booked_at,
-           c.status_changed_at, c.booking_failure_message,
+           c.status_changed_at, c.booking_failure_message, c.booking_failure_code,
            exists (
              select 1 from courier.return_receipts r
              where r.org_id = c.org_id and r.consignment_id = c.id

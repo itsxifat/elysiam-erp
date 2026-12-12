@@ -327,6 +327,63 @@ export class SteadfastCourierAdapter implements CourierAdapter {
     return status.trim().toLowerCase() !== 'cancelled';
   }
 
+  /**
+   * Ask Steadfast to fetch a delivered parcel's pieces back from the buyer (M59, D-1058):
+   * `POST /create_return_request` with the parcel's `consignment_id` and a `reason`.
+   *
+   * UNVERIFIED (decisions.md's unverified integrations): the owner's pasted guide lists the
+   * endpoint ("ask for a parcel to come back to you before it is delivered") without its fields,
+   * which come from the ncom code and third-party SDKs; the answer's `id` likewise. Steadfast
+   * will probably refuse a parcel already delivered, and its words are then shown to the agent,
+   * who books the pickup in Steadfast's panel. Nothing is logged from the body (invariant 10).
+   */
+  async requestReturn(
+    context: AdapterContext,
+    input: { readonly ref: { readonly consignmentNo: string }; readonly reason: string | null },
+  ): Promise<
+    | { readonly accepted: true; readonly requestRef: string | null }
+    | { readonly accepted: false; readonly message: string }
+  > {
+    const consignmentNo = input.ref.consignmentNo.trim();
+    const response = await this.send(context, 'create_return_request', {
+      method: 'POST',
+      body: {
+        // Steadfast's consignment ids are numbers; one we hold as other text is sent as it is.
+        consignment_id: /^\d{1,15}$/.test(consignmentNo) ? Number(consignmentNo) : consignmentNo,
+        ...(input.reason === null
+          ? {}
+          : { reason: steadfastText(input.reason, STEADFAST_LIMITS.note) }),
+      },
+    });
+    if (response.status === 429 || response.status >= 500) {
+      throw new CourierError(
+        'COURIER_UNAVAILABLE',
+        `Steadfast answered ${String(response.status)}.`,
+        true,
+      );
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      // A refusal with no JSON is still a refusal; an acceptance with none has no id to keep.
+      body = null;
+    }
+    const root = readObject(body, null);
+    const words = readString(root, 'message') ?? readString(root, 'error');
+    // The JSON's own `status` is Steadfast's real answer on a 200 as well (its `create_order`).
+    const jsonStatus = readCount(root, 'status');
+    const refused = !response.ok || (jsonStatus !== null && jsonStatus >= 400 && jsonStatus < 600);
+    if (refused) {
+      return {
+        accepted: false,
+        message: `Steadfast refused the pickup request${words === null ? ` (${String(jsonStatus ?? response.status)})` : `: ${steadfastText(words, 200)}`}. Book the pickup in Steadfast’s panel.`,
+      };
+    }
+    const request = readObject(root, 'data') ?? readObject(root, 'return_request') ?? root;
+    return { accepted: true, requestRef: readString(request, 'id') };
+  }
+
   async getStatus(
     context: AdapterContext,
     ref: ParcelRef,
@@ -416,7 +473,7 @@ export class SteadfastCourierAdapter implements CourierAdapter {
         );
       }
       const updatedAt = readString(row, 'updated_at');
-      const at = updatedAt === null ? null : new Date(updatedAt);
+      const at = updatedAt === null ? null : steadfastTime(updatedAt);
       events.push({
         consignmentNo,
         reference: readString(row, 'invoice'),
@@ -592,4 +649,14 @@ function takaFieldToPoisha(row: Record<string, unknown> | null, key: string): st
   const magnitude =
     BigInt((whole ?? '0').replace('-', '')) * 100n + BigInt(fraction.padEnd(2, '0') || '0');
   return (sign * magnitude).toString();
+}
+
+/**
+ * Steadfast's `updated_at` (M58, D-1038): "2026-11-10 15:55:21", Bangladesh time with no zone.
+ * Read as UTC it put every webhook six hours late, and one sent after six in the evening on the
+ * next day's books. A value that names its zone keeps it.
+ */
+export function steadfastTime(value: string): Date {
+  const local = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/.exec(value.trim());
+  return local === null ? new Date(value) : new Date(`${local[1]}T${local[2]}+06:00`);
 }

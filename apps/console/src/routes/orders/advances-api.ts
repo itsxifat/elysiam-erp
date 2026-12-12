@@ -105,10 +105,12 @@ export interface ReturnReasonReport {
   readonly total: number;
   readonly returns: number;
   readonly exchanges: number;
+  readonly customerReturns: number;
   readonly reasons: readonly {
     readonly reason: ReturnReason;
     readonly returns: number;
     readonly exchanges: number;
+    readonly customerReturns: number;
     readonly total: number;
     readonly shareBps: number;
   }[];

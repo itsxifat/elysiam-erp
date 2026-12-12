@@ -30,6 +30,13 @@ import type { CommandOutput } from './modules/storefront/website-admin.js';
  *
  *   node dist/main.admin.js website-site-url --url https://<website>
  *
+ * `reviews-backfill`, `pnpm admin:reviews-backfill` (M58, D-1045): opens a courier outcome
+ * review for every parcel already reported partly delivered, cancelled or coming back whose order
+ * has none, as Settings → Workflow's button does. Run again it opens nothing. Stdout is
+ * `opened=<n> skipped=<n>`.
+ *
+ *   node dist/main.admin.js reviews-backfill
+ *
  * `images-backfill`, `pnpm admin:images-backfill` (D-1052): the `xl` size for the brand's
  * website images stored before it existed, from each stored original. Safe to repeat. Stdout
  * is `checked=<n> added=<n> failed=<n>` (`modules/files/images-admin.ts`).
@@ -37,7 +44,8 @@ import type { CommandOutput } from './modules/storefront/website-admin.js';
  *   node dist/main.admin.js images-backfill
  *
  * The brand is `ERP_BRAND_SLUG`, else the database's one brand beside the training org; the
- * website commands refuse when that is not exactly one (`modules/storefront/website-admin.ts`).
+ * website and review commands refuse when that is not exactly one
+ * (`modules/storefront/website-admin.ts`, `modules/courier/reviews-admin.ts`).
  * Everything for the operator, and every log line, goes to stderr.
  */
 
@@ -53,8 +61,9 @@ const USAGE = [
   '  pnpm admin:bootstrap --email <address> --name "<full name>" [--console-url <url>]',
   '  pnpm admin:website-key --label "<label>"',
   '  pnpm admin:website-site-url --url https://<website>',
+  '  pnpm admin:reviews-backfill',
   '  pnpm admin:images-backfill',
-  'In the server image: node dist/main.admin.js <bootstrap|website-key|website-site-url|images-backfill> …',
+  'In the server image: node dist/main.admin.js <bootstrap|website-key|website-site-url|reviews-backfill|images-backfill> …',
 ].join('\n');
 
 /** Who refused, for the one-line message: `admin:bootstrap`, `admin:website-key`, … */
@@ -75,6 +84,15 @@ async function main(args: readonly string[], io: CommandOutput): Promise<void> {
     await (command === 'website-key'
       ? website.websiteKeyCommand(argument(rest, 'label'), io)
       : website.websiteSiteUrlCommand(argument(rest, 'url'), io));
+    return;
+  }
+
+  if (command === 'reviews-backfill') {
+    commandName = 'admin:reviews-backfill';
+    // Loaded only for this one: it boots the courier module and its neighbours.
+    const reviews = await import('./modules/courier/reviews-admin.js');
+    refusals.push(reviews.ReviewsAdminRefused);
+    await reviews.reviewsBackfillCommand(io);
     return;
   }
 

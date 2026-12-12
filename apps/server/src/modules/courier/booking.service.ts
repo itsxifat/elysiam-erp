@@ -23,7 +23,9 @@ import {
   type BookParcelPayload,
   type CancelParcelPayload,
   type RecordHandoverPayload,
+  type ReturnRequestPayload,
 } from './courier.queues.js';
+import * as reviewsRepo from './reviews.repository.js';
 import { openCredentials } from './credentials.js';
 import { CourierBookingRegistry } from '../orders/ports/courier-booking.port.js';
 import { ParcelObserverRegistry } from '../orders/ports/parcel-observer.port.js';
@@ -69,6 +71,18 @@ const SHIPPED_OR_LATER: readonly string[] = [
   'exchange',
 ];
 
+/** M59 (D-1053): the failure code of an exchange's booking that waits to be entered by hand. */
+export const EXCHANGE_BY_HAND = 'EXCHANGE_BY_HAND';
+const EXCHANGE_BY_HAND_MESSAGE =
+  'Book this in the courier’s own panel as an Exchange, then enter its consignment ID here.';
+
+function isExchangeByHand(row: {
+  readonly booking_state: string;
+  readonly booking_failure_code?: string | null;
+}): boolean {
+  return row.booking_state === 'failed' && row.booking_failure_code === EXCHANGE_BY_HAND;
+}
+
 export interface BookingOutcome {
   readonly consignmentId: string;
   readonly enqueued: boolean;
@@ -79,6 +93,10 @@ export interface BookingOutcome {
  * after it left (rebooked after a failure, or shipped before it was booked; D-903's audit W1).
  */
 const DESK_BOOKABLE: readonly string[] = ['confirmed', 'packed', 'shipped'];
+
+/** M59 (W3): a pickup request that may have reached the courier with its answer lost. */
+const PICKUP_ANSWER_LOST =
+  'The courier’s answer was lost, so the pickup may already exist. Check the courier’s own panel, then ask again or book it there.';
 
 /** D-1026: what a parcel entered by hand may be at the courier: not picked up yet. */
 const LINKABLE_STATUSES: readonly string[] = ['booked', 'pickup_pending'];
@@ -289,7 +307,10 @@ export class BookingService implements OnModuleInit {
     const existing = await repo.consignmentByOrder(tx, actor.orgId, input.orderId);
     if (
       existing !== undefined &&
-      (existing.booking_state === 'pending' || existing.booking_state === 'booked')
+      (existing.booking_state === 'pending' ||
+        existing.booking_state === 'booked' ||
+        // M59 (D-1053): an exchange booked by hand waits for its consignment ID, never the API.
+        (order.exchangeByHand && isExchangeByHand(existing)))
     ) {
       // Already going. Returning it rather than refusing, because the two callers that get
       // here — the transition effect and the desk's button — both mean "make sure this is
@@ -390,6 +411,25 @@ export class BookingService implements OnModuleInit {
       createdBy: actor.userId,
       deliveryZoneId,
     });
+
+    /*
+     * M59 (D-1053): an exchange the brand books by hand. Steadfast's API has no exchange, so the
+     * parcel is booked in Steadfast's panel, marked Exchange, and its consignment ID is entered on
+     * this row through D-1026's link, which checks it with Steadfast. Written as a booking that
+     * failed with its own code, so every screen that offers "enter the consignment ID" offers it
+     * here, the label waits for the number (D-1024), and the re-booking sweep, which takes only
+     * the courier's dead letters, never sends it. No job: nothing is sent to the courier.
+     */
+    if (order.exchangeByHand) {
+      await repo.recordBookingAttempt(tx, {
+        orgId: actor.orgId,
+        consignmentId,
+        code: EXCHANGE_BY_HAND,
+        message: EXCHANGE_BY_HAND_MESSAGE,
+        exhausted: true,
+      });
+      return { consignmentId, enqueued: false };
+    }
 
     // Booked after the order shipped (rebooked after a failure, or shipped before it was booked):
     // the parcel is already with the rider, so its handover is now (D-903's audit, W1).
@@ -514,7 +554,12 @@ export class BookingService implements OnModuleInit {
       if (order === null) {
         throw new CourierError('ORDER_NOT_FOUND', 'No such order in this organization.');
       }
-      assertInScope(request, { branchId: order.branchId });
+      // An agent's `update Order` is `own` (M59): the order they made or hold, not only a branch.
+      assertInScope(request, {
+        branchId: order.branchId,
+        createdBy: order.createdBy,
+        assignedTo: order.assignedTo,
+      });
 
       const outcome = await this.reserveConsignment(
         tx,
@@ -633,7 +678,13 @@ export class BookingService implements OnModuleInit {
       if (order === null) {
         throw new CourierError('CONSIGNMENT_NOT_FOUND', 'No such parcel in this organization.');
       }
-      assertInScope(request, { branchId: order.branchId });
+      // The agent who booked an exchange in the courier's panel types its ID here (M59): an
+      // `own` scope matches the order they made or hold.
+      assertInScope(request, {
+        branchId: order.branchId,
+        createdBy: order.createdBy,
+        assignedTo: order.assignedTo,
+      });
       if (consignment.booking_state !== 'failed') {
         throw new CourierError(
           'CONSIGNMENT_INVALID',
@@ -754,6 +805,8 @@ export class BookingService implements OnModuleInit {
         rawStatus: answer.rawStatus,
         status: normalized.status,
         at,
+        // M59 (D-1053): booked by hand from the order's details as they are now.
+        ...(isExchangeByHand(consignment) ? { codAmountPoisha: BigInt(orderCod) } : {}),
       });
       if (!linked) {
         throw new CourierError(
@@ -844,6 +897,154 @@ export class BookingService implements OnModuleInit {
     return { consignmentId: existing.id };
   }
 
+  // --- M59: customer returns after delivery (D-1054, D-1058) ------------------------
+
+  /** Whether an outcome review of this order is open: a customer return waits for it. */
+  async reviewOpen(tx: Tx, orgId: string, orderId: string): Promise<boolean> {
+    return (await reviewsRepo.openReviewOf(tx, orgId, orderId)) !== undefined;
+  }
+
+  /**
+   * Queue the courier's pickup of a customer return (D-1058), in the caller's transaction, or say
+   * why this courier cannot be asked from here: the agent then books it in the courier's panel.
+   */
+  async requestReturnPickup(
+    tx: Tx,
+    actor: { orgId: string; userId: string },
+    input: { readonly orderId: string; readonly takebackId: string },
+  ): Promise<{ readonly queued: true } | { readonly queued: false; readonly message: string }> {
+    const consignment = await repo.consignmentByOrder(tx, actor.orgId, input.orderId);
+    if (consignment?.consignment_no == null || consignment.booking_state !== 'booked') {
+      return {
+        queued: false,
+        message:
+          'This order has no booked courier parcel to ask a pickup for. Book the pickup in the courier’s own panel.',
+      };
+    }
+    const account = await repo.accountById(tx, actor.orgId, consignment.courier_account_id);
+    const adapter = account === undefined ? undefined : this.adapters.get(account.provider_code);
+    if (adapter?.requestReturn === undefined || !adapterEnabled(adapter)) {
+      return {
+        queued: false,
+        message:
+          'This courier cannot be asked for a pickup from here. Book the pickup in the courier’s own panel.',
+      };
+    }
+    const payload: ReturnRequestPayload = {
+      takebackId: input.takebackId,
+      orderId: input.orderId,
+      consignmentId: consignment.id,
+      actorUserId: actor.userId,
+    };
+    await enqueue(tx, COURIER_QUEUES.returnRequest, payload, {
+      orgId: actor.orgId,
+      ref: input.takebackId,
+      singletonKey: `return-request:${input.takebackId}`,
+    });
+    return { queued: true };
+  }
+
+  /**
+   * Ask the courier for one customer return's pickup (D-1058). Runs in the worker, with no
+   * transaction open around the call: a read, the call, then the answer written on the take-back
+   * through the orders module. A take-back closed in between is not asked about.
+   */
+  async runReturnRequest(job: { orgId: string; payload: ReturnRequestPayload }): Promise<void> {
+    const { orgId, payload } = job;
+    const actor = { orgId, userId: payload.actorUserId };
+    const prepared = await withOrg(actor, async (tx) => {
+      const takeback = await this.orders.takebackForStation(tx, orgId, payload.takebackId);
+      if (takeback?.status !== 'open') return null;
+      const consignment = await repo.consignmentById(tx, orgId, payload.consignmentId);
+      if (consignment?.consignment_no == null) return null;
+      const account = await repo.accountById(tx, orgId, consignment.courier_account_id);
+      if (account === undefined) return null;
+      return {
+        consignment: { ...consignment, consignment_no: consignment.consignment_no },
+        account,
+        reason: takeback.returnReason,
+      };
+    });
+    if (prepared === null) {
+      await this.recordPickup(actor, payload.takebackId, {
+        state: 'refused',
+        message:
+          'The parcel or its courier account is gone. Book the pickup in the courier’s own panel.',
+      });
+      return;
+    }
+    const adapter = this.adapters.get(prepared.account.provider_code);
+    if (adapter?.requestReturn === undefined || !adapterEnabled(adapter)) {
+      await this.recordPickup(actor, payload.takebackId, {
+        state: 'refused',
+        message:
+          'This courier cannot be asked for a pickup from here. Book the pickup in the courier’s own panel.',
+      });
+      return;
+    }
+    let outcome: {
+      readonly state: 'requested' | 'refused' | 'failed';
+      readonly ref?: string | null;
+      readonly message?: string | null;
+    };
+    try {
+      const answer = await adapter.requestReturn(this.adapterContext(orgId, prepared.account), {
+        ref: {
+          consignmentNo: prepared.consignment.consignment_no,
+          reference: prepared.consignment.reference,
+          trackingCode: prepared.consignment.tracking_code,
+        },
+        reason: `Customer return: ${prepared.reason.replaceAll('_', ' ')}`,
+      });
+      outcome = answer.accepted
+        ? { state: 'requested', ref: answer.requestRef, message: null }
+        : { state: 'refused', message: answer.message };
+    } catch (error) {
+      /*
+       * Never asked again by the job (ledger audit W3, as D-1026 for bookings): a request whose
+       * answer was lost may have created the pickup, and a second one may be a second pickup
+       * the courier charges for. The agent checks the courier's panel, then asks again or books
+       * it there. Anything else is the courier's final word.
+       */
+      outcome = {
+        state: 'failed',
+        message:
+          error instanceof CourierError && error.retryable
+            ? PICKUP_ANSWER_LOST
+            : error instanceof CourierError
+              ? error.message
+              : 'The courier’s answer could not be read.',
+      };
+    }
+    await this.recordPickup(actor, payload.takebackId, outcome);
+  }
+
+  /**
+   * A pickup request's job that died or expired mid-call (it is never retried, W3): the take-back
+   * says the answer was lost, for the agent to check the courier's panel.
+   */
+  async reportReturnRequestFailed(input: { orgId: string; takebackId: string }): Promise<void> {
+    await this.recordPickup({ orgId: input.orgId, userId: 'system:courier' }, input.takebackId, {
+      state: 'failed',
+      message: PICKUP_ANSWER_LOST,
+    });
+  }
+
+  private async recordPickup(
+    actor: { orgId: string; userId: string },
+    takebackId: string,
+    outcome: {
+      readonly state: 'requested' | 'refused' | 'failed';
+      readonly ref?: string | null;
+      readonly message?: string | null;
+    },
+  ): Promise<void> {
+    await withOrg(actor, async (tx) => {
+      // False once the take-back closed or stopped being a courier pickup: nothing to say then.
+      await this.orders.recordTakebackPickup(tx, actor.orgId, takebackId, outcome);
+    });
+  }
+
   // --- the worker half ----------------------------------------------------------
 
   /**
@@ -919,7 +1120,13 @@ export class BookingService implements OnModuleInit {
       },
       codAmountPoisha: poisha(BigInt(consignment.cod_amount_poisha)),
       itemDescription: order.itemSummary,
-      note: order.notes,
+      // M59 (D-1056): an exchange booked through the API tells the rider to take the old pieces.
+      note:
+        order.exchangeOfOrderNo === null
+          ? order.notes
+          : [`EXCHANGE: collect the old pieces of ${order.exchangeOfOrderNo}.`, order.notes]
+              .filter((part): part is string => part !== null && part.trim() !== '')
+              .join(' '),
       // The order's weight when every variant in it is weighed (M39b, D-645); otherwise the
       // adapter's configured default.
       weightGrams: order.weightGrams,

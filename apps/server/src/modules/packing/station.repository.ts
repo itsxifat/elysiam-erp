@@ -26,13 +26,15 @@ export interface SessionRow extends Record<string, unknown> {
   readonly terminal_id: string | null;
   /** M51 (D-934): the packing station's (`pack`) or the return station's (`return`). */
   readonly kind: SessionKind;
+  /** M59 (D-1054): the customer return or exchange it receives, or null for the order's own. */
+  readonly takeback_id: string | null;
 }
 
 export type SessionKind = 'pack' | 'return';
 
 const SESSION_COLUMNS = sql`id, order_id, order_no, status, video_required, started_by, started_at,
   completed_by, completed_at, camera_id, recording_from, recording_to, recording_by, terminal_id,
-  kind`;
+  kind, takeback_id`;
 
 export async function sessionById(
   tx: Tx,
@@ -47,15 +49,21 @@ export async function sessionById(
   return rows[0];
 }
 
+/**
+ * The order's own session of this kind. A take-back's return session (M59) is not the order's own:
+ * pass its `takebackId` to find that one instead.
+ */
 export async function sessionByOrder(
   tx: Tx,
   orgId: string,
   orderId: string,
   kind: SessionKind = 'pack',
+  takebackId: string | null = null,
 ): Promise<SessionRow | undefined> {
   const rows = await tx.execute<SessionRow>(sql`
     select ${SESSION_COLUMNS} from packing.sessions
     where org_id = ${orgId} and order_id = ${orderId} and kind = ${kind}
+      and ${takebackId === null ? sql`takeback_id is null` : sql`takeback_id = ${takebackId}`}
   `);
   return rows[0];
 }
@@ -71,20 +79,29 @@ export async function openSession(
     readonly startedBy: string;
     readonly terminalId?: string | null;
     readonly kind?: SessionKind;
+    /** M59: the take-back this return session receives (kind `return` only). */
+    readonly takebackId?: string | null;
   },
 ): Promise<{ readonly row: SessionRow; readonly created: boolean }> {
   const kind = input.kind ?? 'pack';
+  const takebackId = input.takebackId ?? null;
+  // One session per order and kind for the order's own (a partial unique index since M59), and one
+  // per take-back for a customer return's or an exchange's.
+  const conflict =
+    takebackId === null
+      ? sql`(org_id, order_id, kind) where takeback_id is null`
+      : sql`(org_id, takeback_id) where takeback_id is not null`;
   const inserted = await tx.execute<SessionRow>(sql`
     insert into packing.sessions
-      (org_id, order_id, order_no, video_required, started_by, terminal_id, kind)
+      (org_id, order_id, order_no, video_required, started_by, terminal_id, kind, takeback_id)
     values (${input.orgId}, ${input.orderId}, ${input.orderNo}, ${input.videoRequired},
-            ${input.startedBy}, ${input.terminalId ?? null}::uuid, ${kind})
-    on conflict (org_id, order_id, kind) do nothing
+            ${input.startedBy}, ${input.terminalId ?? null}::uuid, ${kind}, ${takebackId}::uuid)
+    on conflict ${conflict} do nothing
     returning ${SESSION_COLUMNS}
   `);
   const row = inserted[0];
   if (row !== undefined) return { row, created: true };
-  const existing = await sessionByOrder(tx, input.orgId, input.orderId, kind);
+  const existing = await sessionByOrder(tx, input.orgId, input.orderId, kind, takebackId);
   if (existing === undefined) throw new Error('a packing session was neither written nor found');
   return { row: existing, created: false };
 }

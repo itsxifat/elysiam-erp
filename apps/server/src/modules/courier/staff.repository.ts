@@ -3,7 +3,8 @@ import { sql } from 'drizzle-orm';
 
 /**
  * The courier module's half of staff activity (M57, D-1006): returned parcels each person
- * received (at the return station, M51, or the counter), with their pieces. Only gathering.
+ * received (at the return station, M51, or the counter), with their pieces, and the courier
+ * outcome reviews each saved (M58). Only gathering.
  */
 
 export interface Period {
@@ -70,6 +71,60 @@ export async function timeline(
       and r.received_at >= ${iso(period.from)}::timestamptz
       and r.received_at < ${iso(period.to)}::timestamptz
     order by r.received_at desc, r.id
+    limit ${limit}
+  `);
+  return [...rows];
+}
+
+export interface ReviewCountRow extends Record<string, unknown> {
+  readonly user_id: string;
+  readonly done: number;
+}
+
+/** M58: the outcome reviews each person saved in the period, redone ones included. */
+export async function reviewCounts(
+  tx: Tx,
+  orgId: string,
+  period: Period,
+): Promise<ReviewCountRow[]> {
+  const rows = await tx.execute<ReviewCountRow>(sql`
+    select r.done_by as user_id, count(*)::int as done
+    from courier.outcome_reviews r
+    where r.org_id = ${orgId}
+      and r.status = 'done'
+      and r.done_by is not null
+      and r.done_at >= ${iso(period.from)}::timestamptz
+      and r.done_at < ${iso(period.to)}::timestamptz
+    group by 1
+  `);
+  return [...rows];
+}
+
+export interface ReviewRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly at: Date | string;
+  readonly order_id: string;
+  /** The parcel's reference, the order number the courier was given (M15). */
+  readonly order_no: string | null;
+  readonly outcome: string;
+}
+
+/** M58: one person's saved reviews for the timeline, newest first. */
+export async function reviewTimeline(
+  tx: Tx,
+  orgId: string,
+  userId: string,
+  period: Period,
+  limit: number,
+): Promise<ReviewRow[]> {
+  const rows = await tx.execute<ReviewRow>(sql`
+    select r.id::text as id, r.done_at as at, r.order_id, c.reference as order_no, r.outcome
+    from courier.outcome_reviews r
+    join courier.consignments c on c.org_id = r.org_id and c.id = r.consignment_id
+    where r.org_id = ${orgId} and r.done_by = ${userId} and r.status = 'done'
+      and r.done_at >= ${iso(period.from)}::timestamptz
+      and r.done_at < ${iso(period.to)}::timestamptz
+    order by r.done_at desc, r.id
     limit ${limit}
   `);
   return [...rows];

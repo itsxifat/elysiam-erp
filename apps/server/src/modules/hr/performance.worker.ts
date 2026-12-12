@@ -12,6 +12,11 @@ export const DESK_EVENT_NAMES = [
   'order.assigned',
   'order.claimed',
   'order.status_changed',
+  'order.delivery_reviewed',
+  // M59: a customer return received lowers what the delivery counted.
+  'order.takeback_received',
+  // M59 (D-1056): and so does an exchange's swap of the old pieces.
+  'order.exchange_swapped',
 ] as const;
 
 /**

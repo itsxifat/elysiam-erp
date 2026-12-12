@@ -1,15 +1,19 @@
 import {
   COURIER_BOOKING_POLICIES,
+  EXCHANGE_BOOKING_POLICIES,
   workflowSettingsSchema,
   type CourierBookingPolicy,
+  type ExchangeBookingPolicy,
 } from '@elysium/contracts';
 import { Button, controlClassName, Select } from '@elysium/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 
+import { backfillReviews } from '../orders/reviews-api.js';
 import { ApiError } from '../../api.js';
 import { useAbility } from '../../auth/session.js';
 import { useT } from '../../i18n/locale.js';
+import '../../i18n/reviews.js';
 import '../../i18n/workflow.js';
 import {
   getWorkflowSettings,
@@ -52,8 +56,28 @@ function WorkflowForm({ settings }: { readonly settings: WorkflowSettings }) {
   const [courierBooking, setCourierBooking] = useState<CourierBookingPolicy>(
     settings.courierBooking,
   );
+  const [exchangeBooking, setExchangeBooking] = useState<ExchangeBookingPolicy>(
+    settings.exchangeBooking ?? 'by_hand',
+  );
   const [notReceivedHours, setNotReceivedHours] = useState(String(settings.notReceivedHours));
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  const [reviewsEnabled, setReviewsEnabled] = useState(settings.reviewsEnabled);
+  const [reviewsAutoAssign, setReviewsAutoAssign] = useState(settings.reviewsAutoAssign);
+  const [reviewDueHours, setReviewDueHours] = useState(String(settings.reviewDueHours));
+  const backfill = useMutation({
+    mutationFn: backfillReviews,
+    onSuccess: (result) => {
+      setMessage({
+        tone: 'ok',
+        text: t('rv.settings.backfilled')
+          .replace('{opened}', String(result.opened))
+          .replace('{skipped}', String(result.skipped)),
+      });
+      void queryClient.invalidateQueries({ queryKey: ['orders', 'reviews'] });
+    },
+    onError: (error) => setMessage({ tone: 'error', text: error.message }),
+  });
 
   const save = useMutation({
     mutationFn: (input: WorkflowSettings) => saveWorkflowSettings(input),
@@ -78,7 +102,11 @@ function WorkflowForm({ settings }: { readonly settings: WorkflowSettings }) {
           autoAssign,
           offerSeconds: Number(offerSeconds),
           maxOpen: Number(maxOpen),
+          reviewsEnabled,
+          reviewsAutoAssign,
+          reviewDueHours: Number(reviewDueHours),
           courierBooking,
+          exchangeBooking,
           notReceivedHours: Number(notReceivedHours),
         });
         if (!parsed.success) {
@@ -87,7 +115,11 @@ function WorkflowForm({ settings }: { readonly settings: WorkflowSettings }) {
         }
         save.mutate({
           ...parsed.data,
+          reviewsEnabled,
+          reviewsAutoAssign,
+          reviewDueHours: Number(reviewDueHours),
           courierBooking,
+          exchangeBooking,
           notReceivedHours: parsed.data.notReceivedHours ?? settings.notReceivedHours,
         });
       }}
@@ -158,6 +190,26 @@ function WorkflowForm({ settings }: { readonly settings: WorkflowSettings }) {
             {t('wf.settings.bookingHint')}
           </span>
         </div>
+        {/* M59 (D-1053): Steadfast's API has no exchange, so an exchange is booked in its panel. */}
+        <div className="space-y-1.5 text-sm">
+          <label className="block font-medium" htmlFor={`${id}-exchange`}>
+            {t('wf.settings.exchangeBooking')}
+          </label>
+          <Select
+            id={`${id}-exchange`}
+            value={exchangeBooking}
+            disabled={!mayEdit}
+            aria-describedby={`${id}-exchange-hint`}
+            options={EXCHANGE_BOOKING_POLICIES.map((policy) => ({
+              value: policy,
+              label: t(`wf.settings.exchangeBooking.${policy}`),
+            }))}
+            onValueChange={(value) => setExchangeBooking(value as ExchangeBookingPolicy)}
+          />
+          <span id={`${id}-exchange-hint`} className="block text-xs text-muted-foreground">
+            {t('wf.settings.exchangeBookingHint')}
+          </span>
+        </div>
         <label className="block space-y-1.5 text-sm" htmlFor={`${id}-received`}>
           <span className="font-medium">{t('wf.settings.notReceived')}</span>
           <input
@@ -174,6 +226,46 @@ function WorkflowForm({ settings }: { readonly settings: WorkflowSettings }) {
           </span>
         </label>
       </div>
+      <fieldset className="space-y-3 border-t border-border pt-4" disabled={!mayEdit}>
+        <legend>{t('rv.settings.reviews')}</legend>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={reviewsEnabled}
+            onChange={(e) => setReviewsEnabled(e.target.checked)}
+          />
+          {t('rv.settings.reviewsEnabled')}
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={reviewsAutoAssign}
+            onChange={(e) => setReviewsAutoAssign(e.target.checked)}
+          />
+          {t('rv.settings.reviewsAuto')}
+        </label>
+        <label className="block text-sm">
+          {t('rv.settings.reviewDue')}
+          <input
+            type="number"
+            min="1"
+            max="168"
+            className={controlClassName}
+            value={reviewDueHours}
+            onChange={(e) => setReviewDueHours(e.target.value)}
+          />
+        </label>
+        {mayEdit && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={backfill.isPending}
+            onClick={() => backfill.mutate()}
+          >
+            {t('rv.settings.backfill')}
+          </Button>
+        )}
+      </fieldset>
       {mayEdit ? (
         <Button type="submit" disabled={save.isPending}>
           {save.isPending ? t('wf.saving') : t('wf.save')}

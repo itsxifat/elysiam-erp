@@ -20,10 +20,12 @@ beforeAll(async () => {
   harness = await startHttpHarness('health');
 }, 120_000);
 
+// Stopping pg-boss and the harness under the whole suite's load can pass 10 s on a slow machine,
+// as every other harness suite allows for.
 afterAll(async () => {
   await jobs?.stop();
   await harness.close();
-});
+}, 60_000);
 
 const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

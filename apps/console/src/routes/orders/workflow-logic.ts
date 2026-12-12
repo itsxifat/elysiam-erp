@@ -49,6 +49,7 @@ const ACT_KEYS: Readonly<Record<string, WorkflowKey>> = {
   release_hold: 'wf.act.release_hold',
   cancel: 'wf.act.cancel',
   exchange: 'wf.act.exchange',
+  takeback: 'wf.act.takeback',
   advance: 'wf.act.advance',
   call: 'wf.act.call',
   reassign: 'wf.act.reassign',

@@ -3,6 +3,12 @@ import type { OrderStatus, OrderTrigger, Poisha, ReturnReasonCode } from '@elysi
 
 import type { AuditableRequest } from '../../../platform/audit/audit.interceptor.js';
 import type { ActiveContext } from '../../../platform/http/context.js';
+import type {
+  OrdersApi,
+  ReviewOrderFacts,
+  ReviewPriceOption,
+  WorkflowSettings,
+} from '../../orders/orders.api.js';
 
 /**
  * What this module needs from `modules/orders` (invariant 12).
@@ -60,6 +66,13 @@ export interface OrderBookingSnapshot {
   readonly notes: string | null;
   /** Σ qty × weight in grams (M39b, D-645); null for the courier's default. */
   readonly weightGrams: number | null;
+  /** M59 (D-1056): the order this one exchanges, by number; null for an ordinary order. */
+  readonly exchangeOfOrderNo: string | null;
+  /**
+   * M59 (D-1053): an exchange order the brand books by hand in the courier's own panel, marked
+   * Exchange (Steadfast's API has none): never sent through the API, its consignment ID entered.
+   */
+  readonly exchangeByHand: boolean;
 }
 
 /** One line of a parcel coming back, with what it was worth when it left. */
@@ -242,7 +255,10 @@ export interface OrdersPort {
    */
   summary(tx: Tx, orgId: string, orderId: string): Promise<OrderFacts | undefined>;
 
-  /** Just the status and the two ids a consignment row needs. Null when not found. */
+  /**
+   * Just the status, the ids a consignment row needs, and who made and holds the order (an
+   * agent's `own` scope, M59). Null when not found.
+   */
   statusOf(
     tx: Tx,
     orgId: string,
@@ -252,6 +268,10 @@ export interface OrdersPort {
     readonly branchId: string | null;
     readonly locationId: string | null;
     readonly courierId: string | null;
+    readonly createdBy: string;
+    readonly assignedTo: string | null;
+    /** M59: the original this order exchanges, if it is an exchange order (D-1056). */
+    readonly exchangeOfOrderId: string | null;
   } | null>;
 
   /**
@@ -282,6 +302,30 @@ export interface OrdersPort {
     request: AuditableRequest | undefined,
     input: CourierTriggerInput,
   ): Promise<AppliedTrigger | null>;
+
+  // --- M58: courier outcome reviews (D-1037 to D-1045) ------------------------------------------
+
+  /** The brand's order workflow: whether reviews open, are offered, and when they are overdue. */
+  workflowSettings(tx: Tx, orgId: string): Promise<WorkflowSettings>;
+
+  reviewOrderFacts(tx: Tx, orgId: string, orderId: string): Promise<ReviewOrderFacts | undefined>;
+
+  reviewPriceOptions(tx: Tx, orgId: string, orderId: string): Promise<readonly ReviewPriceOption[]>;
+
+  reviewQuote: OrdersApi['reviewQuote'];
+
+  applyOutcomeReview: OrdersApi['applyOutcomeReview'];
+
+  // --- M59: customer returns after delivery (D-1054, D-1058) -----------------------------------
+
+  /** A take-back's status and pieces, for the pickup job and the outcome reviews. */
+  takebackForStation: OrdersApi['takebackForStation'];
+
+  /** The courier's answer to a pickup request. */
+  recordTakebackPickup: OrdersApi['recordTakebackPickup'];
+
+  /** Whether an order has a take-back open or received: no outcome review opens or corrects it. */
+  hasLiveTakeback: OrdersApi['hasLiveTakeback'];
 }
 
 export const ORDERS_PORT = Symbol('OrdersPort');

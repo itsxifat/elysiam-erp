@@ -19,7 +19,8 @@ import { assertSubtype, lineBranch, type PostingAccount } from './supply-receive
  *
  *     Dr Sales revenue        the net value of the pieces that came back (before − after)
  *       Cr Sales discounts    the same, less any advance that no longer applies
- *       Cr Other payables     the advance paid for pieces that came back: owed to the buyer
+ *       Cr Customer advance   the buyer credit of it (M59, ledger audit W4): back on their balance
+ *       Cr Other payables     the rest, cash paid for pieces that came back: owed to the buyer
  *     Dr Inventory
  *       Cr COGS               the pieces at their dispatch cost: they were never sold
  *
@@ -47,13 +48,20 @@ export interface OrderPartialReturnInput {
   readonly salesDiscounts: PostingAccount;
   readonly inventory: PostingAccount;
   readonly cogs: PostingAccount;
-  /** Needed only when an advance no longer applies. */
+  /** Needed only when cash advance no longer applies. */
   readonly otherPayable?: PostingAccount | undefined;
+  /** Needed only when buyer credit no longer applies (M59, W4). */
+  readonly customerAdvance?: PostingAccount | undefined;
   /** Net item value recognised at delivery, and with the pieces that came back taken out. */
   readonly netBeforePoisha: Poisha;
   readonly netAfterPoisha: Poisha;
   /** The advance the delivery applied that the smaller delivery no longer can. */
   readonly advanceReleasedPoisha: Poisha;
+  /**
+   * How much of it was the buyer's credit (`splitReleasedAdvance`): it goes back on their balance
+   * in Customer advance, and only the rest is owed in Other payables. Zero when left out.
+   */
+  readonly creditReleasedPoisha?: Poisha | undefined;
   /** Σ pieces that came back from the delivered count × their dispatch cost. */
   readonly costPoisha: Poisha;
   readonly branchId: string | null;
@@ -95,7 +103,15 @@ export function orderPartialReturnDraft(input: OrderPartialReturnInput): Journal
       throw new LedgerError('POSTING_INPUT_INVALID', `${what} cannot be negative.`);
     }
   }
-  if (input.advanceReleasedPoisha > 0n) {
+  const creditBack: bigint = input.creditReleasedPoisha ?? ZERO;
+  if (creditBack < 0n || creditBack > input.advanceReleasedPoisha) {
+    throw new LedgerError(
+      'POSTING_INPUT_INVALID',
+      'The credit released cannot be negative or more than the advance released.',
+    );
+  }
+  const cashBack: bigint = input.advanceReleasedPoisha - creditBack;
+  if (cashBack > 0n) {
     if (input.otherPayable === undefined) {
       throw new LedgerError(
         'POSTING_INPUT_INVALID',
@@ -103,6 +119,15 @@ export function orderPartialReturnDraft(input: OrderPartialReturnInput): Journal
       );
     }
     assertSubtype(input.otherPayable, 'other_payable', 'The refund owed');
+  }
+  if (creditBack > 0n) {
+    if (input.customerAdvance === undefined) {
+      throw new LedgerError(
+        'POSTING_INPUT_INVALID',
+        'Buyer credit that no longer applies goes back to Customer advance.',
+      );
+    }
+    assertSubtype(input.customerAdvance, 'customer_advance', 'The credit released');
   }
 
   // Widened to `bigint` before negating, as `orderDeliveredDraft` does: these are plain integers.
@@ -122,8 +147,16 @@ export function orderPartialReturnDraft(input: OrderPartialReturnInput): Journal
       : side(
           input.otherPayable,
           input.branchId,
-          -released,
+          -cashBack,
           'Advance paid for pieces that came back: refund owed to the buyer.',
+        ),
+    input.customerAdvance === undefined
+      ? null
+      : side(
+          input.customerAdvance,
+          input.branchId,
+          -creditBack,
+          'Buyer credit for pieces that came back: back on their balance.',
         ),
     side(input.inventory, input.branchId, cost, null),
     side(input.cogs, input.branchId, -cost, null),

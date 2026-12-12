@@ -28,3 +28,6 @@ export * from './buyers.js';
 export * from './return-reprice.js';
 // D-1028 to D-1030: what a returned parcel's receipt does to each item.
 export * from './return-split.js';
+export * from './outcome-review.js';
+// M59: customer returns after delivery, exchanges and buyer credit (D-1054 to D-1059).
+export * from './takeback.js';

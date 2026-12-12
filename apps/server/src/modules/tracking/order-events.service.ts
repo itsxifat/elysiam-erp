@@ -126,7 +126,13 @@ export class TrackingOrderEvents {
   }
 
   async onStatusChanged(event: DeliveredEvent): Promise<void> {
-    const payload = event.payload as { id?: unknown; to?: unknown; at?: unknown };
+    const payload = event.payload as {
+      id?: unknown;
+      to?: unknown;
+      at?: unknown;
+      reviewed?: unknown;
+    };
+    if (payload.reviewed === true) return;
     if (typeof payload.id !== 'string' || typeof payload.to !== 'string') return;
     const stage = stageForStatus(payload.to);
     if (stage === null) return;
@@ -139,16 +145,48 @@ export class TrackingOrderEvents {
     );
   }
 
+  async onDeliveryReviewed(event: DeliveredEvent): Promise<void> {
+    const payload = event.payload as {
+      id?: unknown;
+      status?: unknown;
+      previousStatus?: unknown;
+      revision?: unknown;
+      goodsPoisha?: unknown;
+    };
+    if (
+      typeof payload.id !== 'string' ||
+      typeof payload.status !== 'string' ||
+      typeof payload.revision !== 'number' ||
+      typeof payload.goodsPoisha !== 'string' ||
+      !/^\d+$/.test(payload.goodsPoisha)
+    )
+      return;
+    const stage =
+      payload.status === 'return_in_transit' ? 'returned' : stageForStatus(payload.status);
+    if (stage !== 'delivered' && stage !== 'returned') return;
+    await this.stage(event.orgId, payload.id, stage, event.occurredAt, {
+      revision: payload.revision,
+      kept: poisha(BigInt(payload.goodsPoisha)),
+      sendStage: payload.status !== payload.previousStatus || stage === 'returned',
+    });
+  }
+
   /**
    * One order stage: its event to every platform it is routed to, and, after a sent purchase,
    * GA4's refund for what the buyer did not keep (D-967). Nothing for a brand that sends
    * nowhere, and nothing personal kept on a server with no sealed box.
    */
-  async stage(orgId: string, orderId: string, stage: OrderStage, at: Date): Promise<void> {
+  async stage(
+    orgId: string,
+    orderId: string,
+    stage: OrderStage,
+    at: Date,
+    review?: { readonly revision: number; readonly kept: Poisha; readonly sendStage: boolean },
+  ): Promise<void> {
     // The outbox row is shared with mail, the marketplace, the inbox and the offers: a tracking
     // failure is logged and lost here, never retried into theirs (the M54 ledger audit's W1).
     try {
-      await this.writeStage(orgId, orderId, stage, at);
+      await this.writeStage(orgId, orderId, stage, at, review);
     } catch (error) {
       this.logger.error({ err: error, orgId, orderId, stage }, 'an order stage was not tracked');
     }
@@ -159,6 +197,7 @@ export class TrackingOrderEvents {
     orderId: string,
     stage: OrderStage,
     at: Date,
+    review?: { readonly revision: number; readonly kept: Poisha; readonly sendStage: boolean },
   ): Promise<void> {
     await this.setup.importIfNeeded(orgId);
     if (!sealedBoxConfigured()) return;
@@ -225,10 +264,10 @@ export class TrackingOrderEvents {
         order,
         chatToGa4: settings.chatToGa4,
       });
-      if (destinations.length > 0) {
+      if (destinations.length > 0 && (review === undefined || review.sendStage)) {
         const value = stageValue(stage, {
           netItemsPoisha: facts.netItemsPoisha,
-          deliveredPoisha: facts.deliveredPoisha,
+          deliveredPoisha: review?.kept ?? facts.deliveredPoisha,
         });
         await this.write(tx, orgId, settings, {
           ...common,
@@ -246,7 +285,7 @@ export class TrackingOrderEvents {
       if (
         stage === 'placed' ||
         stage === 'confirmed' ||
-        isPurchaseStage(stage, settings.purchaseStage)
+        (review === undefined && isPurchaseStage(stage, settings.purchaseStage))
       ) {
         return;
       }
@@ -255,7 +294,7 @@ export class TrackingOrderEvents {
       const due = refundDue({
         stage,
         purchasePoisha: poisha(purchase.valuePoisha),
-        deliveredPoisha: facts.deliveredPoisha,
+        deliveredPoisha: review?.kept ?? facts.deliveredPoisha,
         refundedPoisha: poisha(await repo.refundedFor(tx, orgId, orderId)),
       });
       if (due <= 0n) return;
@@ -271,7 +310,10 @@ export class TrackingOrderEvents {
       await this.write(tx, orgId, settings, {
         ...common,
         kind: 'refund',
-        eventId: refundEventId(stage, facts.orderNo),
+        eventId:
+          review === undefined
+            ? refundEventId(stage, facts.orderNo)
+            : `refund_review_${facts.orderNo}_${review.revision}`,
         eventName: 'refund',
         stage,
         valuePoisha: due,

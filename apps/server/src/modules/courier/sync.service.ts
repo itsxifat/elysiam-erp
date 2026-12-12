@@ -39,6 +39,7 @@ import {
 } from './courier.queues.js';
 import { bodyHash, openCredentials } from './credentials.js';
 import { ORDERS_PORT, type AppliedTrigger, type OrdersPort } from './ports/orders.port.js';
+import { OutcomeReviewsService } from './reviews.service.js';
 import type { ManualStatusInput } from './courier.schemas.js';
 
 /**
@@ -73,12 +74,27 @@ import type { ManualStatusInput } from './courier.schemas.js';
  * authenticity, stores the body, enqueues `delivery.process_webhook` and answers — and the
  * work happens in the worker where a retry is free.
  */
+/**
+ * A shipped exchange order's parcel whose courier word was held (M59, D-1068). A held word still
+ * moves the parcel's tracking (`trackingStatusAfter`: a partial may become a return), so the hold
+ * covers every status it can leave behind; on a shipped order none of them is there unless a word
+ * was held, as an unheld return status moves the order on. The console's hint lists the same.
+ */
+const EXCHANGE_HELD_TRACKING: readonly ParcelStatus[] = [
+  'partial_delivered',
+  'return_in_transit',
+  'returned_to_merchant',
+  'cancelled',
+];
+
 @Injectable()
 export class CourierSyncService {
   constructor(
     @Inject(COURIER_ADAPTERS) private readonly adapters: CourierAdapterRegistry,
     @Inject(ORDERS_PORT) private readonly orders: OrdersPort,
     private readonly audit: AuditService,
+    // M58: courier outcome reviews.
+    private readonly reviews: OutcomeReviewsService,
   ) {}
 
   // --- the webhook entry point --------------------------------------------------
@@ -752,9 +768,55 @@ export class CourierSyncService {
     // delivered or is returning proves the handover, so a `confirmed` or `packed` order is
     // shipped first and then moved on from `shipped`. Each is applied below through the
     // orders module's `applyTrigger`, one after the other, in this transaction.
-    const triggers = courierTriggersFor(input.status, order.status, {
-      collectedKnown: input.collectedPoisha !== null,
-    });
+    /*
+     * M58 (D-1037): a courier's partial delivery books nothing while the brand reviews courier
+     * outcomes. Steadfast says "partially delivered" whenever its rider collected anything, most
+     * often only the delivery charge with every piece coming back, and its amount is the whole
+     * COD (D-1031); a person calls the buyer and the review books what happened. A person's own
+     * status (the manual route, M50's Return items page) is the person's word and books as before.
+     */
+    const reviewPartials =
+      input.source !== 'manual' &&
+      (await this.reviews.holdsPartialsFor(tx, input.orgId, consignment.order_id));
+    const current =
+      !reviewPartials ||
+      (await repo.consignmentByOrder(tx, input.orgId, consignment.order_id))?.id === consignment.id;
+    const held =
+      reviewPartials &&
+      current &&
+      (await this.reviews.holdsCourierOutcome(tx, {
+        orgId: input.orgId,
+        orderId: consignment.order_id,
+        consignmentId: consignment.id,
+        occurredAt: input.occurredAt,
+        status: input.status,
+      }));
+    /*
+     * M59 (ledger audit W1): a courier's partial on an exchange order books nothing, reviews or
+     * not. Its delivery swaps the exchange (D-1056), which nothing undoes, and a courier's partial
+     * is most often "only the delivery charge, every piece coming back" (D-1031): the buyer may
+     * have kept the old pieces. A person calls the buyer and records what happened (the manual
+     * route); the parcel shows the courier's word meanwhile.
+     */
+    const exchangePartials = input.source !== 'manual' && order.exchangeOfOrderId !== null;
+    /*
+     * And once one was held, the courier's later words wait for the person too (ledger audit
+     * re-check): Steadfast brings the old pieces back under the same consignment, so a return
+     * status after its partial would call off an exchange the buyer took, for good. Only its
+     * "delivered" still books (the courier correcting its partial, as it most often is).
+     */
+    const exchangeWaits =
+      exchangePartials &&
+      order.status === 'shipped' &&
+      EXCHANGE_HELD_TRACKING.includes(consignment.status as ParcelStatus) &&
+      input.status !== 'delivered';
+    const triggers =
+      !current || held || exchangeWaits
+        ? []
+        : courierTriggersFor(input.status, order.status, {
+            collectedKnown: input.collectedPoisha !== null,
+            reviewPartials: reviewPartials || exchangePartials,
+          });
     /*
      * What the event row records: the last trigger and where the whole sequence lands. For a
      * single step that is exactly what it always recorded; for the handover-then-delivery pair
@@ -765,6 +827,17 @@ export class CourierSyncService {
     let destination: OrderStatus = order.status;
     for (const step of triggers) destination = transitionFor(destination, step)?.to ?? destination;
 
+    // M58 (ledger audit W4): an order whose outcome is under review is booked by the review, so a
+    // person's status cannot book it behind the review's back and be reversed when it is saved.
+    if (
+      input.source === 'manual' &&
+      (await this.reviews.hasOpenReview(tx, input.orgId, consignment.order_id))
+    ) {
+      throw new CourierError(
+        'REVIEW_PENDING',
+        'This order has an open outcome review: record what happened at the door there.',
+      );
+    }
     if (input.source === 'manual' && triggers.length > 0) {
       /*
        * Two refusals for a status a *person* sets that would move the order, decided on the
@@ -872,6 +945,19 @@ export class CourierSyncService {
        * actually happened. The event row still records what the courier said, which is what
        * makes the discrepancy investigable.
        */
+      // M58: a held partial, or a word on an order already past it, still reaches the review.
+      if (input.source !== 'manual' && current) {
+        await this.reviews.onCourierWord(tx, {
+          orgId: input.orgId,
+          consignmentId: consignment.id,
+          orderId: consignment.order_id,
+          status: input.status,
+          rawStatus: input.rawStatus,
+          collectedPoisha: input.collectedPoisha,
+          occurredAt: input.occurredAt,
+          orderStatus: order.status,
+        });
+      }
       return { recorded: true, transitioned: false, orderTo: null };
     }
 
@@ -961,6 +1047,21 @@ export class CourierSyncService {
       });
     }
 
+    // M58: a partial or a return opens an outcome review, or the open one follows the courier's
+    // word; a done review whose courier changed its word is flagged. Never a person's own status.
+    if (input.source !== 'manual') {
+      await this.reviews.onCourierWord(tx, {
+        orgId: input.orgId,
+        consignmentId: consignment.id,
+        orderId: consignment.order_id,
+        status: input.status,
+        rawStatus: input.rawStatus,
+        collectedPoisha: input.collectedPoisha,
+        occurredAt: input.occurredAt,
+        orderStatus: moved?.to ?? order.status,
+      });
+    }
+
     return {
       recorded: true,
       transitioned: moved !== null,
@@ -1037,6 +1138,7 @@ export class CourierSyncService {
           hasReturnReceipt: row.has_return_receipt,
           bookingFailureMessage:
             row.booking_state === 'failed' ? row.booking_failure_message : null,
+          bookingFailureCode: row.booking_state === 'failed' ? row.booking_failure_code : null,
         })),
       };
     });

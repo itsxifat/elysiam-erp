@@ -27,6 +27,13 @@ const shared = {
    * Assertion failures are unaffected — they fail the moment they are reached.
    */
   testTimeout: 30_000,
+  /*
+   * Hooks for the same reason. A suite's teardown stops pg-boss and closes its harness; under a
+   * full verify run on a slow machine that passed vitest's default 10s in a different file each
+   * time (health, tracking: `Hook timed out in 10000ms`, then passing alone in seconds). Setups
+   * that start a stack already pass their own longer limits; this is the floor for the rest.
+   */
+  hookTimeout: 60_000,
 } as const;
 
 /*

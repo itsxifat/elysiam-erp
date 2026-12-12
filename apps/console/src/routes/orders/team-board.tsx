@@ -114,8 +114,12 @@ function Board() {
         />
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label={t('wf.team.waiting')} value={String(board.data.waiting)} />
+            <StatCard
+              label={t('wf.team.reviewsWaiting')}
+              value={String(board.data.reviewsWaiting)}
+            />
             <StatCard
               label={t('wf.settings.title')}
               value={board.data.settings.autoAssign ? t('wf.team.autoOn') : t('wf.team.autoOff')}
@@ -138,6 +142,7 @@ function Board() {
                     <th className="px-3 py-2 font-medium">{t('wf.team.person')}</th>
                     <th className="px-3 py-2 font-medium">{t('wf.team.status')}</th>
                     <th className="px-3 py-2 text-right font-medium">{t('wf.team.open')}</th>
+                    <th className="px-3 py-2 text-right font-medium">{t('wf.team.reviews')}</th>
                     <th className="px-3 py-2 text-right font-medium">{t('wf.team.confirmed')}</th>
                     <th className="px-3 py-2 font-medium">{t('wf.team.offer')}</th>
                     <th className="px-3 py-2 font-medium">{t('wf.team.lastSeen')}</th>
@@ -210,6 +215,7 @@ function PersonRows({
           </span>
         </td>
         <td className="px-3 text-right tabular-nums">{person.openOrders}</td>
+        <td className="px-3 text-right tabular-nums">{person.openReviews}</td>
         <td className="px-3 text-right tabular-nums">{person.confirmedToday}</td>
         <td className="px-3">
           {person.offer === null ? (
@@ -233,7 +239,7 @@ function PersonRows({
       </tr>
       {open ? (
         <tr className="border-b border-border bg-muted/50">
-          <td colSpan={6} className="px-3 py-3">
+          <td colSpan={7} className="px-3 py-3">
             <PersonOrders person={person} people={people} />
           </td>
         </tr>

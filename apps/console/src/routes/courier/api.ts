@@ -54,6 +54,8 @@ export interface ParcelRow {
   readonly hasReturnReceipt: boolean;
   /** Why a failed booking failed, in the adapter's words; null otherwise. */
   readonly bookingFailureMessage: string | null;
+  /** M59 (D-1053): `EXCHANGE_BY_HAND` for an exchange to book in the courier's own panel. */
+  readonly bookingFailureCode?: string | null;
 }
 
 export type StuckReason =

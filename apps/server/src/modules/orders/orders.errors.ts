@@ -88,6 +88,15 @@ const STATUS: Readonly<Partial<Record<ErrorCode, number>>> = {
   PROMO_NOT_APPLICABLE: 409,
   // M50: offers are a staff tool, and applying one is the "apply codes" grant (§6).
   FORBIDDEN: 403,
+  // M59 (D-1054, D-1055): take-backs, buyer credit and its refunds. A take-back or a refund that
+  // moved, or credit that is no longer there, is a reload; pieces or a charge that do not fit are
+  // the body's.
+  TAKEBACK_NOT_FOUND: 404,
+  TAKEBACK_NOT_ALLOWED: 409,
+  TAKEBACK_CLOSED: 409,
+  BUYER_CREDIT_INVALID: 409,
+  BUYER_REFUND_NOT_FOUND: 404,
+  BUYER_REFUND_CLOSED: 409,
 };
 
 export class OrdersError extends Error {

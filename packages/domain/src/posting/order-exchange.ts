@@ -5,144 +5,202 @@ import {
   type JournalDraft,
   type JournalLineDraft,
 } from '../ledger/index.js';
-import { ZERO, type Poisha } from '../money/index.js';
+import { add, sub, ZERO, type Poisha } from '../money/index.js';
 import { assertSubtype, lineBranch, type PostingAccount } from './supply-received.js';
 
 /**
- * An exchange on a delivered order (architecture §9's last transition row):
+ * A courier exchange (M59, D-1056): the buyer of a delivered order (A) keeps some pieces' worth as
+ * credit towards a new parcel (B), whose rider hands B over and takes A's old pieces back. Steadfast
+ * books it as one parcel marked Exchange (D-1053), so the brand learns of the swap only when B is
+ * delivered, and nothing posts on A before that: a B refused at the door leaves A exactly as it was.
  *
- *     Dr Inventory      / Cr COGS           (the returned units, at dispatch cost)
- *     Dr Sales revenue  / Cr Customer advance (what the buyer paid for them)
+ * Two journals, both keyed on the take-back that carries the exchange.
  *
- * §9 says an exchange "returns the original units to stock at their dispatch cost and
- * dispatches the replacement, posting any price difference". This journal is the first
- * half. The second half is not a journal at all: the replacement is a **new order**
- * with `exchange_of_order_id` set, and it dispatches and delivers through the ordinary
- * path, so the replacement's revenue, COGS and collection are posted by the rules that
- * already exist. That is the whole reason an exchange is modelled as a linked order
- * rather than as an edit to the delivered one — an order whose lines changed after
- * delivery would make its own invoice, its own journal and its own courier receipt
- * disagree, with nothing to say which was right.
+ * **The swap**, in B's delivery transaction and before B's own delivery journal:
  *
- * ## Why the two pairs are what they are
+ *     Dr Sales revenue        N        the old pieces' value as A's delivery booked it
+ *       Cr Sales discounts    N − P    their share of A's short collection (D-1060), signed
+ *       Cr Customer advance   P        the credit: what the buyer paid for them
+ *     Dr Goods in transit              the old pieces at their dispatch cost: with B's rider now
+ *       Cr COGS
  *
- * The original order was delivered, so D-003 already recognised its revenue and moved
- * its cost from goods in transit to COGS. Both of those facts are now partly wrong, and
- * each is undone against the account that received it:
+ * The credit `P` was fixed when the exchange opened (B's COD was priced with it), so the swap
+ * credits exactly what B's delivery then spends as its advance; any part B's delivery does not use
+ * stays in Customer advance as the buyer's credit (`BuyerCreditService`). Goods in transit, not
+ * Inventory: the pieces are on a rider's bike, not on a shelf, and §7's return receipt is the
+ * journal that moves stock from transit to a shelf.
  *
- * * **Dr Inventory / Cr COGS.** The units are back on a shelf, so their cost is no
- *   longer an expense. Crediting goods in transit instead — the return rule's
- *   counterparty — would be wrong here and wrong in a way that balances: goods in
- *   transit was already emptied at delivery, so it would go negative and stay there.
- * * **Dr Sales revenue / Cr Customer advance.** The sale of those units is undone, and
- *   the money the buyer paid becomes a credit the brand owes them. A liability, not a
- *   refund: the replacement order consumes it as its advance, and whatever the
- *   replacement does not use stays on the balance sheet as a store credit the customer
- *   can spend. That is what makes the price difference fall out on its own — the new
- *   order's COD is `items − discount + delivery − advance`, which *is* the difference.
+ * **The receipt** at the return station, when the rider's bag is opened:
  *
- * Sales revenue is debited rather than Sales discounts. A discount is a price we chose
- * to give; an exchange is a sale that did not happen, and netting it into the discount
- * account would inflate both revenue and discounts by the same amount, making gross
- * revenue and the discount rate — two numbers marketing reads weekly — wrong in
- * opposite directions.
+ *     Dr Inventory                      the pieces that came back, at their dispatch cost
+ *     Dr Other receivables              the pieces that did not: a claim on the courier (D-1030)
+ *       Cr Goods in transit             everything the swap put there
  */
 
-export interface OrderExchangeInput {
-  /** The **original** order's id. `order:<uuid>:exchanged`. */
-  readonly orderId: string;
+export interface OrderExchangeSwapInput {
+  /** The take-back carrying the exchange. `order_takeback:<id>:swapped`. */
+  readonly takebackId: string;
   readonly occurredAt: Date;
-
-  readonly inventory: PostingAccount;
-  readonly cogs: PostingAccount;
   readonly salesRevenue: PostingAccount;
+  /** Needed when the credit is not the pieces' whole value. */
+  readonly salesDiscounts?: PostingAccount | undefined;
   readonly customerAdvance: PostingAccount;
-
-  /** Σ returned qty × the cost recorded on the original dispatch movements. */
-  readonly returnedCostPoisha: Poisha;
-  /** Net item value of the returned units: what revenue was recognised on them. */
-  readonly returnedNetItemsPoisha: Poisha;
-
+  readonly goodsInTransit: PostingAccount;
+  readonly cogs: PostingAccount;
+  /** N: what A's delivery booked for the old pieces. */
+  readonly valuePoisha: Poisha;
+  /** P: the exchange's credit, fixed when it opened. */
+  readonly creditPoisha: Poisha;
+  /** Σ old pieces × their dispatch cost. */
+  readonly costPoisha: Poisha;
   readonly branchId: string | null;
   readonly memo: string | null;
 }
 
-export function orderExchangeDraft(input: OrderExchangeInput): JournalDraft {
-  assertSubtype(input.inventory, 'inventory', 'Returned stock');
-  assertSubtype(input.cogs, 'cogs', 'Cost of goods sold');
+function line(
+  account: PostingAccount,
+  branchId: string | null,
+  side: 'debit' | 'credit',
+  amount: Poisha,
+  memo: string | null = null,
+): JournalLineDraft | null {
+  if (amount === ZERO) return null;
+  return {
+    accountId: account.accountId,
+    debitPoisha: side === 'debit' ? amount : ZERO,
+    creditPoisha: side === 'credit' ? amount : ZERO,
+    branchId: lineBranch(account, branchId),
+    partyType: null,
+    partyId: null,
+    memo,
+  };
+}
+
+function present(lines: readonly (JournalLineDraft | null)[]): JournalLineDraft[] {
+  return lines.filter((entry): entry is JournalLineDraft => entry !== null);
+}
+
+export function orderExchangeSwapDraft(input: OrderExchangeSwapInput): JournalDraft {
   assertSubtype(input.salesRevenue, 'sales_revenue', 'The reversed sale');
   assertSubtype(input.customerAdvance, 'customer_advance', 'The buyer’s credit');
-
-  if (input.returnedCostPoisha < 0n || input.returnedNetItemsPoisha < 0n) {
+  assertSubtype(input.goodsInTransit, 'goods_in_transit', 'The old pieces with the rider');
+  assertSubtype(input.cogs, 'cogs', 'Cost of goods sold');
+  if (input.valuePoisha < 0n || input.creditPoisha < 0n || input.costPoisha < 0n) {
     throw new LedgerError('POSTING_INPUT_INVALID', 'An exchange cannot carry negative amounts.');
   }
-  if (input.returnedNetItemsPoisha <= 0n) {
-    /*
-     * An exchange of units that were sold for nothing.
-     *
-     * There is no revenue to reverse and no credit to give, so there is nothing for the
-     * customer to spend against the replacement — which makes the replacement a
-     * free-of-charge order, not an exchange. Refusing here rather than posting a
-     * one-sided journal names the right fix.
-     */
+  if (input.valuePoisha === 0n && input.creditPoisha === 0n && input.costPoisha === 0n) {
     throw new LedgerError(
       'POSTING_INPUT_INVALID',
-      'Those units were sold for nothing, so an exchange creates no credit; raise the replacement as its own order.',
+      'Those pieces carry no value and no cost, so the swap posts nothing.',
     );
   }
-
-  const lines: JournalLineDraft[] = [
-    {
-      accountId: input.salesRevenue.accountId,
-      debitPoisha: input.returnedNetItemsPoisha,
-      creditPoisha: ZERO,
-      branchId: lineBranch(input.salesRevenue, input.branchId),
-      partyType: null,
-      partyId: null,
-      memo: null,
-    },
-    {
-      accountId: input.customerAdvance.accountId,
-      debitPoisha: ZERO,
-      creditPoisha: input.returnedNetItemsPoisha,
-      branchId: lineBranch(input.customerAdvance, input.branchId),
-      partyType: null,
-      partyId: null,
-      memo: null,
-    },
-  ];
-
-  // Zero when the units are carried at no cost. The revenue pair stands alone and the
-  // journal still balances; the movements remain the record that the units came back.
-  if (input.returnedCostPoisha > 0n) {
-    lines.push(
-      {
-        accountId: input.inventory.accountId,
-        debitPoisha: input.returnedCostPoisha,
-        creditPoisha: ZERO,
-        branchId: lineBranch(input.inventory, input.branchId),
-        partyType: null,
-        partyId: null,
-        memo: null,
-      },
-      {
-        accountId: input.cogs.accountId,
-        debitPoisha: ZERO,
-        creditPoisha: input.returnedCostPoisha,
-        branchId: lineBranch(input.cogs, input.branchId),
-        partyType: null,
-        partyId: null,
-        memo: null,
-      },
-    );
+  // Signed: a short collection left part of N in Sales discounts (the buyer never paid it), an
+  // over-collection paid more than N (a debit, given back with the credit).
+  const share = sub(input.valuePoisha, input.creditPoisha);
+  if (share !== 0n) {
+    if (input.salesDiscounts === undefined) {
+      throw new LedgerError(
+        'POSTING_INPUT_INVALID',
+        'The credit differs from the pieces’ value, so the swap needs the Sales discounts account.',
+      );
+    }
+    assertSubtype(input.salesDiscounts, 'sales_discounts', 'The short collection’s share');
   }
-
+  const lines = present([
+    line(input.salesRevenue, input.branchId, 'debit', input.valuePoisha),
+    share > 0n && input.salesDiscounts !== undefined
+      ? line(
+          input.salesDiscounts,
+          input.branchId,
+          'credit',
+          share,
+          'Their share of a short collection.',
+        )
+      : null,
+    share < 0n && input.salesDiscounts !== undefined
+      ? line(
+          input.salesDiscounts,
+          input.branchId,
+          'debit',
+          sub(ZERO, share),
+          'Their share of an over-collection.',
+        )
+      : null,
+    line(input.customerAdvance, input.branchId, 'credit', input.creditPoisha),
+    line(input.goodsInTransit, input.branchId, 'debit', input.costPoisha),
+    line(input.cogs, input.branchId, 'credit', input.costPoisha),
+  ]);
   return {
     businessDate: businessDate(input.occurredAt),
-    sourceType: 'order',
-    sourceId: input.orderId.toLowerCase(),
-    event: 'exchanged',
-    idempotencyKey: idempotencyKey('order', input.orderId, 'exchanged'),
+    sourceType: 'order_takeback',
+    sourceId: input.takebackId.toLowerCase(),
+    event: 'swapped',
+    idempotencyKey: idempotencyKey('order_takeback', input.takebackId, 'swapped'),
+    memo: input.memo,
+    reversesJournalId: null,
+    lines,
+  };
+}
+
+export interface OrderExchangeReceivedInput {
+  /** The take-back carrying the exchange. `order_takeback:<id>:received`. */
+  readonly takebackId: string;
+  readonly occurredAt: Date;
+  readonly inventory: PostingAccount;
+  readonly goodsInTransit: PostingAccount;
+  /** Needed when a piece is missing. */
+  readonly otherReceivable?: PostingAccount | undefined;
+  /** Σ pieces back × their dispatch cost: what the movements put on the shelves. */
+  readonly receivedCostPoisha: Poisha;
+  /** Σ pieces not in the bag × their dispatch cost: claimed from the courier. */
+  readonly missingCostPoisha: Poisha;
+  readonly branchId: string | null;
+  readonly memo: string | null;
+  /** What is missing and from which courier, for whoever settles the claim. */
+  readonly claimMemo: string | null;
+}
+
+export function orderExchangeReceivedDraft(input: OrderExchangeReceivedInput): JournalDraft {
+  assertSubtype(input.inventory, 'inventory', 'The old pieces back on the shelf');
+  assertSubtype(input.goodsInTransit, 'goods_in_transit', 'The old pieces with the rider');
+  if (input.receivedCostPoisha < 0n || input.missingCostPoisha < 0n) {
+    throw new LedgerError('POSTING_INPUT_INVALID', 'A receipt cannot carry negative amounts.');
+  }
+  const total = add(input.receivedCostPoisha, input.missingCostPoisha);
+  if (total === 0n) {
+    throw new LedgerError(
+      'POSTING_INPUT_INVALID',
+      'Those pieces are carried at no cost, so their receipt posts nothing.',
+    );
+  }
+  if (input.missingCostPoisha > 0n) {
+    if (input.otherReceivable === undefined) {
+      throw new LedgerError(
+        'POSTING_INPUT_INVALID',
+        'A piece is missing, so the receipt needs the Other receivables account for the claim.',
+      );
+    }
+    assertSubtype(input.otherReceivable, 'other_receivable', 'The courier claim');
+  }
+  const lines = present([
+    line(input.inventory, input.branchId, 'debit', input.receivedCostPoisha),
+    input.otherReceivable === undefined
+      ? null
+      : line(
+          input.otherReceivable,
+          input.branchId,
+          'debit',
+          input.missingCostPoisha,
+          input.claimMemo,
+        ),
+    line(input.goodsInTransit, input.branchId, 'credit', total),
+  ]);
+  return {
+    businessDate: businessDate(input.occurredAt),
+    sourceType: 'order_takeback',
+    sourceId: input.takebackId.toLowerCase(),
+    event: 'received',
+    idempotencyKey: idempotencyKey('order_takeback', input.takebackId, 'received'),
     memo: input.memo,
     reversesJournalId: null,
     lines,

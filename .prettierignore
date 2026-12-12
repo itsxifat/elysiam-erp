@@ -15,8 +15,11 @@ packages/ui/src/assets/fonts/
 packages/domain/src/promo/oracle/old-site-discounts.js
 # An editor's own settings, not the repository's.
 .vscode/
+.claude/worktrees/
 # Committed unformatted by M49; a committed migration file is never edited (invariant 9).
 packages/db/migrations/meta/0161_snapshot.json
 packages/db/migrations/meta/0165_snapshot.json
 packages/db/migrations/meta/0166_snapshot.json
 packages/db/migrations/meta/0167_snapshot.json
+packages/db/migrations/meta/0180_snapshot.json
+packages/db/migrations/meta/0181_snapshot.json

@@ -32,7 +32,8 @@ export class ReturnReasonsService {
         });
         const counts: ReturnReasonCount[] = rows.flatMap((row) =>
           // The CHECK on `order_returns` already holds both to the list.
-          isReturnReasonCode(row.reason_code) && (row.kind === 'return' || row.kind === 'exchange')
+          isReturnReasonCode(row.reason_code) &&
+          (row.kind === 'return' || row.kind === 'exchange' || row.kind === 'customer_return')
             ? [{ reason: row.reason_code, kind: row.kind, count: row.count }]
             : [],
         );

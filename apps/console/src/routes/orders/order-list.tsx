@@ -219,12 +219,18 @@ function OrderList() {
       column.accessor('orderNo', {
         header: t('orders.col.orderNo'),
         cell: (cell) => (
-          <Link
-            to={ordersPath(`/orders/${cell.row.original.id}`)}
-            className="font-semibold text-foreground tabular-nums underline-offset-4 hover:text-primary hover:underline"
-          >
-            {cell.getValue()}
-          </Link>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <Link
+              to={ordersPath(`/orders/${cell.row.original.id}`)}
+              className="font-semibold text-foreground tabular-nums underline-offset-4 hover:text-primary hover:underline"
+            >
+              {cell.getValue()}
+            </Link>
+            {/* M59 (D-1056): booked by hand in the courier's panel, marked Exchange. */}
+            {cell.row.original.exchangeOfOrderId == null ? null : (
+              <StatusBadge tone="info">{t('orders.exchangeOrder')}</StatusBadge>
+            )}
+          </span>
         ),
       }),
       // The buyer with their phone beneath it, so the list fits a laptop without a

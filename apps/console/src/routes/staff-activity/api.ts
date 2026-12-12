@@ -76,6 +76,8 @@ export interface Figures {
     readonly received: number;
     readonly piecesReceived: number;
     readonly damagedPieces: number;
+    /** Courier outcome reviews they saved (M58). */
+    readonly reviewsDone: number;
   };
   readonly actions: number;
   readonly mistakes: number;

@@ -22,6 +22,7 @@ import { fileObjects } from '../files/index.js';
 import { users } from '../iam/index.js';
 import { orders } from '../orders/index.js';
 import { locations, organizations } from '../org/index.js';
+import { orderTakebacks } from '../takebacks/index.js';
 
 /**
  * Packing (M35b, D-554): the scanner phones staff pack parcels with; M38b's packing station,
@@ -377,17 +378,37 @@ export const packingSessions = packing.table(
      * order `returned`). One of each per order.
      */
     kind: text('kind').notNull().default('pack'),
+    /**
+     * M59 (D-1057): a return inspection of a take-back (pieces coming back after delivery), or
+     * null for the courier's return of the order's own parcel. One inspection per take-back.
+     */
+    takebackId: uuid('takeback_id'),
     ...timestamps,
   },
   (table) => [
     unique('packing_sessions_org_id_id_key').on(table.orgId, table.id),
+    foreignKey({
+      name: 'packing_sessions_org_id_takeback_id_fk',
+      columns: [table.orgId, table.takebackId],
+      foreignColumns: [orderTakebacks.orgId, orderTakebacks.id],
+    }).onDelete('restrict'),
+    uniqueIndex('packing_sessions_takeback_idx')
+      .on(table.orgId, table.takebackId)
+      .where(sql`${table.takebackId} is not null`),
+    check(
+      'packing_sessions_takeback_is_return',
+      sql`${table.takebackId} is null or ${table.kind} = 'return'`,
+    ),
     foreignKey({
       name: 'packing_sessions_org_id_terminal_id_fk',
       columns: [table.orgId, table.terminalId],
       foreignColumns: [packingTerminals.orgId, packingTerminals.id],
     }).onDelete('restrict'),
     index('packing_sessions_terminal_idx').on(table.orgId, table.terminalId, table.completedAt),
-    unique('packing_sessions_org_order_kind_key').on(table.orgId, table.orderId, table.kind),
+    // One packing and one courier return per order; a take-back's inspection is its own (M59).
+    uniqueIndex('packing_sessions_org_order_kind_idx')
+      .on(table.orgId, table.orderId, table.kind)
+      .where(sql`${table.takebackId} is null`),
     check('packing_sessions_kind', sql`${table.kind} in ('pack', 'return')`),
     index('packing_sessions_kind_started_idx').on(table.orgId, table.kind, table.startedAt),
     index('packing_sessions_org_idx').on(table.orgId),

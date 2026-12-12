@@ -9,6 +9,7 @@ import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js
 import { attachScope } from '../../platform/auth/scope.js';
 import type { ActiveContext } from '../../platform/http/context.js';
 import { ORG_A, startHttpHarness, type HttpHarness } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { INVENTORY_API, type InventoryApi } from '../inventory/inventory.api.js';
 import { seedProductWithSkus, warehouseId } from '../inventory/inventory.testing.js';
 import { ORDERS_API, type OrdersApi } from './orders.api.js';
@@ -129,6 +130,9 @@ async function shippedWithNoCourier(zoneCode: string | null): Promise<string> {
     lines: [{ skuId, qty: 1, unitPricePoisha: '150000' }],
   });
   await orders.confirm(context(), request(), created.id);
+  // The hub's order of work (D-928): its label printed and the order packed before the Ship.
+  await printLabelsForTest({ orgId: ORG_A, orderId: created.id, userId: SYSTEM_USER });
+  await orders.transition(context(), request(), created.id, 'pack');
   await orders.transition(context(), request(), created.id, 'ship');
   await withSystem(
     (tx) =>

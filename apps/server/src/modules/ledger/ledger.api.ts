@@ -61,6 +61,9 @@ export interface LedgerApi {
    */
   post(tx: Tx, actor: LedgerActor, draft: JournalDraft): Promise<PostResult>;
 
+  /** Whether a posting date falls in or before a closed accounting period. */
+  isPeriodClosed(tx: Tx, orgId: string, at: Date): Promise<boolean>;
+
   /**
    * Undo a posted journal with a reversal journal dated today (Asia/Dhaka),
    * the only correction the ledger allows (invariant 2). Reversing twice
@@ -126,6 +129,17 @@ export interface LedgerApi {
   journalLines(tx: Tx, orgId: string, journalId: string): Promise<readonly JournalLineView[]>;
 
   /**
+   * A source's journals that have not been reversed, oldest first, with each one's event (the
+   * key's last part). M58's outcome review reverses an order's live delivery bookings before it
+   * posts its own (D-1041); reading them here keeps it off `ledger.journals` (invariant 12).
+   */
+  liveJournalsOf(
+    tx: Tx,
+    orgId: string,
+    source: { readonly type: string; readonly id: string },
+  ): Promise<readonly LiveJournal[]>;
+
+  /**
    * Σ debit and Σ credit per account and party on the given subtypes, for lines dated on
    * or before `asOf`. Derived from `ledger.journal_lines` on every read, like every
    * balance in this module.
@@ -136,6 +150,12 @@ export interface LedgerApi {
     asOf: string,
     subtypes: readonly AccountSubtype[],
   ): Promise<readonly AccountPartyBalance[]>;
+}
+
+export interface LiveJournal {
+  readonly id: string;
+  readonly event: string;
+  readonly businessDate: string;
 }
 
 export interface JournalLineView {

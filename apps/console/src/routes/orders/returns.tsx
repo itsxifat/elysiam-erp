@@ -89,6 +89,9 @@ export function ReturnReasonsPage() {
                     {t('orders.returns.colExchanges')}
                   </th>
                   <th scope="col" className="px-3 py-2 text-right">
+                    {t('orders.returns.colCustomerReturns')}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right">
                     {t('orders.returns.colTotal')}
                   </th>
                   <th scope="col" className="px-3 py-2 text-right">
@@ -104,6 +107,7 @@ export function ReturnReasonsPage() {
                     </td>
                     <td className="px-3 text-right tabular-nums">{line.returns}</td>
                     <td className="px-3 text-right tabular-nums">{line.exchanges}</td>
+                    <td className="px-3 text-right tabular-nums">{line.customerReturns}</td>
                     <td className="px-3 text-right tabular-nums">{line.total}</td>
                     <td className="px-3 text-right tabular-nums">{formatShare(line.shareBps)}</td>
                   </tr>
@@ -115,6 +119,9 @@ export function ReturnReasonsPage() {
                   <td className="px-3 py-2 text-right tabular-nums">{report.data?.returns ?? 0}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
                     {report.data?.exchanges ?? 0}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {report.data?.customerReturns ?? 0}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{report.data?.total ?? 0}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatShare(10_000)}</td>

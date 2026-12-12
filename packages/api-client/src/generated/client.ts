@@ -468,6 +468,7 @@ export const OPERATIONS = {
     path: '/v1/approvals/thresholds',
     ability: 'read:ApprovalThreshold',
   },
+  getV1BuyerRefunds: { method: 'GET', path: '/v1/buyer-refunds', ability: 'create:Wallet' },
   getV1Buyers: { method: 'GET', path: '/v1/buyers', ability: 'export:BuyerExport' },
   getV1BuyersExport: { method: 'GET', path: '/v1/buyers/export', ability: 'export:BuyerExport' },
   getV1CatalogAttributes: {
@@ -539,6 +540,11 @@ export const OPERATIONS = {
     ability: 'read:Customer',
   },
   getV1CourierLabels: { method: 'GET', path: '/v1/courier/labels', ability: 'read:Order' },
+  getV1CourierOrdersByOrderIdReviews: {
+    method: 'GET',
+    path: '/v1/courier/orders/{orderId}/reviews',
+    ability: 'read:Order',
+  },
   getV1CourierParcels: { method: 'GET', path: '/v1/courier/parcels', ability: 'read:Order' },
   getV1CourierParcelsById: {
     method: 'GET',
@@ -559,6 +565,17 @@ export const OPERATIONS = {
     method: 'GET',
     path: '/v1/courier/reports/performance',
     ability: 'read:LedgerReport',
+  },
+  getV1CourierReviews: { method: 'GET', path: '/v1/courier/reviews', ability: 'read:Order' },
+  getV1CourierReviewsById: {
+    method: 'GET',
+    path: '/v1/courier/reviews/{id}',
+    ability: 'read:Order',
+  },
+  getV1CourierReviewsOffersMine: {
+    method: 'GET',
+    path: '/v1/courier/reviews/offers/mine',
+    ability: 'update:Order',
   },
   getV1CourierSelectionPreview: {
     method: 'GET',
@@ -608,6 +625,11 @@ export const OPERATIONS = {
   },
   getV1Customers: { method: 'GET', path: '/v1/customers', ability: 'read:Customer' },
   getV1CustomersById: { method: 'GET', path: '/v1/customers/{id}', ability: 'read:Customer' },
+  getV1CustomersByIdCredit: {
+    method: 'GET',
+    path: '/v1/customers/{id}/credit',
+    ability: 'read:Customer',
+  },
   getV1CustomersByIdProfile: {
     method: 'GET',
     path: '/v1/customers/{id}/profile',
@@ -950,6 +972,11 @@ export const OPERATIONS = {
   getV1OrdersByIdDocument: {
     method: 'GET',
     path: '/v1/orders/{id}/document',
+    ability: 'read:Order',
+  },
+  getV1OrdersByIdTakebacks: {
+    method: 'GET',
+    path: '/v1/orders/{id}/takebacks',
     ability: 'read:Order',
   },
   getV1OrdersDocuments: { method: 'GET', path: '/v1/orders/documents', ability: 'read:Order' },
@@ -1534,6 +1561,16 @@ export const OPERATIONS = {
     ability: 'update:Dashboard',
   },
   postV1AuthOwnerLink: { method: 'POST', path: '/v1/auth/owner-link', ability: 'public' },
+  postV1BuyerRefundsByIdCancel: {
+    method: 'POST',
+    path: '/v1/buyer-refunds/{id}/cancel',
+    ability: 'update:Customer',
+  },
+  postV1BuyerRefundsByIdPay: {
+    method: 'POST',
+    path: '/v1/buyer-refunds/{id}/pay',
+    ability: 'create:Wallet',
+  },
   postV1CatalogAttributes: {
     method: 'POST',
     path: '/v1/catalog/attributes',
@@ -1640,6 +1677,11 @@ export const OPERATIONS = {
     path: '/v1/courier/connections',
     ability: 'update:CourierSettlement',
   },
+  postV1CourierOrdersByOrderIdReviewsRedo: {
+    method: 'POST',
+    path: '/v1/courier/orders/{orderId}/reviews/redo',
+    ability: 'update:OrderWorkflow',
+  },
   postV1CourierParcels: { method: 'POST', path: '/v1/courier/parcels', ability: 'update:Order' },
   postV1CourierParcelsBulk: {
     method: 'POST',
@@ -1664,6 +1706,51 @@ export const OPERATIONS = {
   postV1CourierParcelsByIdStatus: {
     method: 'POST',
     path: '/v1/courier/parcels/{id}/status',
+    ability: 'update:Order',
+  },
+  postV1CourierReviewsBackfill: {
+    method: 'POST',
+    path: '/v1/courier/reviews/backfill',
+    ability: 'update:OrderWorkflow',
+  },
+  postV1CourierReviewsByIdAssign: {
+    method: 'POST',
+    path: '/v1/courier/reviews/{id}/assign',
+    ability: 'update:OrderWorkflow',
+  },
+  postV1CourierReviewsByIdCalls: {
+    method: 'POST',
+    path: '/v1/courier/reviews/{id}/calls',
+    ability: 'update:Order',
+  },
+  postV1CourierReviewsByIdClaim: {
+    method: 'POST',
+    path: '/v1/courier/reviews/{id}/claim',
+    ability: 'update:Order',
+  },
+  postV1CourierReviewsByIdQuote: {
+    method: 'POST',
+    path: '/v1/courier/reviews/{id}/quote',
+    ability: 'read:Order',
+  },
+  postV1CourierReviewsByIdRelease: {
+    method: 'POST',
+    path: '/v1/courier/reviews/{id}/release',
+    ability: 'update:Order',
+  },
+  postV1CourierReviewsByIdSave: {
+    method: 'POST',
+    path: '/v1/courier/reviews/{id}/save',
+    ability: 'update:Order',
+  },
+  postV1CourierReviewsOffersByOfferIdAccept: {
+    method: 'POST',
+    path: '/v1/courier/reviews/offers/{offerId}/accept',
+    ability: 'update:Order',
+  },
+  postV1CourierReviewsOffersByOfferIdDecline: {
+    method: 'POST',
+    path: '/v1/courier/reviews/offers/{offerId}/decline',
     ability: 'update:Order',
   },
   postV1CourierSettlements: {
@@ -1697,6 +1784,11 @@ export const OPERATIONS = {
     ability: 'public',
   },
   postV1Customers: { method: 'POST', path: '/v1/customers', ability: 'create:Customer' },
+  postV1CustomersByIdCreditRefunds: {
+    method: 'POST',
+    path: '/v1/customers/{id}/credit/refunds',
+    ability: 'update:Customer',
+  },
   postV1Files: { method: 'POST', path: '/v1/files', ability: 'create:FileObject' },
   postV1FilesByIdFinalize: {
     method: 'POST',
@@ -2062,6 +2154,16 @@ export const OPERATIONS = {
     path: '/v1/orders/{id}/assign',
     ability: 'update:Order',
   },
+  postV1OrdersByIdBuyerCredit: {
+    method: 'POST',
+    path: '/v1/orders/{id}/buyer-credit',
+    ability: 'update:Order',
+  },
+  postV1OrdersByIdBuyerCreditRemove: {
+    method: 'POST',
+    path: '/v1/orders/{id}/buyer-credit/remove',
+    ability: 'update:Order',
+  },
   postV1OrdersByIdCancel: {
     method: 'POST',
     path: '/v1/orders/{id}/cancel',
@@ -2071,6 +2173,11 @@ export const OPERATIONS = {
   postV1OrdersByIdConfirm: {
     method: 'POST',
     path: '/v1/orders/{id}/confirm',
+    ability: 'update:Order',
+  },
+  postV1OrdersByIdCustomerReturns: {
+    method: 'POST',
+    path: '/v1/orders/{id}/customer-returns',
     ability: 'update:Order',
   },
   postV1OrdersByIdDeliver: {
@@ -2108,6 +2215,26 @@ export const OPERATIONS = {
     ability: 'update:Order',
   },
   postV1OrdersQuote: { method: 'POST', path: '/v1/orders/quote', ability: 'create:Order' },
+  postV1OrderTakebacksByIdCancel: {
+    method: 'POST',
+    path: '/v1/order-takebacks/{id}/cancel',
+    ability: 'update:Order',
+  },
+  postV1OrderTakebacksByIdPickup: {
+    method: 'POST',
+    path: '/v1/order-takebacks/{id}/pickup',
+    ability: 'update:Order',
+  },
+  postV1OrderTakebacksByIdPickupRequest: {
+    method: 'POST',
+    path: '/v1/order-takebacks/{id}/pickup-request',
+    ability: 'update:Order',
+  },
+  postV1OrderTakebacksByIdRefundChoice: {
+    method: 'POST',
+    path: '/v1/order-takebacks/{id}/refund-choice',
+    ability: 'update:Order',
+  },
   postV1PackingHandover: { method: 'POST', path: '/v1/packing/handover', ability: 'update:Order' },
   postV1PackingHandoverScans: {
     method: 'POST',
@@ -3232,6 +3359,9 @@ export function createApiClient(runtime: ApiRuntime) {
     /** GET /v1/approvals/thresholds */
     getV1ApprovalsThresholds: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1ApprovalsThresholds, undefined, options),
+    /** GET /v1/buyer-refunds */
+    getV1BuyerRefunds: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1BuyerRefunds, undefined, options),
     /** GET /v1/buyers */
     getV1Buyers: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1Buyers, undefined, options),
@@ -3314,6 +3444,12 @@ export function createApiClient(runtime: ApiRuntime) {
     /** GET /v1/courier/labels */
     getV1CourierLabels: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1CourierLabels, undefined, options),
+    /** GET /v1/courier/orders/:orderId/reviews */
+    getV1CourierOrdersByOrderIdReviews: (
+      input: { readonly path: { readonly orderId: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1CourierOrdersByOrderIdReviews, input, options),
     /** GET /v1/courier/parcels */
     getV1CourierParcels: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1CourierParcels, undefined, options),
@@ -3331,6 +3467,17 @@ export function createApiClient(runtime: ApiRuntime) {
     /** GET /v1/courier/reports/performance */
     getV1CourierReportsPerformance: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1CourierReportsPerformance, undefined, options),
+    /** GET /v1/courier/reviews */
+    getV1CourierReviews: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1CourierReviews, undefined, options),
+    /** GET /v1/courier/reviews/:id */
+    getV1CourierReviewsById: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.getV1CourierReviewsById, input, options),
+    /** GET /v1/courier/reviews/offers/mine */
+    getV1CourierReviewsOffersMine: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1CourierReviewsOffersMine, undefined, options),
     /** GET /v1/courier/selection/preview */
     getV1CourierSelectionPreview: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1CourierSelectionPreview, undefined, options),
@@ -3374,6 +3521,11 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.getV1CustomersById, input, options),
+    /** GET /v1/customers/:id/credit */
+    getV1CustomersByIdCredit: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.getV1CustomersByIdCredit, input, options),
     /** GET /v1/customers/:id/profile */
     getV1CustomersByIdProfile: (
       input: { readonly path: { readonly id: string } },
@@ -3752,6 +3904,11 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.getV1OrdersByIdDocument, input, options),
+    /** GET /v1/orders/:id/takebacks */
+    getV1OrdersByIdTakebacks: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.getV1OrdersByIdTakebacks, input, options),
     /** GET /v1/orders/documents */
     getV1OrdersDocuments: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1OrdersDocuments, undefined, options),
@@ -4473,6 +4630,17 @@ export function createApiClient(runtime: ApiRuntime) {
     /** POST /v1/auth/owner-link */
     postV1AuthOwnerLink: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1AuthOwnerLink, undefined, options),
+    /** POST /v1/buyer-refunds/:id/cancel */
+    postV1BuyerRefundsByIdCancel: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1BuyerRefundsByIdCancel, input, options),
+    /** POST /v1/buyer-refunds/:id/pay */
+    postV1BuyerRefundsByIdPay: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.postV1BuyerRefundsByIdPay, input, options),
     /** POST /v1/catalog/attributes */
     postV1CatalogAttributes: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1CatalogAttributes, undefined, options),
@@ -4582,6 +4750,12 @@ export function createApiClient(runtime: ApiRuntime) {
     /** POST /v1/courier/connections */
     postV1CourierConnections: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1CourierConnections, undefined, options),
+    /** POST /v1/courier/orders/:orderId/reviews/redo */
+    postV1CourierOrdersByOrderIdReviewsRedo: (
+      input: { readonly path: { readonly orderId: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierOrdersByOrderIdReviewsRedo, input, options),
     /** POST /v1/courier/parcels */
     postV1CourierParcels: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1CourierParcels, undefined, options),
@@ -4612,6 +4786,57 @@ export function createApiClient(runtime: ApiRuntime) {
       options?: RequestOptions,
     ): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1CourierParcelsByIdStatus, input, options),
+    /** POST /v1/courier/reviews/backfill */
+    postV1CourierReviewsBackfill: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsBackfill, undefined, options),
+    /** POST /v1/courier/reviews/:id/assign */
+    postV1CourierReviewsByIdAssign: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsByIdAssign, input, options),
+    /** POST /v1/courier/reviews/:id/calls */
+    postV1CourierReviewsByIdCalls: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsByIdCalls, input, options),
+    /** POST /v1/courier/reviews/:id/claim */
+    postV1CourierReviewsByIdClaim: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsByIdClaim, input, options),
+    /** POST /v1/courier/reviews/:id/quote */
+    postV1CourierReviewsByIdQuote: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsByIdQuote, input, options),
+    /** POST /v1/courier/reviews/:id/release */
+    postV1CourierReviewsByIdRelease: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsByIdRelease, input, options),
+    /** POST /v1/courier/reviews/:id/save */
+    postV1CourierReviewsByIdSave: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsByIdSave, input, options),
+    /** POST /v1/courier/reviews/offers/:offerId/accept */
+    postV1CourierReviewsOffersByOfferIdAccept: (
+      input: { readonly path: { readonly offerId: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsOffersByOfferIdAccept, input, options),
+    /** POST /v1/courier/reviews/offers/:offerId/decline */
+    postV1CourierReviewsOffersByOfferIdDecline: (
+      input: { readonly path: { readonly offerId: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CourierReviewsOffersByOfferIdDecline, input, options),
     /** POST /v1/courier/settlements */
     postV1CourierSettlements: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1CourierSettlements, undefined, options),
@@ -4642,6 +4867,12 @@ export function createApiClient(runtime: ApiRuntime) {
     /** POST /v1/customers */
     postV1Customers: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1Customers, undefined, options),
+    /** POST /v1/customers/:id/credit/refunds */
+    postV1CustomersByIdCreditRefunds: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1CustomersByIdCreditRefunds, input, options),
     /** POST /v1/files */
     postV1Files: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1Files, undefined, options),
@@ -5026,6 +5257,17 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.postV1OrdersByIdAssign, input, options),
+    /** POST /v1/orders/:id/buyer-credit */
+    postV1OrdersByIdBuyerCredit: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.postV1OrdersByIdBuyerCredit, input, options),
+    /** POST /v1/orders/:id/buyer-credit/remove */
+    postV1OrdersByIdBuyerCreditRemove: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1OrdersByIdBuyerCreditRemove, input, options),
     /** POST /v1/orders/:id/cancel */
     postV1OrdersByIdCancel: (
       input: { readonly path: { readonly id: string } },
@@ -5041,6 +5283,12 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.postV1OrdersByIdConfirm, input, options),
+    /** POST /v1/orders/:id/customer-returns */
+    postV1OrdersByIdCustomerReturns: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1OrdersByIdCustomerReturns, input, options),
     /** POST /v1/orders/:id/deliver */
     postV1OrdersByIdDeliver: (
       input: { readonly path: { readonly id: string } },
@@ -5095,6 +5343,30 @@ export function createApiClient(runtime: ApiRuntime) {
     /** POST /v1/orders/quote */
     postV1OrdersQuote: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1OrdersQuote, undefined, options),
+    /** POST /v1/order-takebacks/:id/cancel */
+    postV1OrderTakebacksByIdCancel: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1OrderTakebacksByIdCancel, input, options),
+    /** POST /v1/order-takebacks/:id/pickup */
+    postV1OrderTakebacksByIdPickup: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1OrderTakebacksByIdPickup, input, options),
+    /** POST /v1/order-takebacks/:id/pickup-request */
+    postV1OrderTakebacksByIdPickupRequest: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1OrderTakebacksByIdPickupRequest, input, options),
+    /** POST /v1/order-takebacks/:id/refund-choice */
+    postV1OrderTakebacksByIdRefundChoice: (
+      input: { readonly path: { readonly id: string } },
+      options?: RequestOptions,
+    ): Promise<unknown> =>
+      request(runtime, OPERATIONS.postV1OrderTakebacksByIdRefundChoice, input, options),
     /** POST /v1/packing/handover */
     postV1PackingHandover: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.postV1PackingHandover, undefined, options),
@@ -5736,7 +6008,7 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.takeInboxConversation, input, options),
-    /** Who is active, idle or away, their open orders, today's confirmations and offers. */
+    /** Who is active, idle or away, their open orders and reviews, today's confirmations and offers. */
     teamBoard: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.teamBoard, undefined, options),
     /** Read the connection's extensions and numbers from Envo with its key. */

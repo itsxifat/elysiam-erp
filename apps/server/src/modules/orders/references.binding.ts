@@ -26,7 +26,14 @@ export class OrdersReferencesBinding implements OnModuleInit {
       module: 'orders',
       references: async (tx, orgId, kind, ids) =>
         kind === 'sku'
-          ? [{ reason: 'order_lines', count: await refs.orderLinesForSkus(tx, orgId, ids) }]
+          ? [
+              { reason: 'order_lines', count: await refs.orderLinesForSkus(tx, orgId, ids) },
+              // M59: a take-back's line keeps the SKU coming back (D-1054).
+              {
+                reason: 'takeback_lines',
+                count: await refs.takebackLinesForSkus(tx, orgId, ids),
+              },
+            ]
           : [],
     });
     this.locations.register({

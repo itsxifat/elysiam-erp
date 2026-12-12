@@ -4836,7 +4836,7 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   347834ca and the domain's self-approval check, plus `customer-card.e2e.test.ts`'s `afterAll`
   timing out under load (passes alone). None new. Another session was editing this working tree
   during the run.
-- **Not deployed.** No migration.
+- **Deployed 2026-11-16** with D-1034 to D-1036 (below). No migration.
 - **New dependencies:** none.
 
 ## 2026-11-16 · Offers and flash prices at the desk; the exchange credit; free deliveries (D-1034 to D-1036)
@@ -4868,6 +4868,105 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   white-label pass. Orders, promo, storefront, inbox selling and route-matrix suites: 24 failures,
   each the known "label not printed" / "not packed yet" gate from 347834ca (same files and counts
   as before), so the exchange and delivery paths are proven by the domain tests, not end to end.
+- **Ledger audit** (ledger-auditor, on the diff): no critical or warning findings. Notes kept as
+  follow-ups: real-database tests for a free delivery with no journal and for an edit that adds a
+  flash-priced line, once the label gate is handled in test setup; replacing a packed order at
+  the same capped flash price can be refused (409, rolled back) because the replacement claims
+  before the cancel releases.
+- **Deployed 2026-11-16** to both brands (`deploy.sh … all 0e0e077e`, from the branch as the last
+  fixes). No migration. API, worker and camera on `erp-server:0e0e077e4c98` on both, APIs
+  healthy, no error logged since the restart; erp.elysiam.bd and erp.beownz.com answer 200, and
+  `POST /v1/orders/quote` answers 403 signed out.
+- **New dependencies:** none.
+
+## 2026-11-19 · Orvo: its own ERP at erp.orvo.bd, and orvo.bd on it
+
+- **Asked:** the owner: "make the erp for Orvo at erp.orvo.bd in the server", then "connect the
+  website orvo.bd to erp … so we can control backend of orvo.bd from erp just like elysiam.bd
+  and erp.elysiam.bd"; the old site was still in test, so it starts fresh (no data moved).
+- **ERP:** `new-brand.sh orvo erp.orvo.bd` (API 127.0.0.1:3503, fresh secrets, the shared
+  non-secret settings of the other brands, couriers on, tracking off until Orvo's pixels are set
+  up), deployed at `0e0e077e` like the other two brands; certificate for erp.orvo.bd; the
+  mother reads it (reporting port 5543, tunnel 6543:5543, `permitopen` and sshd's `PermitOpen`
+  widened) and holds its owner sign-in key. Its health check answers ok; the database is empty.
+- **Website:** `itsxifat/orvo` converted the way M36 converted Elysiam's site: no database and
+  no admin panel, every page and order through the ERP's signed storefront API, `/admin` to
+  erp.orvo.bd, Orvo's own design kept (a three-way merge of the old Elysium base, Elysiam's
+  converted storefront and Orvo's site). Pushed as `main` (b4cb8da); the old site is branch
+  `pre-erp`. On the server it is a clone of the GitHub repo at `/srv/orvo-web`, run by Docker
+  Compose on 127.0.0.1:3602 with `/etc/orvo-web/web.env` (its site key issued by Orvo's ERP
+  and piped straight into the file; Site URL https://orvo.bd), behind
+  `/etc/nginx/sites-available/orvo.bd.conf` with a certificate for orvo.bd and www.orvo.bd.
+  Checks: lint, the no-database check, 52 unit tests and the production build pass; orvo.bd,
+  /shop, /cart and /auth/login answer 200, www redirects to orvo.bd, /admin goes to the ERP,
+  `/api/products` reads an empty catalogue from the ERP, and the ERP shows the site key used.
+- **Next for Orvo's staff:** sign in through the mother, then add products, hero slides, menu
+  and Website settings (name, contact, SSLCommerz, email) in erp.orvo.bd.
+- **New dependencies:** none in the ERP.
+
+## 2026-11-21 · M58: Courier outcome reviews
+
+- **Asked:** the owner, 2026-11-18: Steadfast says "partial delivered" whenever its rider collects
+  the delivery charge, even with every piece back, and "returned" when nothing was paid; build a
+  system for it covering every edge case, with returned and partly delivered orders reviewed by
+  active sales staff, who call the buyer and record the pieces kept, the prices and offers (a
+  bundle discount lost when one piece comes back), the delivery charge paid and the final total.
+  Plan approved with every suggested default: nothing booked until the review, all couriers, the
+  station waits for a partial's review, the charge paid is delivery income, only an org admin
+  redoes a review.
+- **Domain:** `orders/outcome-review.ts` (the outcome's totals and plan: first booking or
+  correction, the status after, the buyer counters), `posting/order-paid-return.ts` (Dr Courier
+  receivable / Cr Delivery charge income, D-1040), `posting/order-reviewed.ts` (reversal of the
+  live bookings and one journal from the review's figures, D-1041), six machine rows for three
+  review triggers, `assignment` work kind `review`; the courier status mapping holds partials
+  for review.
+- **Database:** 0180 to 0184: `courier.outcome_reviews`, its calls and offers, the append-only
+  `courier.collection_adjustments` the settlement matcher and the COD report read (and its date),
+  the transition trigger's new rows, a non-negative return charge, no adjustment on a settled
+  parcel.
+- **Server:** the review service (open on the courier's word, the station's wait, the list in
+  SQL scope, claim, assign, calls, quote, save, redo, backfill), offers on M41's pattern with
+  their three jobs, the review booking in the orders module (desk pricing, offers through the
+  promo engine), Steadfast's `updated_at` read as Dhaka time (D-1038), a hand-set status refused
+  while a review is open, `pnpm admin:reviews-backfill`. The team board shows each person's open
+  reviews and the ones waiting; staff activity counts saved reviews and puts them on the
+  timeline (D-1048).
+- **Console:** the Reviews list and the review screen (calls, the outcome, each kept line's price
+  source, the offers the kept pieces qualify for, the total beside the courier's figure), the
+  dock's offer cards in their own chunk, Settings → Workflow's switches and backfill button, the
+  team board's and staff activity's review columns.
+- **Tests:** domain `outcome-review.test.ts` (19) and `order-reviewed.test.ts` (8, with the
+  property that a correction lands every account where a review-first booking does);
+  `outcome-review.e2e.test.ts` (26, real Postgres: every acceptance check's server half, the
+  ledger audit's cases, an advance order, a real two-piece offer lost, the backfill twice at once,
+  the command, the board and staff activity); `courier.adapter.test.ts` (Steadfast's clock);
+  `outcome-review.stack.ts` with screenshots in `docs/review/M58/`.
+- **Ledger audit:** the first pass (on e64c1a21) raised W1 to W4 and N1 to N4, fixed in 3c0a0631:
+  only the sales desk works a review and offers need the editor's grant; an advance order keeps
+  the courier's word (D-1046); the take-back, missing-piece and kept-after-cancel corrections; a
+  hand-set status waits for an open review (D-1047); 0183 and 0184. The re-check (2026-11-21)
+  confirmed all eight and found no tenancy or permission problem in the later diff; its two
+  warnings are fixed in f721e35c: no review is opened for an advance order at all (one could
+  never be saved and would hold the order's status), and W2's real-Postgres test. Its notes
+  became tests (0183, 0184, the in-transit and inventory nets, the gate on every step) or
+  follow-ups (a withdraw route, `REVIEW_PENDING` per parcel, offers by branch). The backfill
+  test run twice at once found a race: a named `ON CONFLICT` target let the revision index's
+  collision through as a 500; the insert now skips any conflict.
+- **Gates (2026-11-21, each stage run on its own):** format, lint, typecheck, build, the bundle
+  (249.7 KB of 250), white-label, migrations, schema, routes, i18n and the API client pass. Tests:
+  95 failures in 12 files, the same as before M58 (the label gate's fixtures from 347834ca,
+  `ORDER_LABEL_NOT_PRINTED` / `LABEL_NOT_BOOKED`, and the domain self-approval test); none in a
+  file M58 touched. So `pnpm verify` is not green, for reasons M58 inherited.
+- **Stack specs on the final build:** `outcome-review.stack.ts` and `staff-activity.stack.ts`
+  pass; `order-workflow.stack.ts` passes but for check 5 (the hub packing, refused by the same
+  label gate), and its locator for the auto-assign box is now by name, since Settings → Workflow
+  has the review switches beside it. Screenshots: `docs/review/M58/`, `M41/`, `M57/`.
+- **Acceptance audit:** checks 1, 4, 5, 6 and 7 met; 2 and 3 completed after it (an accept
+  racing a claim; a full delivery reported as partial booked line by line). Outstanding: check
+  8's run on a copy of Elysiam's data (`pnpm admin:reviews-backfill` twice), which needs the M58
+  image on the brands server, and check 9's green verify.
+- **Decisions:** D-1037 to D-1048; Steadfast's clock under Unverified integrations.
+- **Not deployed:** waits for the owner.
 - **New dependencies:** none.
 
 ## 2026-11-27 · Packing: no lot takes a later lot's piece; no Pack of a half-packed order (D-1049, D-1050)
@@ -4957,6 +5056,11 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   run (red before this change, see 2026-11-27).
 - **Built on c3228db7** (b1ada53d, what the brands run, plus its docs), on its own branch: M58 is
   not in it; merge this into M58 before M58 ships.
+- **Deployed** bc2a27df to Elysiam, Beownz and Orvo on 2026-11-28 (`deploy.sh … all`): each api,
+  worker and camera on the new image, each api healthy, each console answering with the new
+  station. A browser loads it on its next reload: the label computer's tabs must be closed or
+  reloaded, the frozen one included, and its fourteen labels left being sent then print from the
+  tab in front (or Print again / Cancel in the queue).
 - **New dependencies:** none.
 
 ## 2026-11-29 · Website images keep their resolution; a tablet picture per hero slide (D-1052)
@@ -4983,3 +5087,113 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   0180's journal `when` sits between 0179 and M58's first (D-1052): merging into M58, renumber
   this one 0185 and keep its `when`.
 - **New dependencies:** none.
+
+## 2026-12-07 · M58's base: the brands' hotfixes merged, the inherited test fixtures fixed, and two fixes they found
+
+- **Asked:** M59's task 0, approved by the owner: merge what the brands run into M58, fix the
+  inherited test failures, and branch M59 from it.
+- **Merged into M58:** c07dabcb, what the brands run (1c862aea), and fix/print-station-visible-tab's
+  last docs (010b7dfe). Migrations as D-1052 planned: M58's 0180 to 0184 keep their numbers, and
+  the hero's becomes `0185_hero_tablet_image` with the `when` it was deployed with, so a brand that
+  ran it does not run it again. The upgraded schema equals a fresh one.
+- **Found:** with Gotenberg up, 95 tests in 12 files failed on that base. None is a product fault of
+  M58: they were written before the hub's order of work (D-928, 347834ca: booked, labelled, then
+  packed), M51's label-first station (D-930, D-936), D-942 and D-945's lot labels and D-954 (the
+  requester may decide their own request).
+- **Tests:** `apps/server/src/testing/labels.ts` (`printLabelsForTest`): a test's order with every
+  lot's label printed, as D-928 needs before a Pack. Used by the orders, advances, default-courier,
+  offers, handover, workflow, marketplace and pack-station suites; their stations scan the label
+  before the pieces. `camera.e2e.test.ts`: the nine tests of M38c's session window now read lot 1's
+  recording (`recordingOf`) and cut it by its id. `labels.e2e.test.ts`: orders are booked before
+  "Ready for label" lists them and before a label prints, and the station is label first
+  (`labelled`, `pieceIn`). `domain.test.ts`: check 4 is D-954's rule now.
+- **Fixed (found by those tests):**
+  - **A camera's delete and a label scan deadlocked** (M51). The delete locked the camera with
+    `for update`, then waited for the packing; the label scan held the packing and inserted a
+    lot's recording, whose key check on the camera waited for the delete. One of them failed with
+    a 500. The delete now locks the camera with `for no key update` (`camera-settings.service.ts`),
+    and M38c's W1 test (a delete racing the scan that starts a recording) passes again.
+  - **The mother would have read every brand as `version_mismatch` once M58 ships.** It expected
+    the hash of the journal's last entry, but a brand's newest migration row is the one with the
+    greatest `when`, and after D-1052 that is M58's 0184, not the hero's 0185. `expectedBrandSchema`
+    takes the greatest `when` (`brands/reader.ts`, `reader.test.ts`).
+- **Gate:** the full suite (`vitest run`, Gotenberg up): 5,084 passed, then the mother's 3 failures
+  fixed (58 passed); `check:migrations` PASS. `pnpm verify` is run on this commit before M59
+  starts.
+- **Follow-ups:**
+  - "Mark printed" (M41, `POST /v1/orders/mark-printed`) writes no print job, so D-928's Pack still
+    refuses an order marked printed. The owner to say whether "Mark printed" should count as the
+    label (owner: human).
+  - Three camera tests (an order whose only scans were refused, the desk's own camera, N2/N4)
+    still assert that M38c's window stays empty, which since M51 is always so: rewrite them on lot
+    recordings (owner: claude).
+- **New dependencies:** none.
+
+## 2026-12-07 · M59 · Customer returns after delivery, and courier exchanges · done
+
+- **Asked (the owner, 2026-12-07):** a way to take back a delivered order, and a way to mark a
+  Steadfast exchange, whose API has no exchange. Answers: the agent chooses refund or credit; the
+  buyer bears the delivery charge; ask Steadfast for the pickup first, by hand if it refuses. And
+  one rule: the buyer never asks for a return, refund or exchange themselves; they call, and the
+  agent does everything in the console (D-1054).
+- **Delivered, Part A (customer returns, buyer credit, refunds):**
+  - On a delivered order's returns card, "New customer return": the pieces coming back, the
+    reason, how they come back (the courier picks them up, asked of Steadfast from a job and booked
+    by hand if refused; the buyer sends them; the buyer brings them), the return charge (default the
+    delivery charge) and refund or credit. Nothing posts until the return station receives them.
+  - Received at the station (by the order's label or number): the pieces back on the shelf at
+    their dispatch cost, the sale reversed, the buyer owed what they paid for the pieces less the
+    charge (never a short collection's share, D-1060), as credit or a refund request. Every piece
+    back makes the order `returned`.
+  - Buyer credit: a balance per buyer, held in Customer advance. "Use credit" on a later order
+    lowers its COD; that order's cancel or return gives it back; accounts pays refunds from a
+    wallet (the Buyer refunds tab of Accounts → Advances).
+- **Delivered, Part B (courier exchanges):**
+  - "New exchange" (`/orders/:id/exchange`): the pieces coming back and the new pieces from the
+    product picker, with a live summary (credit, new pieces, delivery charge, what the rider
+    collects, what is left for the buyer). It creates the exchange order, marked Exchange, confirmed,
+    with the credit as its advance; the original's delivery charge unless changed.
+  - Booked by hand by default (Settings → Order workflow → "Book an exchange"): the order's parcel
+    shows the details to copy into Steadfast's panel, and the consignment ID typed back is checked
+    with Steadfast; its label prints only then.
+  - Delivered, the exchange swaps: the original becomes `exchange`, its pieces' sale reversed into
+    the credit, the exchange order's delivery spends it. Refused or cancelled, it is called off with
+    nothing posted. A courier's "partly delivered" on it waits for a person (D-1068).
+  - The return station opens the old pieces by either order's label once the exchange is
+    delivered; a missing piece is a courier claim; the leftover is then the buyer's credit or a
+    refund.
+- **Verification:** `pnpm verify` exit 0 in 465 s on 2495999f (364 files, 5,193 tests passed, 3 skipped; the console's first download 249.9 of 250 KB). Acceptance checks 1 to 8 PASS (the Verification Report in this
+  session): `takebacks.e2e.test.ts` (checks 1 to 3), `exchange.e2e.test.ts` (checks 4 to 7, the
+  ledger audit's C1, W1 and W3), the domain property tests, `courier.adapter.test.ts`; e2e:
+  `returns-exchange.stack.ts` 3 passed, screenshots in `docs/review/M59/`.
+- **Auditors:** ledger-auditor on Part A (its warnings fixed in 5785c52e, D-1061 to D-1064) and
+  on Part B: 1 critical and 3 warnings, then two re-checks; final 0 critical, 1 warning (W2, a follow-up)
+  (D-1068). acceptance-auditor: READY (its first pass found D-1058 claiming an unbuilt webhook store, corrected).
+- **Found by the stack spec and fixed:** the exchange page quoted the original's delivery charge
+  while the server charged the zone's rate; a sales agent got "Not found." booking a parcel or
+  typing a consignment ID for their own order (D-1066); the summaries' lists unreadable to a
+  screen reader (axe). By verify: a SKU on a return was not counted as in use (D-621). By the
+  acceptance audit: the exchange's "no booking job" counted a queue that does not exist.
+- **Decisions:** D-1053 to D-1068; UNVERIFIED rows for Steadfast's `create_return_request` and
+  its statuses for a parcel marked Exchange.
+- **New dependencies:** none.
+- **Deviations from the milestone spec:** a customer return is not opened on a partly delivered
+  order (D-1054: the courier is still bringing the rest back, and an outcome review may correct
+  it). Steadfast's `return_request` webhook is not read: its body is undocumented (D-1058, D-1067).
+  `health.e2e.test.ts`'s teardown got the 60 s other harness suites have (it passed 10 s twice
+  under the whole suite on this machine).
+- **Follow-ups:**
+  - Decided 2026-12-08 (D-1069): the leftover is paid at the station receipt as built. The owner
+    will send the rest of the customer policy ("customer can get only …") (owner: human).
+  - After the deploy, read the first real exchange's Steadfast statuses and the first pickup
+    request's answer from the brand's records (`courier.consignment_events`, the take-back's
+    `courier_request_*`) against D-1053 and D-1058; fix if they differ (owner: claude).
+  - A list of exchange orders whose courier word is held, for someone to work (owner: claude).
+  - The console's first download has 0.1 KB of its budget left: the next screen on the first
+    route must make room (owner: claude).
+  - Dark-theme pictures for three review shots (workflow setting, unknown consignment, return
+    opened) (owner: claude).
+  - D-1067's ten and D-1068's: W2 (an exchange's credit released by a later partial return goes to
+    Other payables), the go-ahead on booking a colleague's order, a refund to GA4/Meta for returns,
+    reading Steadfast's `return_request` events (owner: claude).
+- **Next:** merge M58 and M59 (this branch carries M58, not yet on main), then deploy.

@@ -1,0 +1,1 @@
+ALTER TABLE "courier"."collection_adjustments" ADD COLUMN "effective_on" date;

@@ -256,6 +256,26 @@ export async function journalById(
   return rows[0];
 }
 
+/** A source's journals that no reversal points at, oldest first (M58: an order's live bookings). */
+export async function liveJournalsOfSource(
+  tx: Tx,
+  orgId: string,
+  sourceType: string,
+  sourceId: string,
+): Promise<{ id: string; idempotency_key: string; business_date: string }[]> {
+  return tx.execute<{ id: string; idempotency_key: string; business_date: string }>(sql`
+    select j.id, j.idempotency_key, j.business_date::text as business_date
+    from ledger.journals j
+    where j.org_id = ${orgId} and j.source_type = ${sourceType} and j.source_id = ${sourceId}
+      and j.reverses_journal_id is null
+      and not exists (
+        select 1 from ledger.journals r
+        where r.org_id = j.org_id and r.reverses_journal_id = j.id
+      )
+    order by j.created_at, j.id
+  `);
+}
+
 export async function reversalOf(tx: Tx, orgId: string, id: string): Promise<string | undefined> {
   const rows = await tx.execute<{ id: string }>(sql`
     select id from ledger.journals where org_id = ${orgId} and reverses_journal_id = ${id}

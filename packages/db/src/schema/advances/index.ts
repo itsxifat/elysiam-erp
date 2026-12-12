@@ -229,7 +229,10 @@ export const orderReturns = sales.table(
       .notNull()
       .references(() => organizations.id, { onDelete: 'restrict' }),
     orderId: uuid('order_id').notNull(),
-    /** `return` (a parcel received back) or `exchange` (a delivered order swapped). */
+    /**
+     * `return` (a parcel received back), `exchange` (a delivered order swapped) or, M59
+     * (D-1054), `customer_return` (pieces the buyer gave back after delivery).
+     */
     kind: text('kind').notNull(),
     reasonCode: text('reason_code').notNull(),
     /** The free-text reason the transition carried. */
@@ -251,7 +254,7 @@ export const orderReturns = sales.table(
       columns: [table.orgId, table.orderId],
       foreignColumns: [orders.orgId, orders.id],
     }).onDelete('restrict'),
-    check('order_returns_kind', sql`${table.kind} in ('return', 'exchange')`),
+    check('order_returns_kind', sql`${table.kind} in ('return', 'exchange', 'customer_return')`),
     check(
       'order_returns_reason_code',
       sql`${table.reasonCode} in ('customer_refused', 'customer_unreachable', 'wrong_address', 'changed_mind', 'size_issue', 'quality_issue', 'wrong_item', 'damaged_in_transit', 'late_delivery', 'price_dispute', 'other')`,

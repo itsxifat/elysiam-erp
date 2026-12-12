@@ -1403,6 +1403,8 @@ describe('what the M15 ledger audit found', () => {
   });
 
   it('M2: a delivery the courier gave no figure for is in the stuck queue at once', async () => {
+    // With M58's reviews off (the brand's switch): with them on, the review is who waits on it.
+    await reviewsOn(false);
     const order = await seedShippedOrder(ORG_A);
     await onZone(order, zoneInside, courierA);
     const id = await book(order);
@@ -1412,6 +1414,26 @@ describe('what the M15 ledger audit found', () => {
     expect(queue.items.find((item) => item.consignmentId === id)?.reasons).toEqual([
       'unposted_delivery',
     ]);
+    await reviewsOn(true);
+  });
+
+  it('M58: a partial held for its outcome review is in the review queue, not the stuck one', async () => {
+    await reviewsOn(true);
+    const order = await seedShippedOrder(ORG_A);
+    await onZone(order, zoneInside, courierA);
+    const id = await book(order);
+    await webhook(id, 'part_handed', { collectedPoisha: null });
+
+    const queue = await stuck.list(context(), request(), { thresholdDays: 3 });
+    expect(queue.items.some((item) => item.consignmentId === id)).toBe(false);
+    const [review] = await withSystem(
+      async (tx) =>
+        tx.execute<{ status: string }>(sql`
+          select status from courier.outcome_reviews where org_id = ${ORG_A} and consignment_id = ${id}
+        `),
+      { orgId: ORG_A },
+    );
+    expect(review?.status).toBe('open');
   });
 
   it('M2: a parcel the courier returned and the warehouse never received is listed after N days', async () => {
@@ -1925,3 +1947,16 @@ describe('an order cannot move to another courier while a parcel is booked (audi
     await expect(guard(courierB)).resolves.toBeUndefined();
   });
 });
+
+/** M58: the brand's outcome review switch, as Settings → Workflow saves it. */
+async function reviewsOn(on: boolean): Promise<void> {
+  await withSystem(
+    async (tx) =>
+      tx.execute(sql`
+        insert into sales.workflow_settings (org_id, updated_by, reviews_enabled)
+        values (${ORG_A}, 'usr_test', ${on})
+        on conflict (org_id) do update set reviews_enabled = ${on}
+      `),
+    { orgId: ORG_A },
+  );
+}

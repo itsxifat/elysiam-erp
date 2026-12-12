@@ -21,6 +21,7 @@ import {
   type HttpHarness,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { FILES_API, type FilesApi } from '../files/files.api.js';
 import { resetFilesEnv } from '../files/files.config.js';
 import { FILES_QUEUE_DEFINITIONS } from '../files/files.queues.js';
@@ -92,7 +93,7 @@ async function confirmedOrder(
   lines: readonly { sku: Sku; qty: number }[],
   createdBy = admin.userId,
 ): Promise<{ id: string; orderNo: string }> {
-  return seedOrder(ORG_A, {
+  const order = await seedOrder(ORG_A, {
     status: 'confirmed',
     customerId,
     createdBy,
@@ -104,6 +105,9 @@ async function confirmedOrder(
       unitPricePoisha: 150_000n,
     })),
   });
+  // The hub's order of work (D-928): the station opens an order whose label was printed.
+  await printLabelsForTest({ orgId: ORG_A, orderId: order.id, userId: admin.userId });
+  return order;
 }
 
 type Json = Record<string, unknown>;
@@ -121,7 +125,23 @@ async function call(
   };
 }
 
-const open = (actor: RoleClient, input: Json) => call(actor, 'POST', '/v1/packing/sessions', input);
+/**
+ * Opens an order at the table. Since M51 (D-930) the parcel's label starts the lot's recording
+ * before any piece is taken: an order opened by its id rather than by its label has the label
+ * (its order number) scanned next, as the packer does. Opened by a code, that code is the label.
+ */
+const open = async (actor: RoleClient, input: Json) => {
+  const opened = await call(actor, 'POST', '/v1/packing/sessions', input);
+  const session = opened.body.session as
+    { id: string; status: string; orderNo: string } | undefined;
+  if ('orderId' in input && opened.status === 200 && session?.status === 'open') {
+    const scans = (opened.body.scans as { outcome: string }[] | undefined) ?? [];
+    if (!scans.some((entry) => entry.outcome === 'label')) {
+      await scan(actor, session.id, session.orderNo);
+    }
+  }
+  return opened;
+};
 
 const scan = (actor: RoleClient, sessionId: string, code: string, scanId = randomUUID()) =>
   call(actor, 'POST', `/v1/packing/sessions/${sessionId}/scans`, { scanId, code });
@@ -276,7 +296,10 @@ async function numbered(order: { id: string }, orderNo: string): Promise<string>
       return id;
     },
     { orgId: ORG_A },
-  );
+  ).then(async (id) => {
+    await printLabelsForTest({ orgId: ORG_A, orderId: id, userId: admin.userId });
+    return id;
+  });
 }
 
 /** The words a refused statement failed with, from the driver's error under Drizzle's. */
@@ -430,6 +453,8 @@ describe('the packing station (M38b check 1, M38 check 5)', () => {
       'over',
       'accepted',
       'accepted',
+      // The opening scan: the slip's order number is the parcel's label (D-930).
+      'label',
     ]);
     expect(view.progress).toMatchObject({ unitsPacked: 2, complete: true });
     expect(JSON.stringify(view)).not.toMatch(/cost|wac/i);
@@ -698,6 +723,7 @@ describe('the packing station after the ledger audit (M38b)', () => {
         },
       ],
     });
+    await printLabelsForTest({ orgId: ORG_A, orderId: theirs.id, userId: admin.userId });
     expect((await open(packer, { orderId: theirs.id })).status).toBe(200);
     let newest = '';
     for (let n = 0; n < 3; n += 1) {
@@ -768,7 +794,11 @@ describe('the packing station after the ledger audit (M38b)', () => {
       ),
     ).toMatch(/permission denied/);
     const view = (await call(packer, 'GET', `/v1/packing/sessions/${sessionId}`)).body;
-    expect((view.scans as unknown[]).length).toBe(1);
+    // The label that started the lot (D-930) and the piece.
+    expect((view.scans as { outcome: string }[]).map((entry) => entry.outcome)).toEqual([
+      'accepted',
+      'label',
+    ]);
   });
 });
 

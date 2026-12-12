@@ -1562,3 +1562,55 @@ The owner's request of 2026-11-10 (plan: `docs/plans/M57.md`; D-1000 to D-1022).
 6. With the switch on, a rule with a `mistakes` block pays less by exactly the confirmed mistakes, never below zero, in a payroll run on real Postgres; a review changed after approval leaves the award; with the switch off the same run pays the full bonus.
 7. A staff member's page shows the comparison table with headline figures only, and colleagues' names hidden when the brand setting says so.
 8. `pnpm verify` green; `staff-activity.stack.ts` with screenshots in `docs/review/M57/`; ledger-auditor (permissions, tenancy, payroll); acceptance-auditor.
+
+## M58: Courier outcome reviews
+
+The owner's request of 2026-11-18 (plan: `docs/plans/M58.md`; D-1037 to D-1045). Depends on: M15, M17, M41, M47, M50, M51.
+
+Steadfast reports `partial_delivered` whenever its rider collected anything, usually only the delivery charge with every piece coming back, and `cancelled` when nothing was collected; its partial's `cod_amount` is the full COD (D-1031). The ERP booked those as sales of every piece at the full COD.
+
+**Build**
+
+- **No booking on a courier's partial:** any courier's `partial_delivered` posts nothing and opens an outcome review; a courier's return moves the order to `return_in_transit` as before and opens one too. The review follows the courier's word until it is done and is flagged when the courier changes it afterwards.
+- **Assignment:** a review is offered to the order's own agent when active, else to the least-loaded active person (M41's countdown, decline and expiry), from its own task and offer tables; a dock card, a Reviews tab, the team board, staff activity counts.
+- **The review screen:** call the buyer and log the attempts; record took everything, took some (per line), returned everything with the delivery charge paid (full or part), or returned everything with nothing paid; price each kept line (order, regular, flash or typed price) with the offers the kept pieces qualify for; the total paid is worked out and shown beside the courier's figure.
+- **Books:** a delivery, a partial delivery or a paid return (Dr Courier receivable / Cr Delivery charge income, new) from the review's figures; the delivery charge paid is delivery income; the total paid is the parcel's collected amount.
+- **Corrections:** an order already booked on the courier's word (and a review redone by an org admin) gets a true-up journal, an append-only collection adjustment the settlement reads, the status that follows the truth (six new machine rows, three review triggers) and corrected buyer counters; a backfill command opens reviews for the existing orders.
+- **Return station:** waits for an open partial review; afterwards expects exactly the pieces not kept.
+- **Steadfast's clock:** its `updated_at` is Dhaka time.
+
+**Acceptance checks**
+
+1. A Steadfast `partial_delivered` webhook opens a review and posts no journal; a `cancelled` moves the order to `return_in_transit` and opens one; a `delivered` opens none.
+2. A review is offered to the order's own agent when active, else to the least-loaded active person, never to an idle or away one; decline and expiry move it on; accept is atomic; two people taking it: exactly one succeeds.
+3. Each outcome books as the plan's table on real Postgres (a kept piece re-priced after losing a bundle offer; a paid return of part of the charge; a plain return; a full delivery reported as partial), and the parcel's collected amount equals the total paid.
+4. Correcting an order booked on the courier's word (`partially_delivered`, and `returned` after a D-1028 take-back) lands every account where the review-first booking does (property test and real Postgres); a settlement line for the corrected amount matches.
+5. The return station refuses a bag whose partial review is open, and once it is done expects exactly the pieces not kept.
+6. A courier's word that changes after the review moves nothing and flags the review.
+7. Steadfast's `updated_at` "2026-11-10 15:55:21" is stored as 09:55:21 UTC.
+8. The backfill command run twice on a copy of Elysiam's data opens each review once.
+9. `pnpm verify` green; ledger-auditor (ledger, inventory, permissions); `outcome-review.stack.ts` with screenshots in `docs/review/M58/`; acceptance-auditor.
+
+## M59: Customer returns after delivery, and courier exchanges
+
+The owner's request of 2026-12-07 (plan: `docs/plans/M59.md`; D-1053 to D-1059). Depends on: M17, M50, M51, M58. Built in two parts: M59a (customer returns, buyer credit and refunds) and M59b (courier exchanges).
+
+Steadfast's API guide (21 endpoints) has no exchange: an exchange parcel is booked in its panel, delivered to the customer, and the old pieces come back under a consignment the ERP calls delivered, which the return station refuses. A delivered order cannot be returned at all.
+
+**Build**
+
+- **Customer return:** on a delivered or partly delivered order, the pieces coming back, the reason, how they come back (courier pickup through the API where the courier takes it, else booked by hand; sent by the customer; in hand) and the return charge the customer bears. Nothing posts until the pieces reach the return station.
+- **What the buyer is owed:** the returned pieces' value as delivered less the charge, as a refund accounts pays from a wallet or as credit a later order spends; the agent chooses.
+- **Courier exchange:** the pieces coming back and the new pieces; an EXCHANGE order booked by hand in the courier's panel by default (its consignment ID entered and checked); the swap posts when it is delivered, and is called off when it comes back.
+- **Return station:** opens a take-back by the original's label, the exchange's label or the order number, and receives what came back.
+
+**Acceptance checks**
+
+1. A customer return opened on a delivered 2-piece order posts nothing. Received at the station by its order number with 1 piece back, it books Dr Inventory / Cr COGS at the dispatch cost and Dr Sales revenue N / Cr Customer advance N − C / Cr Delivery charge income C. The order stays delivered with 1 piece, and the second piece returned later makes it `returned`. The trial balance is 0 (real Postgres and the property test).
+2. A refund paid from a wallet clears the buyer's balance and cannot be paid twice or above the balance. Credit spent on a later order lowers its COD; that order's cancel gives it back; two orders racing for the same credit: exactly one gets it.
+3. A courier pickup sends Steadfast's return request from a job, never in a transaction. A refusal leaves "book by hand" with Steadfast's words; an acceptance records its request.
+4. An exchange of a delivered order creates a confirmed EXCHANGE order with COD `new + charge − credit`, booked by hand. Its label is refused until a consignment ID Steadfast knows is entered.
+5. A Steadfast `delivered` webhook for the exchange moves the original to `exchange` and books the swap before the exchange's delivery. Either label at the station receives the old pieces into stock, and a missing piece becomes a courier claim. The trial balance is 0 and Customer advance holds only the leftover.
+6. The exchange refused calls it off. The original's journals and status are unchanged and nothing is left in Customer advance.
+7. The station still refuses a delivered order with no take-back, and refuses an exchange's bag with the reason while the exchange is not delivered.
+8. `pnpm verify` green; ledger-auditor (ledger, inventory, permissions, tenancy); `returns-exchange.stack.ts` with screenshots in `docs/review/M59/`; acceptance-auditor.

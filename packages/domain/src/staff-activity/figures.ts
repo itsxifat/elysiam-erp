@@ -63,7 +63,9 @@ export function actionsOf(parts: {
     parts.calls.answered +
     parts.packing.packed +
     // A return closed at the station books its receipt (M51), so the receipt alone counts.
-    parts.returns.received
+    parts.returns.received +
+    // A saved outcome review books what the buyer paid (M58): a decision a mistake can be in.
+    parts.returns.reviewsDone
   );
 }
 
@@ -81,7 +83,8 @@ function desksOf(parts: {
         parts.orders.taken +
         parts.orders.confirmed +
         parts.orders.cancelled +
-        parts.orders.callAttempts,
+        parts.orders.callAttempts +
+        parts.returns.reviewsDone,
     ],
     ['inbox', parts.inbox.messagesSent + parts.inbox.notes],
     ['calls', parts.calls.outbound + parts.calls.inbound],

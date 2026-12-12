@@ -161,7 +161,8 @@ export class CustomersService {
    * caller's reach is reported as missing rather than as forbidden — the same answer RLS
    * gives across orgs, so the error cannot be used to enumerate buyers.
    */
-  private async assertVisible(
+  /** A 404 for a buyer the caller may not see (M59's buyer credit reads it too). */
+  async assertVisible(
     tx: Tx,
     context: ActiveContext,
     request: object,

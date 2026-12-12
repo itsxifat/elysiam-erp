@@ -292,6 +292,18 @@ const en = {
   'rs.receive.reasonCode': 'Why it came back',
   'rs.receive.chooseReason': 'Choose a reason',
   'rs.receive.reason': 'What happened',
+  // M59 (D-1054): a delivered order's customer return, received here as its own inspection.
+  'rs.takeback.badge': 'Customer return',
+  'rs.takeback.detail':
+    'The buyer gave these back after delivery. What they are owed is booked when you receive them.',
+  'rs.takeback.reason': 'The agent’s reason',
+  'rs.takeback.received': 'Customer return received',
+  // M59 (D-1057): the old pieces of an exchange, back with the exchange parcel's rider.
+  'rs.takeback.exchangeBadge': 'Exchange',
+  'rs.takeback.exchangeOf': 'Old pieces of {no}, back with exchange parcel {parcel}',
+  'rs.takeback.exchangeDetail':
+    'The exchange parcel was delivered and its rider brought these back. A piece missing from the bag is claimed from the courier.',
+  'rs.takeback.exchangeReceived': 'Exchange: old pieces received',
   'rs.receive.damagedShelf': 'Damaged shelf',
   'rs.receive.damagedShelfHint': 'Where the damaged pieces wait until someone writes them off.',
   'rs.receive.chooseShelf': 'Choose the shelf',

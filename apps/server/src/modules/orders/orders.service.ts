@@ -19,13 +19,11 @@ import {
   applicableAdvance,
   add,
   businessDate,
-  computeExchangeReturn,
   computeOrderTotals,
   formatOrderNo,
   holdsStock as holdsStockNow,
   mulQty,
   normalizeBdPhone,
-  orderExchangeDraft,
   orderPeriodFor,
   orderPrefixFor,
   placedForOf,
@@ -37,6 +35,8 @@ import {
   withinPostingWindow,
   type OrderStatus,
   type OrderTrigger,
+  REVIEW_ONLY_TRIGGERS,
+  TAKEBACK_ONLY_TRIGGERS,
 } from '@elysium/domain';
 import { planFlashLines, type FlashOffer } from '@elysium/domain/promo';
 import { sql } from 'drizzle-orm';
@@ -54,7 +54,6 @@ import {
   type IamApi,
 } from '../iam/iam.api.js';
 import { INVENTORY_API, type InventoryApi } from '../inventory/inventory.api.js';
-import { LEDGER_API, type LedgerApi } from '../ledger/ledger.api.js';
 import { CustomersService } from './customers.service.js';
 import { addNumber, sourceForOrder } from './numbers.helpers.js';
 import { HandoverGuardRegistry } from './ports/handover-guard.port.js';
@@ -68,7 +67,7 @@ import { orderQueueSql } from './queues.js';
 import * as desk from './desk.repository.js';
 import { checkedArea } from './area.helpers.js';
 import * as repo from './orders.repository.js';
-import { orderLevelDiscount } from './revenue.js';
+import { TakebacksService } from './takebacks.service.js';
 import {
   deskActScopeFor,
   deskActScopeSql,
@@ -181,6 +180,9 @@ export interface OrderView {
     readonly deliveryChargePoisha: string;
     readonly advancePaidPoisha: string;
     readonly codAmountPoisha: string;
+    /** M59 (D-1055): the buyer's credit on the order, inside the advance, and what delivery spent. */
+    readonly buyerCreditPoisha: string;
+    readonly buyerCreditSpentPoisha: string;
   };
   readonly holdReason: string | null;
   readonly cancelReason: string | null;
@@ -270,6 +272,8 @@ function toOrderView(row: repo.OrderRow): OrderView {
       deliveryChargePoisha: String(row.delivery_charge_poisha),
       advancePaidPoisha: String(row.advance_paid_poisha),
       codAmountPoisha: String(row.cod_amount_poisha),
+      buyerCreditPoisha: String(row.buyer_credit_poisha),
+      buyerCreditSpentPoisha: String(row.buyer_credit_spent_poisha),
     },
     holdReason: row.hold_reason,
     cancelReason: row.cancel_reason,
@@ -411,7 +415,6 @@ export class OrdersService {
   constructor(
     @Inject(CATALOG_API) private readonly catalog: CatalogApi,
     @Inject(INVENTORY_API) private readonly inventory: InventoryApi,
-    @Inject(LEDGER_API) private readonly ledger: LedgerApi,
     @Inject(PROMO_PORT) private readonly promo: PromoPort,
     @Inject(IAM_API) private readonly iam: IamApi,
     private readonly customers: CustomersService,
@@ -422,6 +425,8 @@ export class OrdersService {
     @Inject(TEAM_API) private readonly team: TeamApi,
     // M46 (D-808): an order in several lots is shipped by hand only once every lot is scanned.
     private readonly handover: HandoverGuardRegistry,
+    // M59 (D-1056): a courier exchange's plan and its take-back.
+    private readonly takebacks: TakebacksService,
   ) {}
 
   // --- reads --------------------------------------------------------------------
@@ -533,6 +538,8 @@ export class OrdersService {
         // M50: the offers on the order now, and the packed order it replaced or that replaced it.
         const appliedOffers = await this.promo.appliedOnOrder(tx, context.orgId, order.id);
         const links = await repo.replacementLinks(tx, context.orgId, order.id);
+        // M59 (D-1056): the order an exchange order exchanges, and the exchanges raised from it.
+        const exchanges = await repo.exchangeLinks(tx, context.orgId, order.id);
         return {
           ...toOrderView(order),
           lines: lines.map(toLineView),
@@ -543,6 +550,8 @@ export class OrdersService {
           appliedOffers,
           replaces: links.replaces,
           replacedBy: links.replacedBy,
+          exchangeOf: exchanges.exchangeOf,
+          exchangedBy: exchanges.exchangedBy,
         };
       }),
     );
@@ -2382,31 +2391,22 @@ export class OrdersService {
   // --- exchange -----------------------------------------------------------------
 
   /**
-   * Exchange a delivered order for a replacement (§9's last transition row, check 7).
+   * A courier exchange of a delivered order (M59, D-1056), after the buyer's call: never offered
+   * to the buyer (the owner, 2026-12-07).
    *
-   * Four things in one transaction, in this order and for these reasons:
+   * The agent names the old pieces and the new ones. In one transaction:
    *
-   * 1. **The units come back at their dispatch cost**, through
-   *    `INVENTORY_API.receiveCustomerReturn`. Today's average would let a price rise
-   *    between delivery and exchange create inventory value out of a swap.
-   * 2. **The journal** `orderExchangeDraft` undoes the sale of those units against the
-   *    accounts that received it: Dr Inventory / Cr COGS and Dr Sales revenue / Cr
-   *    Customer advance. The buyer's money becomes a credit, not a refund.
-   * 3. **The original moves to `exchange`** through the domain machine, with
-   *    `callerHandlesExchange` set — the machine declares the `create_exchange_order`
-   *    effect and this method is the one performing it, which the flag makes explicit
-   *    rather than assumed.
-   * 4. **The replacement is a new order** with `exchange_of_order_id` set and the credit
-   *    applied as its advance. It is `pending`, and it confirms, ships and delivers
-   *    through the ordinary path — which is what makes its revenue, its COGS and its
-   *    collection post by rules that already exist. The price difference is not a
-   *    journal at all: it is the replacement's COD, `items − discount + delivery −
-   *    advance`, and whatever the credit does not cover stays on the balance sheet.
+   * 1. **The plan** (`TakebacksService.planExchangeIn`): what may come back, and the credit it
+   *    gives, fixed now (what the buyer paid for the pieces, D-1060).
+   * 2. **The exchange order** (B), created with `exchange_of_order_id` set and the credit as its
+   *    advance, so its COD is `new + charge − credit`, never below nothing (the rest of the credit
+   *    is the buyer's at the swap). Confirmed: its parcel is booked by hand in the courier's panel
+   *    by default (D-1053), or through the API.
+   * 3. **The take-back** carrying the exchange. Nothing posts on the original until B is
+   *    delivered (the swap, in B's delivery); a B cancelled or refused calls it off.
    *
-   * The lines' `delivered_qty` is reduced as `returned_qty` grows, because
-   * `order_lines_fulfilled_within_qty` keeps their sum within the quantity ordered — a
-   * fully delivered line that gained a returned unit without losing a delivered one is a
-   * row the database refuses, and rightly: it would claim more units left than existed.
+   * An exchange in person is a customer return in hand with credit, then a new order that uses
+   * the credit (D-1059): it needs no route of its own.
    */
   async exchange(
     context: ActiveContext,
@@ -2417,128 +2417,8 @@ export class OrdersService {
     return mapOrderErrors(async () =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
         const order = await this.lockForAct(tx, context, request, id, 'exchange');
-        const occurredAt = this.postingInstant(
-          input.occurredAt === undefined ? undefined : new Date(input.occurredAt),
-        );
-        const lines = await repo.orderLines(tx, context.orgId, order.id);
-
-        /*
-         * The domain aggregates the request by SKU before it checks anything.
-         *
-         * A body naming one SKU twice used to pass a per-entry "is this more than was
-         * delivered" test twice over, and the journal then credited COGS with twice the
-         * cost while inventory's dedupe key wrote the movement once — a balanced journal,
-         * a trial balance still at zero, and a replacement order free of charge. See
-         * `computeExchangeReturn`.
-         */
-        const returned = computeExchangeReturn({
-          returning: input.returnLines,
-          lines: lines.map((line) => ({
-            skuId: line.sku_id,
-            qty: line.qty,
-            deliveredQty: line.delivered_qty,
-            returnedQty: line.returned_qty,
-            unitPricePoisha: poisha(BigInt(line.unit_price_poisha)),
-            lineDiscountPoisha: poisha(BigInt(line.discount_poisha)),
-            dispatchUnitCostPoisha: poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0')),
-          })),
-          // The credit is what the delivery booked on these units, the order's own discount
-          // included (D-1034): without it a whole-order discount came back as store credit.
-          orderDiscountPoisha: poisha(orderLevelDiscount(order, lines)),
-        });
-
-        const locationId = await this.fulfilmentLocation(tx, context, order, input.locationId);
-
-        const received = await this.inventory.receiveCustomerReturn(
-          tx,
-          { orgId: context.orgId, userId: context.userId },
-          {
-            orderId: order.id,
-            locationId,
-            occurredAt,
-            lines: returned.lines.map((entry) => ({
-              skuId: entry.skuId,
-              qty: entry.qty,
-              dispatchUnitCostPoisha: entry.dispatchUnitCostPoisha,
-            })),
-            memo: `Order ${order.order_no} exchange`,
-          },
-        );
-
-        /*
-         * Movements first, and the journal relieves what they actually wrote.
-         *
-         * `receiveCustomerReturn` is idempotent on `order:<id>:return:<sku>:<location>`, so
-         * a replay writes nothing and still reports a value. Zero created movements with a
-         * value to post therefore means these units are already back on the shelf for this
-         * order — and posting the journal anyway would put cost into inventory a second
-         * time. Refused as retryable rather than absorbed, the way `dispatch` refuses a
-         * moved average.
-         */
-        const returnedValue = BigInt(received.valuePoisha);
-        if (returnedValue > 0n && received.movementIds.length === 0) {
-          throw new OrdersError(
-            'ORDER_COST_MOVED',
-            'Those units are already back in stock for this order, so the exchange cannot be recorded again.',
-          );
-        }
-
-        const accounts = await this.transitions.accountsFor(tx, context.orgId, [
-          'inventory',
-          'cogs',
-          'sales_revenue',
-          'customer_advance',
-        ]);
-        const pick = (subtype: 'inventory' | 'cogs' | 'sales_revenue' | 'customer_advance') => {
-          const account = accounts.get(subtype);
-          if (account === undefined) {
-            throw new OrdersError(
-              'LEDGER_ACCOUNT_NOT_FOUND',
-              `This organization has no ${subtype} account.`,
-            );
-          }
-          return account;
-        };
-
-        await this.ledger.post(
-          tx,
-          { orgId: context.orgId, userId: context.userId },
-          orderExchangeDraft({
-            orderId: order.id,
-            occurredAt,
-            inventory: pick('inventory'),
-            cogs: pick('cogs'),
-            salesRevenue: pick('sales_revenue'),
-            customerAdvance: pick('customer_advance'),
-            // The value the movements recorded, not the value the request implied: the two
-            // agree by construction, and taking the movements' figure is what keeps them
-            // unable to disagree if that construction ever changes.
-            returnedCostPoisha: poisha(returnedValue),
-            returnedNetItemsPoisha: returned.netItemsPoisha,
-            branchId: order.branch_id,
-            memo: `Order ${order.order_no} exchange`,
-          }),
-        );
-
-        await this.transitions.move(tx, context, request, order, 'exchange', {
-          reason: input.reason,
-          // Why the goods came back (M17, D-234): an exchange is a return too.
-          returnReason: input.returnReason,
-          occurredAt,
-          callerHandlesExchange: true,
-        });
-
-        for (const entry of returned.lines) {
-          await repo.setLineFulfilment(tx, {
-            orgId: context.orgId,
-            orderId: order.id,
-            skuId: entry.skuId,
-            deliveredQty: entry.deliveredQty,
-            returnedQty: entry.returnedQty,
-          });
-        }
-
-        const replacement = await this.createIn(
+        const plan = await this.takebacks.planExchangeIn(tx, context, order, input);
+        const created = await this.createIn(
           tx,
           context,
           request,
@@ -2546,17 +2426,21 @@ export class OrdersService {
             channel: order.channel as CreateOrderInput['channel'],
             customerId: order.customer_id,
             lines: input.lines,
-            ...(input.deliveryChargePoisha === undefined
-              ? {}
-              : { deliveryChargePoisha: input.deliveryChargePoisha }),
+            // The buyer bears the exchange parcel's delivery charge as on the order (the page
+            // quotes it so): never the zone's rate of today, which the page did not show.
+            deliveryChargePoisha:
+              input.deliveryChargePoisha ?? String(order.delivery_charge_poisha),
             ...(order.location_id === null ? {} : { locationId: order.location_id }),
             ...(order.branch_id === null ? {} : { branchId: order.branch_id }),
+            ...(order.courier_id === null ? {} : { courierId: order.courier_id }),
             ...(order.assigned_to === null ? {} : { assignedTo: order.assigned_to }),
-            notes: `Exchange of ${order.order_no}: ${input.reason}`,
+            notes: [`Exchange of ${order.order_no}.`, input.note ?? null]
+              .filter((part): part is string => part !== null)
+              .join(' '),
           },
           {
             exchangeOfOrderId: order.id,
-            creditPoisha: BigInt(returned.netItemsPoisha),
+            creditPoisha: BigInt(plan.paidValuePoisha),
             fallbackShipTo: {
               name: order.ship_name,
               phoneE164: order.ship_phone_e164,
@@ -2569,12 +2453,31 @@ export class OrdersService {
             fallbackDeliveryChargePoisha: BigInt(order.delivery_charge_poisha),
           },
         );
-
+        const takebackId = await this.takebacks.recordExchangeOpened(
+          tx,
+          context,
+          request,
+          order,
+          { id: created.id, orderNo: created.orderNo },
+          plan,
+          input,
+        );
+        const exchangeOrder = await repo.orderForUpdate(tx, context.orgId, created.id);
+        if (exchangeOrder === undefined) throw new Error('the exchange order written here is gone');
+        const confirmed = await this.transitions.move(
+          tx,
+          context,
+          request,
+          exchangeOrder,
+          'confirm',
+          {},
+        );
         return {
           originalOrderId: order.id,
-          replacement,
-          creditPoisha: BigInt(returned.netItemsPoisha).toString(),
-          creditAppliedPoisha: replacement.advancePaidPoisha,
+          takebackId,
+          exchangeOrder: toOrderView(confirmed.order),
+          creditPoisha: plan.paidValuePoisha.toString(),
+          creditUsedPoisha: confirmed.order.advance_paid_poisha,
         };
       }),
     );
@@ -3256,7 +3159,12 @@ function transitionsFor(context: ActiveContext, order: repo.OrderRow) {
   // D-928: §9 keeps `confirmed → shipped` for a courier's own pickup, but a person ships only a
   // packed order, so the order page never offers it.
   const all = transitionsFrom(order.status as OrderStatus).filter(
-    (row) => !(order.status === 'confirmed' && row.trigger === 'ship'),
+    (row) =>
+      !(order.status === 'confirmed' && row.trigger === 'ship') &&
+      // M58: an outcome review applies these; the order page never offers them.
+      !REVIEW_ONLY_TRIGGERS.includes(row.trigger) &&
+      // M59: nor a take-back's receipt's.
+      !TAKEBACK_ONLY_TRIGGERS.includes(row.trigger),
   );
   if (
     !context.roles.includes('sales') ||
@@ -3299,14 +3207,14 @@ const PICKER_PAGE = 24;
  * marketing, org admins): a role that may not type a taka off may not pick a code either
  * (ledger audit C2).
  */
-function assertMayApplyOffers(context: ActiveContext): void {
+export function assertMayApplyOffers(context: ActiveContext): void {
   if (!defineAbilityFor(context).can('read', 'LandingPage')) {
     throw new OrdersError('FORBIDDEN', 'Your role cannot apply offers to an order.');
   }
 }
 
 /** An offer as the editor's panel reads it: money as strings, the word only for who may use it. */
-function toOfferView(offer: OfferView, showCode: boolean) {
+export function toOfferView(offer: OfferView, showCode: boolean) {
   return {
     discountId: offer.discountId,
     method: offer.method,
@@ -3322,7 +3230,7 @@ function toOfferView(offer: OfferView, showCode: boolean) {
   };
 }
 
-function toAppliedView(entry: AppliedDiscountView, showCode: boolean) {
+export function toAppliedView(entry: AppliedDiscountView, showCode: boolean) {
   return {
     discountId: entry.discountId,
     method: entry.method,
@@ -3339,7 +3247,7 @@ function toAppliedView(entry: AppliedDiscountView, showCode: boolean) {
  * a discount paused, two that do not stack); saving without it would change the cash on
  * delivery behind their back, so the edit is refused and the panel shows the offers again.
  */
-function assertAllChosenApply(
+export function assertAllChosenApply(
   chosenIds: readonly string[],
   quote: { readonly applied: readonly { readonly discountId: string }[] },
 ): void {

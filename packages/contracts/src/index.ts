@@ -84,6 +84,8 @@ export type * from './telephony.js';
 export type * from './tracking.js';
 // M41: the order workflow: ownership, presence, desk profiles, calls and auto-assign.
 export * from './workflow.js';
+// M58: courier outcome reviews.
+export * from './outcome-reviews.js';
 // D-913: connecting a courier in one step (choose it, add its keys, default or not).
 export * from './courier.js';
 // M48: a buyer's numbers and the people one number names. The schemas are the

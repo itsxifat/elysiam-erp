@@ -21,6 +21,7 @@ import {
 import { approvalRequests } from '../approvals/index.js';
 import { primaryId, timestamps } from '../columns.js';
 import { fileObjects } from '../files/index.js';
+import { users } from '../iam/index.js';
 import { journals } from '../ledger/index.js';
 import { branches, locations, organizations } from '../org/index.js';
 import { couriers, deliveryZones, orders } from '../orders/index.js';
@@ -1150,5 +1151,318 @@ export const settlementFetchRuns = courier.table(
         and ${table.statementsDuplicate} >= 0 and ${table.statementsRefused} >= 0
         and ${table.statementsCreated} + ${table.statementsDuplicate} + ${table.statementsRefused} = ${table.statementsSeen}`,
     ),
+  ],
+);
+
+/**
+ * A courier outcome review (M58, D-1037 to D-1045).
+ *
+ * A courier's partial delivery or return opens one: a person calls the buyer and records what
+ * happened at the door, and that is what is booked. Steadfast says "partially delivered" whenever
+ * its rider collected anything, usually only the delivery charge with every piece coming back
+ * (D-1031), so its word cannot be booked as a sale.
+ *
+ * One open review per order. The courier's word is kept as it was said (`courier_*`) and follows
+ * the courier until the review is done; a word after that only sets `courier_changed_at`.
+ * Saving records the outcome, the delivery charge paid and the total the rider collected, which
+ * the courier's statement is checked against (`collected_poisha`, or a `collection_adjustments`
+ * row when the parcel already had a figure). A redo by an org admin is a new row with the next
+ * `revision`, naming the review it replaces; the old row stays as it was.
+ *
+ * Who holds it (`assigned_to`) is the review's own owner, never the order's (D-1043).
+ */
+export const outcomeReviews = courier.table(
+  'outcome_reviews',
+  {
+    id: primaryId,
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    orderId: uuid('order_id').notNull(),
+    consignmentId: uuid('consignment_id').notNull(),
+    /** `partial` or `return`: what the courier said. */
+    kind: text('kind').notNull(),
+    /** `open`, `done` or `withdrawn` (the order left the courier's hands another way). */
+    status: text('status').notNull().default('open'),
+    /** How it opened: a courier's word, the one-off backfill, or an org admin's redo. */
+    source: text('source').notNull(),
+    revision: integer('revision').notNull().default(1),
+    /** The review this one redoes. */
+    redoOfReviewId: uuid('redo_of_review_id'),
+
+    courierStatus: text('courier_status').notNull(),
+    courierRawStatus: text('courier_raw_status').notNull(),
+    /** The courier's own amount, never booked: Steadfast's partial carries the full COD. */
+    courierCollectedPoisha: bigint('courier_collected_poisha', { mode: 'bigint' }),
+    courierReportedAt: timestamp('courier_reported_at', {
+      withTimezone: true,
+      mode: 'date',
+    }).notNull(),
+    /** The courier changed its word after the review was done (D-1044's flag). */
+    courierChangedAt: timestamp('courier_changed_at', { withTimezone: true, mode: 'date' }),
+
+    openedAt: timestamp('opened_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    dueAt: timestamp('due_at', { withTimezone: true, mode: 'date' }).notNull(),
+    /** Raised when a bag for this order reached the return station first (D-1042). */
+    urgentAt: timestamp('urgent_at', { withTimezone: true, mode: 'date' }),
+    assignedTo: text('assigned_to').references(() => users.id, { onDelete: 'restrict' }),
+    assignedAt: timestamp('assigned_at', { withTimezone: true, mode: 'date' }),
+
+    callAttempts: integer('call_attempts').notNull().default(0),
+    lastCallOutcome: text('last_call_outcome'),
+    lastCallAt: timestamp('last_call_at', { withTimezone: true, mode: 'date' }),
+    callBackAt: timestamp('call_back_at', { withTimezone: true, mode: 'date' }),
+
+    outcome: text('outcome'),
+    deliveryPaidPoisha: bigint('delivery_paid_poisha', { mode: 'bigint' }),
+    offerDiscountPoisha: bigint('offer_discount_poisha', { mode: 'bigint' }),
+    typedDiscountPoisha: bigint('typed_discount_poisha', { mode: 'bigint' }),
+    /** What the rider collected: goods + delivery − advance. */
+    totalPaidPoisha: bigint('total_paid_poisha', { mode: 'bigint' }),
+    /** The promo discounts chosen for the kept pieces (ids), which take no use (D-924). */
+    discountIds: jsonb('discount_ids')
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    returnReason: text('return_reason'),
+    note: text('note'),
+    statusBefore: text('status_before'),
+    statusAfter: text('status_after'),
+    /** The review's own journal, when it booked anything. */
+    journalId: uuid('journal_id'),
+    doneBy: text('done_by').references(() => users.id, { onDelete: 'restrict' }),
+    doneAt: timestamp('done_at', { withTimezone: true, mode: 'date' }),
+    /** A piece the review called kept came back to the station anyway (D-1028 took it back). */
+    contradictedAt: timestamp('contradicted_at', { withTimezone: true, mode: 'date' }),
+    ...timestamps,
+  },
+  (table) => [
+    unique('outcome_reviews_org_id_id_key').on(table.orgId, table.id),
+    index('outcome_reviews_org_idx').on(table.orgId),
+    index('outcome_reviews_org_order_idx').on(table.orgId, table.orderId),
+    index('outcome_reviews_org_status_due_idx').on(table.orgId, table.status, table.dueAt),
+    index('outcome_reviews_org_assigned_idx').on(table.orgId, table.assignedTo, table.status),
+    index('outcome_reviews_org_done_idx').on(table.orgId, table.doneAt),
+    uniqueIndex('outcome_reviews_open_order_idx')
+      .on(table.orgId, table.orderId)
+      .where(sql`${table.status} = 'open'`),
+    uniqueIndex('outcome_reviews_order_revision_idx').on(
+      table.orgId,
+      table.orderId,
+      table.revision,
+    ),
+    foreignKey({
+      name: 'outcome_reviews_org_id_order_id_fk',
+      columns: [table.orgId, table.orderId],
+      foreignColumns: [orders.orgId, orders.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'outcome_reviews_org_id_consignment_id_fk',
+      columns: [table.orgId, table.consignmentId],
+      foreignColumns: [consignments.orgId, consignments.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'outcome_reviews_org_id_redo_of_fk',
+      columns: [table.orgId, table.redoOfReviewId],
+      foreignColumns: [table.orgId, table.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'outcome_reviews_org_id_journal_id_fk',
+      columns: [table.orgId, table.journalId],
+      foreignColumns: [journals.orgId, journals.id],
+    }).onDelete('restrict'),
+    check('outcome_reviews_kind', sql`${table.kind} in ('partial', 'return')`),
+    check('outcome_reviews_status', sql`${table.status} in ('open', 'done', 'withdrawn')`),
+    check('outcome_reviews_source', sql`${table.source} in ('courier', 'backfill', 'redo')`),
+    check('outcome_reviews_revision', sql`${table.revision} >= 1`),
+    check(
+      'outcome_reviews_outcome',
+      sql`${table.outcome} is null or ${table.outcome} in ('took_all', 'took_some', 'paid_return', 'returned')`,
+    ),
+    check(
+      'outcome_reviews_done_shape',
+      sql`(${table.status} = 'done') = (${table.outcome} is not null and ${table.doneAt} is not null and ${table.doneBy} is not null and ${table.totalPaidPoisha} is not null and ${table.deliveryPaidPoisha} is not null)`,
+    ),
+    check(
+      'outcome_reviews_amounts',
+      sql`coalesce(${table.deliveryPaidPoisha}, 0) >= 0 and coalesce(${table.totalPaidPoisha}, 0) >= 0
+          and coalesce(${table.offerDiscountPoisha}, 0) >= 0 and coalesce(${table.typedDiscountPoisha}, 0) >= 0
+          and coalesce(${table.courierCollectedPoisha}, 0) >= 0`,
+    ),
+    check(
+      'outcome_reviews_call_outcome',
+      sql`${table.lastCallOutcome} is null or ${table.lastCallOutcome} in ('reached', 'no_answer', 'busy', 'wrong_number', 'call_back')`,
+    ),
+    check(
+      'outcome_reviews_assigned_shape',
+      sql`(${table.assignedTo} is null) = (${table.assignedAt} is null)`,
+    ),
+  ],
+);
+
+/** What the review recorded for each line: the pieces kept and their price. */
+export const outcomeReviewLines = courier.table(
+  'outcome_review_lines',
+  {
+    id: primaryId,
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    reviewId: uuid('review_id').notNull(),
+    skuId: uuid('sku_id').notNull(),
+    keptQty: integer('kept_qty').notNull(),
+    /** `order`, `regular`, `flash` or `typed`. */
+    priceSource: text('price_source').notNull(),
+    /** One kept piece's price before offers; the line's own for `order`. */
+    unitPricePoisha: bigint('unit_price_poisha', { mode: 'bigint' }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('outcome_review_lines_org_id_id_key').on(table.orgId, table.id),
+    index('outcome_review_lines_org_idx').on(table.orgId),
+    uniqueIndex('outcome_review_lines_review_sku_idx').on(table.orgId, table.reviewId, table.skuId),
+    foreignKey({
+      name: 'outcome_review_lines_org_id_review_id_fk',
+      columns: [table.orgId, table.reviewId],
+      foreignColumns: [outcomeReviews.orgId, outcomeReviews.id],
+    }).onDelete('restrict'),
+    check('outcome_review_lines_kept', sql`${table.keptQty} >= 0`),
+    check('outcome_review_lines_price', sql`${table.unitPricePoisha} >= 0`),
+    check(
+      'outcome_review_lines_source',
+      sql`${table.priceSource} in ('order', 'regular', 'flash', 'typed')`,
+    ),
+  ],
+);
+
+/**
+ * A review offered to a person (M58, D-1043), as M42's conversation offers (D-748): its own table,
+ * so review offers never mix with new-order offers, their fairness or M57's counts. Offered,
+ * answered once, never removed.
+ */
+export const outcomeReviewOffers = courier.table(
+  'outcome_review_offers',
+  {
+    id: primaryId,
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    reviewId: uuid('review_id').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    status: text('status').notNull().default('offered'),
+    offeredAt: timestamp('offered_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+    respondedAt: timestamp('responded_at', { withTimezone: true, mode: 'date' }),
+    ...timestamps,
+  },
+  (table) => [
+    unique('outcome_review_offers_org_id_id_key').on(table.orgId, table.id),
+    index('outcome_review_offers_org_idx').on(table.orgId),
+    index('outcome_review_offers_org_review_idx').on(table.orgId, table.reviewId),
+    index('outcome_review_offers_org_user_idx').on(table.orgId, table.userId, table.offeredAt),
+    index('outcome_review_offers_org_offered_idx').on(table.orgId, table.offeredAt),
+    uniqueIndex('outcome_review_offers_live_review_idx')
+      .on(table.orgId, table.reviewId)
+      .where(sql`${table.status} = 'offered'`),
+    uniqueIndex('outcome_review_offers_live_user_idx')
+      .on(table.orgId, table.userId)
+      .where(sql`${table.status} = 'offered'`),
+    foreignKey({
+      name: 'outcome_review_offers_org_id_review_id_fk',
+      columns: [table.orgId, table.reviewId],
+      foreignColumns: [outcomeReviews.orgId, outcomeReviews.id],
+    }).onDelete('restrict'),
+    check(
+      'outcome_review_offers_status',
+      sql`${table.status} in ('offered', 'accepted', 'declined', 'expired', 'withdrawn')`,
+    ),
+    check(
+      'outcome_review_offers_answered',
+      sql`(${table.status} = 'offered') = (${table.respondedAt} is null)`,
+    ),
+    check('outcome_review_offers_expiry', sql`${table.expiresAt} > ${table.offeredAt}`),
+  ],
+);
+
+/** A call to the buyer about a review, as M41's verification attempts. Append-only. */
+export const outcomeReviewCalls = courier.table(
+  'outcome_review_calls',
+  {
+    id: primaryId,
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    reviewId: uuid('review_id').notNull(),
+    outcome: text('outcome').notNull(),
+    callBackAt: timestamp('call_back_at', { withTimezone: true, mode: 'date' }),
+    note: text('note'),
+    calledBy: text('called_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    calledAt: timestamp('called_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('outcome_review_calls_org_id_id_key').on(table.orgId, table.id),
+    index('outcome_review_calls_org_idx').on(table.orgId),
+    index('outcome_review_calls_org_review_idx').on(table.orgId, table.reviewId, table.calledAt),
+    index('outcome_review_calls_org_called_idx').on(table.orgId, table.calledBy, table.calledAt),
+    foreignKey({
+      name: 'outcome_review_calls_org_id_review_id_fk',
+      columns: [table.orgId, table.reviewId],
+      foreignColumns: [outcomeReviews.orgId, outcomeReviews.id],
+    }).onDelete('restrict'),
+    check(
+      'outcome_review_calls_outcome',
+      sql`${table.outcome} in ('reached', 'no_answer', 'busy', 'wrong_number', 'call_back')`,
+    ),
+    check(
+      'outcome_review_calls_call_back',
+      sql`(${table.outcome} = 'call_back') = (${table.callBackAt} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * A change to what a courier owes for a parcel, beside its `collected_poisha` (M58, D-1041).
+ *
+ * `collected_poisha` is a delivery's figure, written once (0051, 0067). A paid return collects on
+ * a parcel no delivery booked, and a review correcting a parcel booked at the courier's figure
+ * changes what is owed; both are rows here, never an edit. The settlement matcher and the COD
+ * reconciliation read the figure plus these. Append-only.
+ */
+export const collectionAdjustments = courier.table(
+  'collection_adjustments',
+  {
+    id: primaryId,
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'restrict' }),
+    consignmentId: uuid('consignment_id').notNull(),
+    reviewId: uuid('review_id'),
+    /** Signed: what the courier owes moves by this much. Never zero. */
+    amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
+    /** The accounting date of the booking, which may differ from the courier's report date. */
+    effectiveOn: date('effective_on'),
+    reason: text('reason').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('collection_adjustments_org_id_id_key').on(table.orgId, table.id),
+    index('collection_adjustments_org_idx').on(table.orgId),
+    index('collection_adjustments_org_consignment_idx').on(table.orgId, table.consignmentId),
+    foreignKey({
+      name: 'collection_adjustments_org_id_consignment_id_fk',
+      columns: [table.orgId, table.consignmentId],
+      foreignColumns: [consignments.orgId, consignments.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'collection_adjustments_org_id_review_id_fk',
+      columns: [table.orgId, table.reviewId],
+      foreignColumns: [outcomeReviews.orgId, outcomeReviews.id],
+    }).onDelete('restrict'),
+    check('collection_adjustments_amount', sql`${table.amountPoisha} <> 0`),
   ],
 );

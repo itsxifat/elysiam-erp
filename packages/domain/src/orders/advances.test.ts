@@ -266,7 +266,13 @@ describe('the machine ends advances on every row that should (D-232, D-233)', ()
       .sort();
 
   it('settles on every cancel and every received return, and nowhere else', () => {
-    const endings = TRANSITIONS.filter((row) => row.to === 'cancelled' || row.to === 'returned')
+    // M59 (D-1054): a customer return ends nothing. Its order was delivered, which applied every
+    // advance it held (a full delivery's COD cannot go below zero), and the receipt owes the buyer
+    // what the returned pieces were worth as buyer credit, without touching the advance rows.
+    const endings = TRANSITIONS.filter(
+      (row) =>
+        (row.to === 'cancelled' || row.to === 'returned') && row.trigger !== 'customer_return',
+    )
       .map((row) => `${row.from}->${row.to}`)
       .sort();
     expect(rows('settle_advances')).toEqual(endings);

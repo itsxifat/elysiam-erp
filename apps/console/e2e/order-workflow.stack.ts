@@ -235,7 +235,8 @@ test('check 3: auto-assign offers to the active agent taking orders, who accepts
   await form.getByRole('button', { name: 'Save' }).click();
   await expect(form.getByRole('status')).toHaveText('Saved.');
   await bothThemes(admin, 'settings-order-workflow');
-  await expect(admin.getByTestId('workflow-settings').getByRole('checkbox')).toBeChecked();
+  // M58 put the review switches beside it: the auto-assign box by its name.
+  await expect(auto).toBeChecked();
 
   await desk.goto('/orders/queue');
   await expect(desk.getByTestId('taking-orders')).toHaveText('Taking orders', { timeout: 20_000 });

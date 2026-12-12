@@ -59,12 +59,18 @@ export interface StackInfo {
   readonly productName: string;
   /** A pending order the desk agent works, for M17's advance claim. */
   readonly advanceOrder: { readonly id: string; readonly orderNo: string };
+  /** M58: an order a courier reported partially delivered before reviews, for the backfill. */
+  readonly reviewOrder: { readonly id: string; readonly orderNo: string };
   /** A pending order the desk walks to delivered with the lifecycle buttons (D-392). */
   readonly lifecycleOrder: { readonly id: string; readonly orderNo: string };
   /** A confirmed order, its units held, for bulk pack (D-393). */
   readonly bulkOrder: { readonly id: string; readonly orderNo: string };
   /** M38b: a confirmed order of two pieces for the packing station, and the stickers to scan. */
   readonly packOrder: { readonly id: string; readonly orderNo: string };
+  /** M59: the returns agent's delivered orders and a pending order to spend credit on. */
+  readonly returnOrder: { readonly id: string; readonly orderNo: string };
+  readonly exchangeOrder: { readonly id: string; readonly orderNo: string };
+  readonly creditOrder: { readonly id: string; readonly orderNo: string };
   readonly packSkus: Readonly<
     Record<'right' | 'wrongSize' | 'wrongItem', { readonly code: string; readonly barcode: string }>
   >;
@@ -300,9 +306,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       lapsedBuyer: StackInfo['lapsedBuyer'];
       productName: string;
       advanceOrder: StackInfo['advanceOrder'];
+      reviewOrder: StackInfo['reviewOrder'];
       lifecycleOrder: StackInfo['lifecycleOrder'];
       bulkOrder: StackInfo['bulkOrder'];
       packOrder: StackInfo['packOrder'];
+      returnOrder: StackInfo['returnOrder'];
+      exchangeOrder: StackInfo['exchangeOrder'];
+      creditOrder: StackInfo['creditOrder'];
       packSkus: StackInfo['packSkus'];
     };
 
@@ -395,9 +405,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       lapsedBuyer: provisioned.lapsedBuyer,
       productName: provisioned.productName,
       advanceOrder: provisioned.advanceOrder,
+      reviewOrder: provisioned.reviewOrder,
       lifecycleOrder: provisioned.lifecycleOrder,
       bulkOrder: provisioned.bulkOrder,
       packOrder: provisioned.packOrder,
+      returnOrder: provisioned.returnOrder,
+      exchangeOrder: provisioned.exchangeOrder,
+      creditOrder: provisioned.creditOrder,
       packSkus: provisioned.packSkus,
     };
     // Inherited by the test workers. Throwaway values only, and never printed.

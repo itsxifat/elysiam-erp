@@ -6,7 +6,11 @@ import path from 'node:path';
 
 import { withSystem } from '@elysium/db';
 import { internalEan13 } from '@elysium/domain/barcode';
-import { PACKING_CAMERA_MAX_MS, PACKING_CAMERA_PREROLL_MS } from '@elysium/domain/packing';
+import {
+  PACKING_CAMERA_MAX_MS,
+  PACKING_CAMERA_PREROLL_MS,
+  PACKING_RESUME_LEAD_MS,
+} from '@elysium/domain/packing';
 import { sql } from 'drizzle-orm';
 import pino from 'pino';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -21,6 +25,7 @@ import {
   type HttpHarness,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { FILES_API, type FilesApi } from '../files/files.api.js';
 import { resetFilesEnv } from '../files/files.config.js';
 import { FILES_QUEUE_DEFINITIONS } from '../files/files.queues.js';
@@ -102,7 +107,7 @@ async function withBarcodes(skus: readonly { id: string; code: string }[]): Prom
 }
 
 async function confirmedOrder(lines: readonly { sku: Sku; qty: number }[]) {
-  return seedOrder(ORG_A, {
+  const order = await seedOrder(ORG_A, {
     status: 'confirmed',
     customerId,
     createdBy: admin.userId,
@@ -114,10 +119,31 @@ async function confirmedOrder(lines: readonly { sku: Sku; qty: number }[]) {
       unitPricePoisha: 150_000n,
     })),
   });
+  // The hub's order of work (D-928): the station opens an order whose label was printed.
+  await printLabelsForTest({ orgId: ORG_A, orderId: order.id, userId: admin.userId });
+  return order;
 }
 
 const scan = (actor: RoleClient, sessionId: string, code: string) =>
   call(actor, 'POST', `/v1/packing/sessions/${sessionId}/scans`, { scanId: randomUUID(), code });
+
+/**
+ * Opens an order at the table. Since M51 (D-930) the parcel's label starts the lot's recording
+ * before any piece is taken: an order opened by its id has the label (its order number) scanned
+ * next, as the packer does.
+ */
+async function openAt(actor: RoleClient, input: Record<string, unknown>) {
+  const opened = await call(actor, 'POST', '/v1/packing/sessions', input);
+  const body = opened.body as Record<string, unknown>;
+  const session = body.session as { id: string; status: string; orderNo: string } | undefined;
+  if ('orderId' in input && opened.status === 200 && session?.status === 'open') {
+    const scans = (body.scans as { outcome: string }[] | undefined) ?? [];
+    if (!scans.some((entry) => entry.outcome === 'label')) {
+      await scan(actor, session.id, session.orderNo);
+    }
+  }
+  return opened;
+}
 
 /** Switch off every camera of the brand (the brand records with at most eight at once). */
 async function switchOffCameras(): Promise<void> {
@@ -183,6 +209,62 @@ async function firstAcceptedAt(sessionId: string): Promise<Date> {
         where session_id = ${sessionId} and outcome = 'accepted' order by scanned_at limit 1
       `);
       if (row === undefined) throw new Error('no accepted scan');
+      return new Date(row.at);
+    },
+    { orgId: ORG_A },
+  );
+}
+
+interface LotRecording {
+  readonly id: string;
+  readonly cameraId: string | null;
+  readonly fromMs: number;
+  readonly toMs: number | null;
+  readonly by: string;
+  readonly stopReason: string | null;
+}
+
+/**
+ * Lot 1's recording (M51, D-930, D-936): the parcel's label starts it, never a piece; Finish,
+ * the label again or the fifteen minutes stop it. Since M51 no session gets M38c's window.
+ */
+async function recordingOf(sessionId: string): Promise<LotRecording> {
+  return withSystem(
+    async (tx) => {
+      const [row] = await tx.execute<{
+        id: string;
+        camera_id: string | null;
+        started_at: Date;
+        stopped_at: Date | null;
+        started_by: string;
+        stop_reason: string | null;
+      }>(sql`
+        select id, camera_id, started_at, stopped_at, started_by, stop_reason
+        from packing.recordings where session_id = ${sessionId} and lot_no = 1
+        order by take desc limit 1
+      `);
+      if (row === undefined) throw new Error('no recording');
+      return {
+        id: row.id,
+        cameraId: row.camera_id,
+        fromMs: new Date(row.started_at).getTime(),
+        toMs: row.stopped_at === null ? null : new Date(row.stopped_at).getTime(),
+        by: row.started_by,
+        stopReason: row.stop_reason,
+      };
+    },
+    { orgId: ORG_A },
+  );
+}
+
+async function labelScanAt(sessionId: string): Promise<Date> {
+  return withSystem(
+    async (tx) => {
+      const [row] = await tx.execute<{ at: Date }>(sql`
+        select scanned_at as at from packing.scans
+        where session_id = ${sessionId} and outcome = 'label' order by scanned_at limit 1
+      `);
+      if (row === undefined) throw new Error('no label scan');
       return new Date(row.at);
     },
     { orgId: ORG_A },
@@ -402,55 +484,48 @@ describe('IP camera settings (D-668, D-669)', () => {
 });
 
 describe('the recording window (D-670, D-671): the owner’s catch', () => {
-  it('starts only at the first accepted scan, two seconds before it, never at a refused one', async () => {
+  // M51 (D-930, D-936) moved the start from the first accepted piece to the parcel's label: a
+  // lot's recording, not M38c's session window, which no session opened since gets.
+  it('starts at the label that opens the order, never at a piece, and the finish stops it and enqueues its cut', async () => {
     const cameraId = await addCamera(`Window ${suffix}`);
     const order = await confirmedOrder([{ sku: shirtM, qty: 2 }]);
-    const opened = await call(packer, 'POST', '/v1/packing/sessions', {
+    // The parcel's label opens the order at the table, and starts lot 1's recording.
+    const opened = await openAt(packer, {
       code: order.orderNo,
       cameraId,
     });
     expect(opened.status, JSON.stringify(opened.body)).toBe(200);
     const sessionId = String((opened.body.session as Json).id);
     expect(opened.body.session).toMatchObject({ cameraId, recordingFrom: null });
+    const started = await recordingOf(sessionId);
+    expect(started).toMatchObject({ cameraId, by: packer.userId, toMs: null });
+    expect(started.fromMs).toBe((await labelScanAt(sessionId)).getTime());
 
-    // Camera ready, nothing recording: a wrong size, a wrong product and a stranger.
+    // Refused pieces and the pieces themselves never move it; the old window is never used.
     expect((await scan(packer, sessionId, shirtL.barcode)).body.outcome).toBe('wrong_variant');
     expect((await scan(packer, sessionId, cap.barcode)).body.outcome).toBe('wrong_item');
     expect((await scan(packer, sessionId, 'NO-SUCH-CODE')).body.outcome).toBe('unknown_code');
-    expect((await windowOf(sessionId)).recording_from).toBeNull();
-
-    // The first correct piece starts it, two seconds before the scan.
-    const first = await scan(packer, sessionId, shirtM.barcode);
-    expect(first.body.outcome).toBe('accepted');
-    const started = await windowOf(sessionId);
-    const acceptedAt = await firstAcceptedAt(sessionId);
-    expect(new Date(started.recording_from ?? 0).getTime()).toBe(
-      acceptedAt.getTime() - PACKING_CAMERA_PREROLL_MS,
-    );
-    expect(started.recording_by).toBe(packer.userId);
-    expect((first.body.view as Json).session).toMatchObject({
-      recordingFrom: new Date(started.recording_from ?? 0).toISOString(),
-    });
-
-    // Later scans, accepted or refused, never move it; the camera is fixed now.
+    expect((await scan(packer, sessionId, shirtM.barcode)).body.outcome).toBe('accepted');
     expect((await scan(packer, sessionId, shirtM.barcode)).body.outcome).toBe('accepted');
     expect((await scan(packer, sessionId, shirtM.barcode)).body.outcome).toBe('over');
-    expect((await windowOf(sessionId)).recording_from).toEqual(started.recording_from);
+    expect(await recordingOf(sessionId)).toEqual(started);
+    expect((await windowOf(sessionId)).recording_from).toBeNull();
+
+    // The camera is fixed now.
     const other = await addCamera(`Other ${suffix}`);
-    const reopened = await call(packer, 'POST', '/v1/packing/sessions', {
+    const reopened = await openAt(packer, {
       orderId: order.id,
       cameraId: other,
     });
     expect(reopened.body.session).toMatchObject({ cameraId });
 
-    // The finish ends it and enqueues the cut, in the same transaction.
+    // The finish stops it and enqueues the cut, in the same transaction.
     expect(await cutJobs(sessionId)).toBe(0);
     const done = await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/complete`);
     expect(done.status, JSON.stringify(done.body)).toBe(200);
-    const ended = await windowOf(sessionId);
-    expect(new Date(ended.recording_to ?? 0).getTime()).toBe(
-      new Date(ended.completed_at ?? 0).getTime(),
-    );
+    const ended = await recordingOf(sessionId);
+    expect(ended.stopReason).toBe('finished');
+    expect(ended.toMs).toBe(new Date((await windowOf(sessionId)).completed_at ?? 0).getTime());
     expect(await cutJobs(sessionId)).toBe(1);
   });
 
@@ -458,10 +533,7 @@ describe('the recording window (D-670, D-671): the owner’s catch', () => {
     const cameraId = await addCamera(`Refused ${suffix}`);
     const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     for (const code of [shirtM.barcode, shirtL.barcode, 'NOPE'])
       await scan(packer, sessionId, code);
@@ -478,13 +550,13 @@ describe('the recording window (D-670, D-671): the owner’s catch', () => {
       enabled: false,
     });
     const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
-    const refused = await call(packer, 'POST', '/v1/packing/sessions', {
+    const refused = await openAt(packer, {
       orderId: order.id,
       cameraId: off,
     });
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('PACKING_CAMERA_INVALID');
-    const own = await call(packer, 'POST', '/v1/packing/sessions', {
+    const own = await openAt(packer, {
       orderId: order.id,
       cameraId: null,
     });
@@ -497,14 +569,11 @@ describe('the recording window (D-670, D-671): the owner’s catch', () => {
     expect(await cutJobs(sessionId)).toBe(0);
   });
 
-  it('holds the window in the database: set once, inside fifteen minutes, never by hand afterwards', async () => {
+  it('holds the recording in the database: its start and camera fixed, inside fifteen minutes, no window by hand', async () => {
     const cameraId = await addCamera(`Triggers ${suffix}`);
     const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     await scan(packer, sessionId, cap.barcode);
     const refusal = async (statement: ReturnType<typeof sql>) => {
@@ -519,19 +588,30 @@ describe('the recording window (D-670, D-671): the owner’s catch', () => {
       }
       return 'not refused';
     };
+    const { id } = await recordingOf(sessionId);
     expect(
       await refusal(
-        sql`update packing.sessions set recording_from = now() where id = ${sessionId}`,
+        sql`update packing.recordings set started_at = started_at - interval '1 minute' where id = ${id}`,
       ),
-    ).toMatch(/set once/);
+    ).toMatch(/start are fixed/);
     expect(
-      await refusal(sql`update packing.sessions set camera_id = null where id = ${sessionId}`),
-    ).toMatch(/fixed once it records|recording_camera/);
+      await refusal(sql`update packing.recordings set camera_id = null where id = ${id}`),
+    ).toMatch(/start are fixed/);
     expect(
-      await refusal(
-        sql`update packing.sessions set recording_to = recording_from + interval '20 minutes' where id = ${sessionId}`,
-      ),
-    ).toMatch(/recording_window/);
+      await refusal(sql`
+        update packing.recordings
+           set stopped_at = started_at + interval '20 minutes', stopped_by = ${packer.userId},
+               stop_reason = 'finished'
+         where id = ${id}
+      `),
+    ).toMatch(/packing_recordings_stop/);
+    // Nor does M38c's window start by hand beside it.
+    expect(
+      await refusal(sql`
+        update packing.sessions set recording_from = now(), recording_by = ${packer.userId}
+         where id = ${sessionId}
+      `),
+    ).not.toBe('not refused');
   });
 });
 
@@ -540,38 +620,33 @@ describe('the camera process (D-672, D-673)', () => {
     const cameraId = await addCamera(`Timeout ${suffix}`);
     const order = await confirmedOrder([{ sku: shirtM, qty: 2 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     await scan(packer, sessionId, shirtM.barcode);
-    const from = new Date((await windowOf(sessionId)).recording_from ?? 0).getTime();
+    const from = (await recordingOf(sessionId)).fromMs;
 
     const early = cameraProcess({
       bufferRoot: await mkdtemp(path.join(tmpdir(), 'erp-cam-')),
       now: () => from + PACKING_CAMERA_MAX_MS - 1_000,
     });
     await early.closeTimedOut();
-    expect((await windowOf(sessionId)).recording_to).toBeNull();
+    expect((await recordingOf(sessionId)).toMs).toBeNull();
 
     const late = cameraProcess({
       bufferRoot: await mkdtemp(path.join(tmpdir(), 'erp-cam-')),
       now: () => from + PACKING_CAMERA_MAX_MS + 60_000,
     });
     expect(await late.closeTimedOut()).toBeGreaterThanOrEqual(1);
-    expect(new Date((await windowOf(sessionId)).recording_to ?? 0).getTime()).toBe(
-      from + PACKING_CAMERA_MAX_MS,
-    );
+    expect(await recordingOf(sessionId)).toMatchObject({
+      toMs: from + PACKING_CAMERA_MAX_MS,
+      stopReason: 'timed_out',
+    });
     expect(await cutJobs(sessionId)).toBe(1);
     // Finishing afterwards keeps the fifteen minutes and enqueues nothing more.
     await scan(packer, sessionId, shirtM.barcode);
-    expect((await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/complete`)).status).toBe(
-      200,
-    );
-    expect(new Date((await windowOf(sessionId)).recording_to ?? 0).getTime()).toBe(
-      from + PACKING_CAMERA_MAX_MS,
-    );
+    const done = await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/complete`);
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect((await recordingOf(sessionId)).toMs).toBe(from + PACKING_CAMERA_MAX_MS);
     expect(await cutJobs(sessionId)).toBe(1);
   });
 
@@ -579,25 +654,22 @@ describe('the camera process (D-672, D-673)', () => {
     const cameraId = await addCamera(`Cut ${suffix}`);
     const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     await scan(packer, sessionId, cap.barcode);
     await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/complete`);
-    const window = await windowOf(sessionId);
-    const from = new Date(window.recording_from ?? 0).getTime();
-    const to = new Date(window.recording_to ?? 0).getTime();
+    const recording = await recordingOf(sessionId);
+    const from = recording.fromMs;
+    const to = recording.toMs ?? 0;
 
     const bufferRoot = await mkdtemp(path.join(tmpdir(), 'erp-cam-'));
     const service = cameraProcess({ bufferRoot });
     processes.push(service);
-    // The buffer holds from ten seconds before the window to five after it.
+    // The buffer holds from ten seconds before the recording to five after it.
     await footage(service, cameraId, from - 10_000, to + 5_000);
-    expect(await service.cut(ORG_A, sessionId)).toBe('cut');
+    expect(await service.cut(ORG_A, sessionId, undefined, recording.id)).toBe('cut');
     // Done once: a retried job changes nothing.
-    expect(await service.cut(ORG_A, sessionId)).toBe('already');
+    expect(await service.cut(ORG_A, sessionId, undefined, recording.id)).toBe('already');
 
     const record = await call(admin, 'GET', `/v1/packing/orders/${order.id}`);
     expect(record.status).toBe(200);
@@ -662,15 +734,14 @@ describe('the camera process (D-672, D-673)', () => {
     const cameraId = await addCamera(`Prune ${suffix}`);
     const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     await scan(packer, sessionId, cap.barcode);
-    const from = new Date((await windowOf(sessionId)).recording_from ?? 0).getTime();
+    const recording = await recordingOf(sessionId);
+    const from = recording.fromMs;
 
-    // Ten minutes on, the window still open: the buffer keeps it from its start.
+    // Ten minutes on, the recording still running: the buffer keeps it from the lead before
+    // its start (D-931).
     const service = cameraProcess({
       bufferRoot: await mkdtemp(path.join(tmpdir(), 'erp-cam-')),
       now: () => from + 10 * 60_000,
@@ -680,7 +751,7 @@ describe('the camera process (D-672, D-673)', () => {
     await service.prune();
     const kept = await service.bufferFor(ORG_A, cameraId).segments();
     expect(kept.some((segment) => segment.startMs <= from && segment.endMs > from)).toBe(true);
-    expect(kept.every((segment) => segment.endMs >= from)).toBe(true);
+    expect(kept.every((segment) => segment.endMs >= from - PACKING_RESUME_LEAD_MS)).toBe(true);
     expect(kept.length).toBeLessThan(700);
 
     // A finished packing whose camera filmed nothing: the cut says so and files nothing.
@@ -693,7 +764,7 @@ describe('the camera process (D-672, D-673)', () => {
     });
     processes.push(empty);
     const waited = Date.now();
-    expect(await empty.cut(ORG_A, sessionId)).toBe('no_footage');
+    expect(await empty.cut(ORG_A, sessionId, undefined, recording.id)).toBe('no_footage');
     expect(Date.now() - waited).toBeLessThan(10_000);
     const record = await call(admin, 'GET', `/v1/packing/orders/${order.id}`);
     expect(record.body.videos).toEqual([]);
@@ -837,14 +908,14 @@ describe('the IP camera after the ledger audit (M38c)', () => {
   it('keeps a packing’s camera once a piece is in the box, and the database holds it (N1)', async () => {
     const cameraId = await addCamera(`Late ${suffix}`);
     const order = await confirmedOrder([{ sku: shirtM, qty: 2 }]);
-    const own = await call(packer, 'POST', '/v1/packing/sessions', {
+    const own = await openAt(packer, {
       orderId: order.id,
       cameraId: null,
     });
     const sessionId = String((own.body.session as Json).id);
     expect((own.body.session as Json).cameraLocked).toBe(false);
     expect((await scan(packer, sessionId, shirtM.barcode)).body.outcome).toBe('accepted');
-    const late = await call(packer, 'POST', '/v1/packing/sessions', {
+    const late = await openAt(packer, {
       orderId: order.id,
       cameraId,
     });
@@ -865,10 +936,7 @@ describe('the IP camera after the ledger audit (M38c)', () => {
     const cameraId = await addCamera(`Off then on ${suffix}`);
     const order = await confirmedOrder([{ sku: shirtM, qty: 2 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     const settings = (enabled: boolean) => ({
       name: `Off then on ${suffix}`,
@@ -972,13 +1040,10 @@ describe('the IP camera after the ledger audit (M38c)', () => {
     const cameraId = await addCamera(`Cap bytes ${suffix}`);
     const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     await scan(packer, sessionId, cap.barcode);
-    const from = new Date((await windowOf(sessionId)).recording_from ?? 0).getTime();
+    const from = (await recordingOf(sessionId)).fromMs;
     const bufferRoot = await mkdtemp(path.join(tmpdir(), 'erp-cam-'));
     const service = cameraProcess({
       bufferRoot,
@@ -995,9 +1060,10 @@ describe('the IP camera after the ledger audit (M38c)', () => {
     await utimes(path.join(cuts, 'cut-dead.mp4'), new Date(0), new Date(0));
     await service.prune();
     const kept = await service.bufferFor(ORG_A, cameraId).segments();
-    // The waiting window from its start is all kept, even over the cap; older footage went.
+    // The waiting recording from the lead before its start is all kept, even over the cap;
+    // older footage went.
     expect(kept.some((segment) => segment.startMs <= from && segment.endMs > from)).toBe(true);
-    expect(kept.every((segment) => segment.endMs >= from)).toBe(true);
+    expect(kept.every((segment) => segment.endMs >= from - PACKING_RESUME_LEAD_MS)).toBe(true);
     expect(await readdir(cuts)).toEqual([]);
     await switchOffCameras();
   });
@@ -1006,16 +1072,13 @@ describe('the IP camera after the ledger audit (M38c)', () => {
     const cameraId = await addCamera(`Big ${suffix}`);
     const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     await scan(packer, sessionId, cap.barcode);
     await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/complete`);
-    const window = await windowOf(sessionId);
-    const from = new Date(window.recording_from ?? 0).getTime();
-    const to = new Date(window.recording_to ?? 0).getTime();
+    const recording = await recordingOf(sessionId);
+    const from = recording.fromMs;
+    const to = recording.toMs ?? 0;
 
     // A cut that fails after storing its first part leaves no file behind for the retry.
     const real = harness.app.get<FilesApi>(FILES_API, { strict: false });
@@ -1039,7 +1102,9 @@ describe('the IP camera after the ledger audit (M38c)', () => {
     processes.push(flaky);
     await footage(flaky, cameraId, from - 3_000, to + 5_000);
     const filesBefore = await packingVideoFiles();
-    await expect(flaky.cut(ORG_A, sessionId)).rejects.toThrow(/storage went away/);
+    await expect(flaky.cut(ORG_A, sessionId, undefined, recording.id)).rejects.toThrow(
+      /storage went away/,
+    );
     expect(await packingVideoFiles()).toEqual(filesBefore);
 
     // One segment over the ceiling: that part is filed as never arrived, the rest as video.
@@ -1050,8 +1115,8 @@ describe('the IP camera after the ledger audit (M38c)', () => {
     const middle = segments.find((segment) => segment.startMs > from);
     expect(middle).toBeDefined();
     if (middle !== undefined) await writeFile(buffer.pathOf(middle), Buffer.alloc(4 * 2048, 9));
-    expect(await big.cut(ORG_A, sessionId)).toBe('cut');
-    expect(await big.cut(ORG_A, sessionId)).toBe('already');
+    expect(await big.cut(ORG_A, sessionId, undefined, recording.id)).toBe('cut');
+    expect(await big.cut(ORG_A, sessionId, undefined, recording.id)).toBe('already');
     const record = (await call(admin, 'GET', `/v1/packing/orders/${order.id}`)).body;
     const parts = record.videos as Json[];
     expect(parts.some((part) => part.state === 'waiting')).toBe(true);
@@ -1097,10 +1162,7 @@ describe('deleting a camera and its live preview (D-683, D-684)', () => {
     const cameraId = await addCamera(`Gone ${suffix}`);
     const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
     const sessionId = String(
-      (
-        (await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id, cameraId })).body
-          .session as Json
-      ).id,
+      ((await openAt(packer, { orderId: order.id, cameraId })).body.session as Json).id,
     );
     await scan(packer, sessionId, cap.barcode);
     // Recording now: refused.
@@ -1111,15 +1173,16 @@ describe('deleting a camera and its live preview (D-683, D-684)', () => {
 
     // Finished and cut: its video is there.
     await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/complete`);
-    const window = await windowOf(sessionId);
-    const from = new Date(window.recording_from ?? 0).getTime();
-    const to = new Date(window.recording_to ?? 0).getTime();
+    const recording = await recordingOf(sessionId);
+    const from = recording.fromMs;
+    const to = recording.toMs ?? 0;
     const service = cameraProcess({ bufferRoot: await mkdtemp(path.join(tmpdir(), 'erp-cam-')) });
     processes.push(service);
     await footage(service, cameraId, from - 3_000, to + 5_000);
-    expect(await service.cut(ORG_A, sessionId)).toBe('cut');
+    expect(await service.cut(ORG_A, sessionId, undefined, recording.id)).toBe('cut');
 
-    // An idle packing that chose it falls back to the desk's own camera.
+    // An idle packing that chose it, its label not yet scanned, falls back to the desk's own
+    // camera.
     const idleOrder = await confirmedOrder([{ sku: cap, qty: 1 }]);
     const idle = String(
       (
@@ -1152,7 +1215,7 @@ describe('deleting a camera and its live preview (D-683, D-684)', () => {
     expect(row?.deleted_at).not.toBeNull();
     expect((await windowOf(idle)).camera_id).toBeNull();
     // Gone from every use: not chosen, not changed, not deleted twice, not undeleted.
-    const chosen = await call(packer, 'POST', '/v1/packing/sessions', {
+    const chosen = await openAt(packer, {
       orderId: idleOrder.id,
       cameraId,
     });
@@ -1290,7 +1353,8 @@ describe('deleting a camera and its live preview (D-683, D-684)', () => {
 });
 
 describe('the live view after its ledger audit', () => {
-  it('never lets a delete and a first accepted scan both win (W1)', async () => {
+  // M51 (D-930): the label, not the first piece, is what starts the recording now.
+  it('never lets a delete and the label that starts a recording both win (W1)', async () => {
     for (let round = 0; round < 6; round += 1) {
       const cameraId = await addCamera(`Race ${String(round)} ${suffix}`);
       const order = await confirmedOrder([{ sku: cap, qty: 1 }]);
@@ -1301,12 +1365,11 @@ describe('the live view after its ledger audit', () => {
         ).id,
       );
       const [scanned, deleted] = await Promise.all([
-        scan(packer, sessionId, cap.barcode),
+        scan(packer, sessionId, order.orderNo),
         call(admin, 'DELETE', `/v1/packing/cameras/${cameraId}`),
       ]);
       expect(scanned.status, JSON.stringify(scanned.body)).toBe(200);
-      expect(scanned.body.outcome).toBe('accepted');
-      const recording = (await windowOf(sessionId)).recording_from !== null;
+      const recording = (await recordingOf(sessionId)).cameraId === cameraId;
       if (deleted.status === 200) {
         // The delete went first: the packing fell back and never records on a deleted camera.
         expect(recording).toBe(false);

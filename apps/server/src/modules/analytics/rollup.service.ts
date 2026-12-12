@@ -22,7 +22,15 @@ import * as repo from './analytics.repository.js';
 export const ROLLUP_ACTOR = 'usr_analytics_rollup';
 
 /** The order events that can change a day's figures (§19). */
-export const ROLLUP_EVENT_NAMES = ['order.created', 'order.status_changed'] as const;
+export const ROLLUP_EVENT_NAMES = [
+  'order.created',
+  'order.status_changed',
+  'order.delivery_reviewed',
+  // M59: a customer return received lowers the delivery's day.
+  'order.takeback_received',
+  // M59 (D-1056): so does an exchange's swap, on the original's delivery day.
+  'order.exchange_swapped',
+] as const;
 
 /** The instant an Asia/Dhaka date begins. */
 export function dhakaMidnight(date: string): Date {
@@ -227,16 +235,29 @@ export class RollupService {
    * costs nothing.
    */
   async enqueueForEvent(event: DeliveredEvent, now: Date = new Date()): Promise<void> {
-    const { from, to: today } = eventRecomputeRange(event.occurredAt, now);
+    const payload = event.payload as { deliveredAt?: unknown };
+    const deliveredAt =
+      (event.name === 'order.delivery_reviewed' ||
+        event.name === 'order.takeback_received' ||
+        event.name === 'order.exchange_swapped') &&
+      typeof payload.deliveredAt === 'string'
+        ? new Date(payload.deliveredAt)
+        : null;
+    const day =
+      deliveredAt !== null && Number.isFinite(deliveredAt.getTime())
+        ? businessDate(deliveredAt)
+        : null;
+    const { from, to } =
+      day === null ? eventRecomputeRange(event.occurredAt, now) : { from: day, to: day };
     const bucket = rollupBucket(event.orgId, now);
     await withOrg({ orgId: event.orgId, userId: ROLLUP_ACTOR }, (tx) =>
       enqueue(
         tx,
         ANALYTICS_QUEUES.rollup,
-        { from, to: today },
+        { from, to },
         {
           orgId: event.orgId,
-          singletonKey: `${bucket.singletonKey}:${from}:${today}`,
+          singletonKey: `${bucket.singletonKey}:${from}:${to}`,
           startAfter: bucket.startAfter,
           ref: event.id,
         },

@@ -49,6 +49,12 @@ import { en as peopleEn, type PeopleKey } from './locales/sections/people.en.js'
 import { en as courierEn, type CourierKey } from './locales/sections/courier.en.js';
 import { en as orderEditEn, type OrderEditKey } from './locales/sections/order-edit.en.js';
 import { en as staffEn, type StaffKey } from './locales/sections/staff.en.js';
+import { en as reviewsEn, type ReviewsKey } from './locales/sections/reviews.en.js';
+import { en as takebacksEn, type TakebacksKey } from './locales/sections/takebacks.en.js';
+import {
+  en as analyticsInsightsEn,
+  type AnalyticsInsightsKey,
+} from './locales/sections/analytics-insights.en.js';
 
 export { DEFAULT_LOCALE, LOCALES, isLocale, type Locale } from './locale.js';
 
@@ -97,12 +103,18 @@ export type MessageKey =
   | PeopleKey
   | CourierKey
   | OrderEditKey
-  | StaffKey;
+  | StaffKey
+  | ReviewsKey
+  | TakebacksKey
+  | AnalyticsInsightsKey;
 export type {
   AccountKey,
   CourierKey,
   OrderEditKey,
   StaffKey,
+  ReviewsKey,
+  TakebacksKey,
+  AnalyticsInsightsKey,
   AliveKey,
   InboxKey,
   LabelsKey,
@@ -156,6 +168,9 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     ...courierEn,
     ...orderEditEn,
     ...staffEn,
+    ...reviewsEn,
+    ...takebacksEn,
+    ...analyticsInsightsEn,
   },
 };
 

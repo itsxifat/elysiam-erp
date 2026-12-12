@@ -198,6 +198,7 @@ export class SettlementsService implements OnModuleInit {
 
     const settlementDate = toIsoDate(input.settlementDate);
 
+    await repo.lockStatementParcels(tx, context.orgId, courierId, parsed.rows);
     const candidates: SettlementCandidate[] = (
       await repo.settlementCandidates(tx, context.orgId, courierId)
     ).map((row) => ({

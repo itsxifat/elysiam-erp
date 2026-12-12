@@ -1,9 +1,12 @@
-import { Button, Input, Label, StatusBadge } from '@elysium/ui';
+import { Button, Input, Label, StatusBadge, poishaToTaka } from '@elysium/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { Check, Copy } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { ApiError } from '../../api.js';
+import { useT } from '../../i18n/locale.js';
+import '../../i18n/takebacks.js';
 import {
   bookParcel,
   confirmHandover,
@@ -56,6 +59,7 @@ export function ParcelPanel({
 }) {
   const t = useOrdersT();
   const ct = useCourierT();
+  const tt = useT();
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
   const [consignmentNo, setConsignmentNo] = useState('');
@@ -108,6 +112,8 @@ export function ParcelPanel({
   const mayBook = mayUpdate && waiting && (items.length === 0 || allFailed);
   // The newest failed booking takes the consignment id (the list is newest first).
   const failedLatest = allFailed ? (items[0] ?? null) : null;
+  // M59 (D-1053): an exchange waits to be booked in the courier's own panel, never again here.
+  const exchangeByHand = failedLatest?.bookingFailureCode === 'EXCHANGE_BY_HAND';
   const linkValid = /^[A-Za-z0-9-]{1,64}$/.test(consignmentNo.trim());
 
   return (
@@ -132,6 +138,9 @@ export function ParcelPanel({
                   <StatusBadge tone={PARCEL_TONE[parcel.status]}>
                     {ct(`courier.status.${parcel.status}` as CourierMessageKey)}
                   </StatusBadge>
+                ) : parcel.bookingFailureCode === 'EXCHANGE_BY_HAND' ? (
+                  // Not a failure: waiting to be booked in the courier's panel (D-1053).
+                  <StatusBadge tone="info">{tt('tb.parcel.badge')}</StatusBadge>
                 ) : (
                   <StatusBadge tone={BOOKING_TONE[parcel.bookingState]}>
                     {ct(`courier.booking.${parcel.bookingState}` as CourierMessageKey)}
@@ -141,7 +150,20 @@ export function ParcelPanel({
               <p className="text-xs text-muted-foreground tabular-nums">
                 {t('orders.parcel.consignment')}: {parcel.consignmentNo ?? '—'}
               </p>
-              {parcel.bookingState === 'failed' && parcel.bookingFailureMessage !== null ? (
+              {order.exchangeOf != null &&
+              order.status === 'shipped' &&
+              HELD_ON_EXCHANGE.includes(parcel.status) ? (
+                // M59 (D-1068): the courier's partial, and its word after it, wait for a person.
+                <p
+                  role="status"
+                  className="rounded-md bg-warning-subtle px-2 py-1 text-xs text-warning-subtle-foreground"
+                >
+                  {tt('tb.parcel.partialHeld')}
+                </p>
+              ) : null}
+              {parcel.bookingState === 'failed' &&
+              parcel.bookingFailureMessage !== null &&
+              parcel.bookingFailureCode !== 'EXCHANGE_BY_HAND' ? (
                 <p className="text-xs text-destructive-text">{parcel.bookingFailureMessage}</p>
               ) : null}
               <div className="flex flex-wrap gap-2">
@@ -166,7 +188,8 @@ export function ParcelPanel({
           ))}
         </ul>
       )}
-      {mayBook && allFailed ? (
+      {mayBook && exchangeByHand ? <ExchangeBooking order={order} /> : null}
+      {mayBook && allFailed && !exchangeByHand ? (
         <p className="text-xs text-muted-foreground">{ct('courier.booking.autoRetry')}</p>
       ) : null}
       {mayBook && failedLatest !== null ? (
@@ -195,7 +218,7 @@ export function ParcelPanel({
           </Button>
         </form>
       ) : null}
-      {mayBook ? (
+      {mayBook && !exchangeByHand ? (
         <Button size="sm" variant="outline" disabled={book.isPending} onClick={() => book.mutate()}>
           {allFailed ? ct('courier.booking.retry') : t('orders.parcel.book')}
         </Button>
@@ -206,5 +229,78 @@ export function ParcelPanel({
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * M59 (D-1053): Steadfast's API has no exchange, so an exchange order is booked in its panel,
+ * marked Exchange, from these details; the consignment ID it gives is entered below and checked
+ * with the courier. The COD is the order's as it is now: what the rider must collect.
+ */
+/** What a courier says on a shipped exchange order that books nothing until a person acts. */
+const HELD_ON_EXCHANGE: readonly string[] = [
+  'partial_delivered',
+  'return_in_transit',
+  'returned_to_merchant',
+  'cancelled',
+];
+
+function ExchangeBooking({ order }: { readonly order: OrderDetail }) {
+  const t = useT();
+  const original = order.exchangeOf?.orderNo ?? '';
+  const address = [order.shipTo.addressLine, order.shipTo.area]
+    .filter((part): part is string => part !== null && part !== '')
+    .join(', ');
+  const rows: readonly { readonly label: string; readonly value: string }[] = [
+    { label: t('tb.parcel.invoice'), value: order.orderNo },
+    { label: t('tb.parcel.recipient'), value: order.shipTo.name },
+    { label: t('tb.parcel.phone'), value: order.shipTo.phone },
+    { label: t('tb.parcel.address'), value: address },
+    { label: t('tb.parcel.cod'), value: poishaToTaka(order.amounts.codAmountPoisha) },
+    { label: t('tb.parcel.note'), value: t('tb.parcel.noteText').replace('{no}', original) },
+  ];
+  return (
+    <div
+      className="space-y-2 rounded-md border border-border bg-muted px-3 py-2"
+      data-testid="exchange-booking"
+    >
+      <p className="text-sm font-medium">{t('tb.parcel.title')}</p>
+      <p className="text-xs text-muted-foreground">{t('tb.parcel.detail')}</p>
+      <dl className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 text-sm">
+        {rows.map((row) => (
+          <CopyRow key={row.label} label={row.label} value={row.value} />
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function CopyRow({ label, value }: { readonly label: string; readonly value: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words tabular-nums">{value}</dd>
+      <dd>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label={`${t('tb.parcel.copy')}: ${label}`}
+          onClick={() => {
+            void navigator.clipboard.writeText(value).then(() => {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            });
+          }}
+        >
+          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+          <span className="sr-only" aria-live="polite">
+            {copied ? t('tb.parcel.copied') : ''}
+          </span>
+        </Button>
+      </dd>
+    </>
   );
 }

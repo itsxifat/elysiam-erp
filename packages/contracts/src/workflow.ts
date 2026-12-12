@@ -59,6 +59,14 @@ export type DeskProfileInput = z.infer<typeof deskProfileSchema>;
 export const COURIER_BOOKING_POLICIES = ['on_confirm', 'manual'] as const;
 export type CourierBookingPolicy = (typeof COURIER_BOOKING_POLICIES)[number];
 
+/**
+ * How an exchange order's parcel is booked (M59, D-1053): by hand in the courier's own panel,
+ * marked Exchange, and its consignment ID entered here (the default: Steadfast's API has no
+ * exchange), or through the API like any order.
+ */
+export const EXCHANGE_BOOKING_POLICIES = ['by_hand', 'api'] as const;
+export type ExchangeBookingPolicy = (typeof EXCHANGE_BOOKING_POLICIES)[number];
+
 /** Settings → Order workflow (D-715; the booking and the courier's hours, D-901, D-903). */
 export const workflowSettingsSchema = z
   .object({
@@ -69,6 +77,14 @@ export const workflowSettingsSchema = z
     courierBooking: z.enum(COURIER_BOOKING_POLICIES).optional(),
     /** Hours after the handover with no word from the courier of having the parcel; absent leaves it. */
     notReceivedHours: z.number().int().min(1).max(72).optional(),
+    /** M58 (D-1037): a courier's partial or return opens an outcome review; absent leaves it. */
+    reviewsEnabled: z.boolean().optional(),
+    /** M58 (D-1043): reviews are offered to active people; absent leaves it. */
+    reviewsAutoAssign: z.boolean().optional(),
+    /** M58: hours before an open review is overdue; absent leaves it. */
+    reviewDueHours: z.number().int().min(1).max(168).optional(),
+    /** M59 (D-1053): how exchange parcels are booked; absent leaves it. */
+    exchangeBooking: z.enum(EXCHANGE_BOOKING_POLICIES).optional(),
   })
   .strict();
 export type WorkflowSettingsInput = z.infer<typeof workflowSettingsSchema>;

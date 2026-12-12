@@ -59,6 +59,7 @@ const en = {
   'mg.reason.stock_reserved': 'Places with stock held for orders',
   'mg.reason.stock_documents': 'Stock documents (counts, transfers, adjustments, stock in hand)',
   'mg.reason.order_lines': 'Order lines',
+  'mg.reason.takeback_lines': 'Returns after delivery',
   'mg.reason.orders': 'Orders',
   'mg.reason.pos_lines': 'Till sales and returns',
   'mg.reason.pos_registers': 'Tills',

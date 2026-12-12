@@ -15,6 +15,7 @@ import {
   type HttpHarness,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { INVENTORY_API, type InventoryApi } from '../inventory/inventory.api.js';
 import {
   seedProductWithSkus,
@@ -625,6 +626,9 @@ describe('a return after a partial delivery, through the real transitions (ledge
     const move = (trigger: Parameters<OrdersService['transition']>[3], options = {}) =>
       orders.transition(agent(), request(), created.id, trigger, options);
     await move('confirm');
+    // The hub's order of work (D-928): its label printed and the order packed before the Ship.
+    await printLabelsForTest({ orgId: ORG_A, orderId: created.id, userId: ACTOR });
+    await move('pack');
     await move('ship', { courierId });
     await move('deliver_partially', {
       deliver: { lines: [{ skuId: item.id, deliveredQty: 2 }], collectedPoisha: '206000' },

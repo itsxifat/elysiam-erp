@@ -82,6 +82,9 @@ export interface OrderRow {
     readonly deliveryChargePoisha: string;
     readonly advancePaidPoisha: string;
     readonly codAmountPoisha: string;
+    /** M59 (D-1055): the buyer's credit on the order (inside the advance). */
+    readonly buyerCreditPoisha?: string;
+    readonly buyerCreditSpentPoisha?: string;
   };
   readonly holdReason: string | null;
   readonly cancelReason: string | null;
@@ -89,6 +92,8 @@ export interface OrderRow {
   /** M41 (D-710): since when its owner has it. */
   readonly assignedAt?: string | null;
   readonly createdBy: string;
+  /** M59 (D-1056): the delivered order whose pieces this order exchanges. */
+  readonly exchangeOfOrderId?: string | null;
   readonly notes: string | null;
   readonly timestamps: { readonly createdAt: string; readonly confirmedAt: string | null };
   /** M41 (D-718, D-719): the calls' summary and the hub's stage. */
@@ -183,6 +188,13 @@ export interface OrderDetail extends OrderRow {
   /** M50 (D-922): the packed order this one replaced, and the order that replaced this one. */
   readonly replaces?: { readonly id: string; readonly orderNo: string } | null;
   readonly replacedBy?: { readonly id: string; readonly orderNo: string } | null;
+  /** M59 (D-1056): the order this one exchanges, and the exchange orders raised from this one. */
+  readonly exchangeOf?: { readonly id: string; readonly orderNo: string } | null;
+  readonly exchangedBy?: readonly {
+    readonly id: string;
+    readonly orderNo: string;
+    readonly status: OrderStatus;
+  }[];
 }
 
 export interface OrderListQuery {

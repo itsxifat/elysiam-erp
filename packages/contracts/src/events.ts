@@ -284,6 +284,8 @@ export const orderStatusChangedPayload = z
     resellerId: uuid.nullable(),
     /** Set for a branch-owned order, so the branch room can be addressed (§14). */
     branchId: uuid.nullable(),
+    /** Tracking handles this through the accompanying reviewed delivery event. */
+    reviewed: z.literal(true).optional(),
   })
   .strict();
 
@@ -505,6 +507,106 @@ export const orderOfferClosedPayload = z
   .strict();
 
 /**
+ * M58 (D-1041): an outcome review corrected a booked order without moving its status, so the
+ * readers that re-count a delivery (analytics, targets) hear it. `goodsPoisha` is a sale value
+ * (what the buyer paid for the goods), never a cost; the tracking hub's revised refund needs it.
+ */
+/** M59 (D-1054): a customer return was opened on a delivered order, after the buyer's call. Ids only. */
+export const orderTakebackOpenedPayload = z
+  .object({ id: uuid, orderNo: z.string(), takebackId: uuid, at: z.string() })
+  .strict();
+
+/**
+ * M59 (D-1054): a take-back's pieces were received, so the order's delivered figures fell.
+ * `deliveredAt` is the delivery's own date, for the rollups and targets to recount that day (as
+ * `order.delivery_reviewed`'s).
+ */
+export const orderTakebackReceivedPayload = z
+  .object({
+    id: uuid,
+    orderNo: z.string(),
+    takebackId: uuid,
+    at: z.string(),
+    deliveredAt: z.string().nullable(),
+  })
+  .strict();
+
+/**
+ * M59 (D-1056): an exchange parcel (B) was delivered, so the original (A) moved to `exchange` and
+ * its old pieces' sale was reversed into the buyer's credit. `deliveredAt` is A's delivery date,
+ * for the rollups and targets to recount that day. Ids only.
+ */
+export const orderExchangeSwappedPayload = z
+  .object({
+    id: uuid,
+    orderNo: z.string(),
+    takebackId: uuid,
+    exchangeOrderId: uuid,
+    at: z.string(),
+    deliveredAt: z.string().nullable(),
+  })
+  .strict();
+
+/** M59 (D-1056): the exchange parcel was cancelled or refused before delivery; A is untouched. */
+export const orderExchangeCalledOffPayload = z
+  .object({
+    id: uuid,
+    orderNo: z.string(),
+    takebackId: uuid,
+    exchangeOrderId: uuid,
+    at: z.string(),
+  })
+  .strict();
+
+export const orderDeliveryReviewedPayload = z
+  .object({
+    id: uuid,
+    orderNo: z.string(),
+    status: z.string(),
+    previousStatus: z.string().optional(),
+    at: z.string(),
+    /** The delivery's own date, so a re-count starts from there. */
+    deliveredAt: z.string().nullable(),
+    /** Present on newer reviews so a revised GA4 refund has its own identity and amount. */
+    revision: z.number().int().positive().optional(),
+    goodsPoisha: z.string().regex(/^\d+$/).optional(),
+  })
+  .strict();
+
+/** M58 (D-1037): a courier outcome review opened, moved or was done; the Reviews queue refreshes. */
+export const outcomeReviewChangedPayload = z
+  .object({
+    reviewId: uuid,
+    orderId: uuid,
+    orderNo: z.string(),
+    status: z.enum(['open', 'done', 'withdrawn']),
+    assignedTo: z.string().nullable(),
+  })
+  .strict();
+
+/** M58 (D-1043): a review offered to one person, for their dock's card. To that person alone. */
+export const outcomeReviewOfferedPayload = z
+  .object({
+    offerId: uuid,
+    reviewId: uuid,
+    orderId: uuid,
+    orderNo: z.string(),
+    userId: z.string(),
+    expiresAt: z.string(),
+  })
+  .strict();
+
+/** M58: a review offer is over, so the person's card closes. To that person alone. */
+export const outcomeReviewOfferClosedPayload = z
+  .object({
+    offerId: uuid,
+    reviewId: uuid,
+    userId: z.string(),
+    outcome: z.enum(['accepted', 'declined', 'expired', 'withdrawn']),
+  })
+  .strict();
+
+/**
  * M42 (D-737): someone acknowledged that a conversation is yours and acted in it anyway. To the
  * owner's own room only: what was done (`reply`, `take`, `note`, …) and by whom.
  */
@@ -658,6 +760,21 @@ export const EVENTS = {
   'order.edited': defineEvent('order.edited', orderEditedPayload, {
     roles: ['sales', 'warehouse'],
   }),
+  // M59 (D-1054): returns after delivery; the hub hears them to expect the pieces.
+  'order.takeback_opened': defineEvent('order.takeback_opened', orderTakebackOpenedPayload, {
+    roles: ['sales', 'warehouse'],
+  }),
+  'order.takeback_received': defineEvent('order.takeback_received', orderTakebackReceivedPayload, {
+    roles: ['sales', 'warehouse', 'accounts'],
+  }),
+  'order.exchange_swapped': defineEvent('order.exchange_swapped', orderExchangeSwappedPayload, {
+    roles: ['sales', 'warehouse', 'accounts'],
+  }),
+  'order.exchange_called_off': defineEvent(
+    'order.exchange_called_off',
+    orderExchangeCalledOffPayload,
+    { roles: ['sales', 'warehouse'] },
+  ),
   'customer.merged': defineEvent('customer.merged', customerMergedPayload, {
     roles: ['org_admin', 'branch_manager'],
   }),
@@ -729,6 +846,20 @@ export const EVENTS = {
   'order.offer_closed': defineEvent('order.offer_closed', orderOfferClosedPayload, {
     extra: (payload) => [userRoom(payload.userId)],
   }),
+  'order.delivery_reviewed': defineEvent('order.delivery_reviewed', orderDeliveryReviewedPayload, {
+    roles: ['sales', 'warehouse', 'accounts'],
+  }),
+  'outcome_review.changed': defineEvent('outcome_review.changed', outcomeReviewChangedPayload, {
+    roles: ['sales', 'org_admin', 'branch_manager'],
+  }),
+  'outcome_review.offered': defineEvent('outcome_review.offered', outcomeReviewOfferedPayload, {
+    extra: (payload) => [userRoom(payload.userId)],
+  }),
+  'outcome_review.offer_closed': defineEvent(
+    'outcome_review.offer_closed',
+    outcomeReviewOfferClosedPayload,
+    { extra: (payload) => [userRoom(payload.userId)] },
+  ),
   'order.acted_over_owner': defineEvent('order.acted_over_owner', orderActedOverOwnerPayload, {
     extra: (payload) => [userRoom(payload.ownerId)],
   }),

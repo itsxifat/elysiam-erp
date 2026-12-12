@@ -22,7 +22,8 @@ import type { PresenceState } from './presence.js';
  * the answer never depends on the order the candidates were read in.
  */
 
-export const WORK_KINDS = ['order', 'conversation'] as const;
+/** M58 (D-1043): a courier outcome review is order work, offered to people who take orders. */
+export const WORK_KINDS = ['order', 'conversation', 'review'] as const;
 export type WorkKind = (typeof WORK_KINDS)[number];
 
 /** What a person may be offered, as their desk profile says it. */
@@ -32,6 +33,7 @@ export type WorkType = (typeof WORK_TYPES)[number];
 export const WORK_TYPE_FOR: Readonly<Record<WorkKind, WorkType>> = {
   order: 'orders',
   conversation: 'messages',
+  review: 'orders',
 };
 
 export interface AssignmentCandidate {

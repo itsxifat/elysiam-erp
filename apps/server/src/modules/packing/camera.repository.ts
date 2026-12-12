@@ -149,14 +149,20 @@ export async function cameraById(
   tx: Tx,
   orgId: string,
   id: string,
-  options: { readonly forUpdate?: boolean; readonly forShare?: boolean } = {},
+  options: {
+    readonly forUpdate?: boolean;
+    readonly forNoKeyUpdate?: boolean;
+    readonly forShare?: boolean;
+  } = {},
 ): Promise<CameraRow | undefined> {
   const lock =
     options.forUpdate === true
       ? sql`for update`
-      : options.forShare === true
-        ? sql`for share`
-        : sql``;
+      : options.forNoKeyUpdate === true
+        ? sql`for no key update`
+        : options.forShare === true
+          ? sql`for share`
+          : sql``;
   const rows = await tx.execute<CameraRow>(sql`
     select ${CAMERA_COLUMNS} from packing.cameras where org_id = ${orgId} and id = ${id}
     ${lock}

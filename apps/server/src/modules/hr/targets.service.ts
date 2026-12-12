@@ -740,9 +740,12 @@ export class TargetsService {
     }
     return {
       refresh:
-        event.name === 'order.status_changed' &&
-        typeof payload.to === 'string' &&
-        movesTargets(payload.to),
+        event.name === 'order.delivery_reviewed' ||
+        event.name === 'order.takeback_received' ||
+        event.name === 'order.exchange_swapped' ||
+        (event.name === 'order.status_changed' &&
+          typeof payload.to === 'string' &&
+          movesTargets(payload.to)),
     };
   }
 }

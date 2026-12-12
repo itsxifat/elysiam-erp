@@ -194,6 +194,46 @@ async function booked(orderId: string): Promise<string> {
   return consignmentNo;
 }
 
+/**
+ * Every lot's label printed through the real route, as the hub's order of work asks before the
+ * station opens the order (D-928): booked first, its lots set first.
+ */
+async function labelled(orderId: string): Promise<void> {
+  const printed = await call(admin, 'POST', '/v1/labels/print', {
+    orderIds: [orderId],
+    documents: ['label'],
+  });
+  expect(printed.status, printed.text).toBe(200);
+  await until(async () => (await jobsOf(orderId)).every((job) => job.state === 'printed'));
+}
+
+/**
+ * One piece into a lot at the station. Since M51 (D-930) the lot's label starts it before any
+ * piece is taken: refused for want of it, the lot's label is scanned and the piece again (an
+ * order in one bag is labelled by its number, D-945).
+ */
+async function pieceIn(
+  sessionId: string,
+  order: { readonly orderNo: string },
+  lot: number,
+  lots: number,
+  device?: Record<string, string>,
+): Promise<{ status: number; body: Json; text: string }> {
+  const scanOf = (code: string) =>
+    call(
+      packer,
+      'POST',
+      `/v1/packing/sessions/${sessionId}/scans`,
+      { scanId: randomUUID(), code },
+      device,
+    );
+  const first = await scanOf(skuCode);
+  if (first.body.code !== 'PACKING_LABEL_FIRST') return first;
+  const label = await scanOf(lots === 1 ? order.orderNo : lotCode(order.orderNo, lot));
+  expect(label.status, label.text).toBe(200);
+  return scanOf(skuCode);
+}
+
 interface ReadyView {
   readonly orderId: string;
   readonly orderNo: string;
@@ -450,18 +490,10 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
     const lots = await call(packer, 'PUT', `/v1/packing/orders/${split.id}/lots`, { count: 2 });
     expect(lots.status, lots.text).toBe(200);
 
-    // Confirmed: in "Ready for label" with no consignment yet, and nothing printed or queued.
-    for (const [order, lotCount] of [
-      [single, 1],
-      [split, 2],
-    ] as const) {
-      expect(await readyItem(order.id)).toMatchObject({
-        orderNo: order.orderNo,
-        consignmentNo: null,
-        courier: null,
-        lotCount,
-        labelsPrinted: 0,
-      });
+    // Confirmed, not booked: packing keeps its row with no consignment, and "Ready for label"
+    // does not list it until a booking brings one (D-928); nothing printed or queued.
+    for (const order of [single, split]) {
+      expect(await readyItem(order.id)).toBeUndefined();
       expect(await labelRow(order.id)).toEqual({
         consignment_no: null,
         order_no: order.orderNo,
@@ -474,10 +506,22 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
       expect(await autoPrintJobs(order.id)).toBe(0);
     }
 
-    // Booked by hand afterwards: the row gains the consignment, and still nothing prints.
+    // Booked by hand afterwards: the row gains the consignment and is listed, and still nothing
+    // prints.
     const consignmentNo = await booked(single.id);
+    const splitConsignmentNo = await booked(split.id);
     expect(await labelRow(single.id)).toMatchObject({ consignment_no: consignmentNo });
-    expect(await readyItem(single.id)).toMatchObject({ consignmentNo, labelsPrinted: 0 });
+    for (const [order, lotCount, number] of [
+      [single, 1, consignmentNo],
+      [split, 2, splitConsignmentNo],
+    ] as const) {
+      expect(await readyItem(order.id)).toMatchObject({
+        orderNo: order.orderNo,
+        consignmentNo: number,
+        lotCount,
+        labelsPrinted: 0,
+      });
+    }
     await settle();
     expect(await jobsOf(single.id)).toEqual([]);
     expect(await autoPrintJobs(single.id)).toBe(0);
@@ -546,13 +590,10 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
 
   it('booked on Confirm: the consignment comes back and the order waits, unprinted, until a person prints it', async () => {
     await bookingOn('on_confirm', async () => {
-      // The suite's courier has an account: the Confirm queues its booking (D-901). The order
-      // is ready for its label already, not booked yet.
+      // The suite's courier has an account: the Confirm queues its booking (D-901). Until it
+      // comes back the order is not listed for its label (D-928).
       const order = await confirmedOrder();
-      expect(await readyItem(order.id)).toMatchObject({
-        orderNo: order.orderNo,
-        consignmentNo: null,
-      });
+      expect(await readyItem(order.id)).toBeUndefined();
       expect(await labelRow(order.id)).toMatchObject({ consignment_no: null });
 
       // The row gains its consignment in the booking's transaction; nothing prints.
@@ -602,10 +643,8 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
 
   it('booked by hand with a courier that has an account: Book now brings the consignment, and nothing prints', async () => {
     const order = await confirmedOrder();
-    expect(await readyItem(order.id)).toMatchObject({
-      orderNo: order.orderNo,
-      consignmentNo: null,
-    });
+    // Not booked, not listed (D-928).
+    expect(await readyItem(order.id)).toBeUndefined();
 
     // The desk's Book now queues the booking (the real route); nothing prints while it is out.
     const bookNow = await call(admin, 'POST', '/v1/courier/parcels', { orderId: order.id });
@@ -656,7 +695,8 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
       const order = await confirmedOrder(1, { courier: rider, location: null });
       const detail = await call(admin, 'GET', `/v1/orders/${order.id}`);
       expect(detail.body.locationId).toBeNull();
-      expect(await readyItem(order.id)).toMatchObject({ orderNo: order.orderNo });
+      const consignmentNo = await booked(order.id);
+      expect(await readyItem(order.id)).toMatchObject({ orderNo: order.orderNo, consignmentNo });
       await settle();
       expect(await jobsOf(order.id)).toEqual([]);
       const printed = await call(admin, 'POST', '/v1/labels/print', {
@@ -669,7 +709,7 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
       expect(log).toHaveLength(1);
       expect(log[0]).toMatchObject({
         source: 'manual',
-        consignmentNo: null,
+        consignmentNo,
         terminal: { id: labelTerminalId },
         printer: { id: labelPrinterId },
       });
@@ -685,7 +725,8 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
 
   it('a cancelled order leaves "Ready for label"', async () => {
     const order = await confirmedOrder();
-    expect(await readyItem(order.id)).toMatchObject({ consignmentNo: null });
+    const consignmentNo = await booked(order.id);
+    expect(await readyItem(order.id)).toMatchObject({ consignmentNo });
     const cancelled = await call(admin, 'POST', `/v1/orders/${order.id}/cancel`, {
       reason: 'Buyer changed their mind',
     });
@@ -693,7 +734,7 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
     expect(await readyItem(order.id)).toBeUndefined();
   });
 
-  it('a booking that fails for good keeps the order ready without a consignment, unprinted', async () => {
+  it('a booking that fails for good keeps the order’s row without a consignment, unlisted and unprinted', async () => {
     await bookingOn('on_confirm', async () => {
       const order = await confirmedOrder();
       const [parcel] = await withSystem(
@@ -717,11 +758,8 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
         order_no: order.orderNo,
         location_id: location,
       });
-      expect(await readyItem(order.id)).toMatchObject({
-        orderNo: order.orderNo,
-        consignmentNo: null,
-        labelsPrinted: 0,
-      });
+      // Not listed until Book now brings a consignment (D-928).
+      expect(await readyItem(order.id)).toBeUndefined();
       await settle();
       expect(await jobsOf(order.id)).toEqual([]);
       expect(await autoPrintJobs(order.id)).toBe(0);
@@ -732,6 +770,7 @@ describe('Ready for label, printed by a person (M46 check 1, D-817, D-914, D-917
     const runtime = jobs;
     if (runtime === undefined) throw new Error('no jobs runtime');
     const order = await confirmedOrder();
+    await booked(order.id);
     const before = sent.length;
     // What the confirm enqueued before D-917, still waiting on a live server at the deploy.
     const jobId = await withOrg({ orgId: ORG_A, userId: 'usr_labels_test' }, (tx) =>
@@ -845,9 +884,10 @@ describe('lots (M46 check 3, D-805 to D-808)', () => {
     // Six pages went to the printer (three labels, three slips), each its own job.
     expect(sent.length - before).toBe(6);
 
-    // Packing: a lot's code opens the order; every scan goes into the open lot.
+    // Packing: a lot's label opens the order and starts that lot (M51, D-930); every piece goes
+    // into the lot its label started.
     const opened = await call(packer, 'POST', '/v1/packing/sessions', {
-      code: lotCode(order.orderNo, 2),
+      code: lotCode(order.orderNo, 1),
     });
     expect(opened.status, opened.text).toBe(200);
     const sessionId = String((opened.body.session as Json).id);
@@ -866,8 +906,10 @@ describe('lots (M46 check 3, D-805 to D-808)', () => {
     const empty = await close();
     expect(empty.status).toBe(409);
     expect(empty.body.code).toBe('LOT_CLOSE_REFUSED');
+    expect((await scan(lotCode(order.orderNo, 2))).status).toBe(200);
     expect((await scan(skuCode)).body.outcome).toBe('accepted');
     expect((await close()).body.lots).toMatchObject({ open: 3 });
+    expect((await scan(lotCode(order.orderNo, 3))).status).toBe(200);
     const third = await scan(skuCode);
     expect((third.body.view as Json).lots).toMatchObject({
       pieces: [
@@ -940,21 +982,26 @@ async function parcelWith(
 }
 
 describe('the digits-only codes (D-912)', () => {
-  /** Pack an order of `lots` pieces in `lots` bags at the station, opened from `code`. */
-  async function packIn(order: { id: string }, lots: number, code: string): Promise<void> {
+  /**
+   * Pack an order of `lots` pieces in `lots` bags at the station, opened from `code`: booked
+   * already, its labels printed here at that count (D-928).
+   */
+  async function packIn(
+    order: { id: string; orderNo: string },
+    lots: number,
+    code: string,
+  ): Promise<void> {
     if (lots > 1) {
       const set = await call(packer, 'PUT', `/v1/packing/orders/${order.id}/lots`, { count: lots });
       expect(set.status, set.text).toBe(200);
     }
+    await labelled(order.id);
     const opened = await call(packer, 'POST', '/v1/packing/sessions', { code });
     expect(opened.status, opened.text).toBe(200);
     expect((opened.body.session as Json).orderId).toBe(order.id);
     const sessionId = String((opened.body.session as Json).id);
     for (let lot = 1; lot <= lots; lot += 1) {
-      const scanned = await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/scans`, {
-        scanId: randomUUID(),
-        code: skuCode,
-      });
+      const scanned = await pieceIn(sessionId, order, lot, lots);
       expect(scanned.body.outcome, scanned.text).toBe('accepted');
       if (lot < lots) {
         const closed = await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/lots/close`);
@@ -1022,8 +1069,11 @@ describe('the digits-only codes (D-912)', () => {
       outcome: 'accepted',
       order: { orderId: byNumber.id, complete: true },
     });
-    // An order in one bag: its lot 1's twelve digits are its one label too.
-    expect((await hand(lotScanCode(byDigits.orderNo, 1) ?? '')).body.outcome).toBe('already');
+    // An order in one bag is labelled by its number: a lot's own twelve digits are a sticker
+    // from when it had more lots (D-942, D-945), refused with what to scan.
+    const lotOne = await hand(lotScanCode(byDigits.orderNo, 1) ?? '');
+    expect(lotOne.status, lotOne.text).toBe(409);
+    expect(lotOne.body.code).toBe('ORDER_LOTS_NOT_HANDED');
     const shipped = await call(packer, 'POST', '/v1/packing/handover', {
       orderIds: [byDigits.id, byNumber.id],
     });
@@ -1041,6 +1091,11 @@ describe('the digits-only codes (D-912)', () => {
     const ours = await confirmedOrder();
     const theirs = await confirmedOrder();
     const plain = await confirmedOrder();
+    // The station opens only an order whose label was printed (D-928).
+    for (const each of [ours, theirs, plain]) {
+      await booked(each.id);
+      await labelled(each.id);
+    }
     const digits = orderScanCode(ours.orderNo) ?? '';
     const period = digits.slice(0, 4);
     // Another order's parcel under a consignment number that is this order's code, and a
@@ -1196,6 +1251,8 @@ describe('terminals (M46 check 4, D-801 to D-804)', () => {
     const strangerIn = await call(stranger, 'POST', '/v1/terminals/check-in', undefined, device);
     expect(strangerIn.body).toMatchObject({ assigned: false, terminal: { name: 'Packing 1' } });
     const order = await confirmedOrder();
+    await booked(order.id);
+    await labelled(order.id);
     const refused = await call(
       stranger,
       'POST',
@@ -1219,17 +1276,15 @@ describe('terminals (M46 check 4, D-801 to D-804)', () => {
     const sessionId = String((opened.body.session as Json).id);
     expect(opened.body.terminal).toMatchObject({ id: terminalId, name: 'Packing 1' });
     expect([...(opened.body.cameraIds as string[])].sort()).toEqual([...cameraIds].sort());
-    const scanned = await call(
-      packer,
-      'POST',
-      `/v1/packing/sessions/${sessionId}/scans`,
-      { scanId: randomUUID(), code: skuCode },
-      device,
-    );
-    expect(((scanned.body.view as Json).session as Json).recordingFrom).not.toBeNull();
+    // The label starts the lot's recording on the terminal's first camera (M51, D-930, D-932).
+    const scanned = await pieceIn(sessionId, order, 1, 1, device);
+    expect(scanned.body.outcome, scanned.text).toBe('accepted');
+    const recording = ((scanned.body.view as Json).recordings as Json[])[0];
+    expect(recording).toMatchObject({ source: 'camera', state: 'recording' });
+    expect(cameraIds).toContain(recording?.cameraId);
     const done = await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/complete`);
     expect(done.status, done.text).toBe(200);
-    expect((done.body.session as Json).recordingTo).not.toBeNull();
+    expect((done.body.recordings as Json[])[0]).toMatchObject({ state: 'stopped' });
 
     const live = await call(admin, 'GET', '/v1/terminals');
     const card = (live.body.terminals as Json[]).find((one) => one.id === terminalId);
@@ -1351,6 +1406,7 @@ describe('where prints go (M46 check 5, D-812, D-813)', () => {
     });
     expect(bridge.status, bridge.text).toBe(201);
     const order = await confirmedOrder();
+    await booked(order.id);
     const before = sent.length;
     const printed = await call(admin, 'POST', '/v1/labels/print', {
       orderIds: [order.id],
@@ -1381,14 +1437,13 @@ async function packedAndScanned(lots: number): Promise<{ id: string; orderNo: st
   expect(
     (await call(packer, 'PUT', `/v1/packing/orders/${order.id}/lots`, { count: lots })).status,
   ).toBe(200);
+  await booked(order.id);
+  await labelled(order.id);
   const opened = await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id });
   const sessionId = String((opened.body.session as Json).id);
   for (let lot = 1; lot <= lots; lot += 1) {
-    const scanned = await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/scans`, {
-      scanId: randomUUID(),
-      code: skuCode,
-    });
-    expect(scanned.body.outcome).toBe('accepted');
+    const scanned = await pieceIn(sessionId, order, lot, lots);
+    expect(scanned.body.outcome, scanned.text).toBe('accepted');
     if (lot < lots) {
       expect(
         (await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/lots/close`)).status,
@@ -1424,6 +1479,7 @@ describe('after the ledger audit (W1 to W4, N7)', () => {
 
   it('W3: a second press of Print before the first prints is a reprint and needs a reason', async () => {
     const order = await confirmedOrder();
+    await booked(order.id);
     const first = await call(packer, 'POST', '/v1/labels/print', {
       orderIds: [order.id],
       documents: ['label'],
@@ -1440,13 +1496,13 @@ describe('after the ledger audit (W1 to W4, N7)', () => {
   it('W4: a packed order never goes in fewer lots than it was packed in', async () => {
     const order = await confirmedOrder(3);
     await call(packer, 'PUT', `/v1/packing/orders/${order.id}/lots`, { count: 3 });
+    await booked(order.id);
+    await labelled(order.id);
     const opened = await call(packer, 'POST', '/v1/packing/sessions', { orderId: order.id });
     const sessionId = String((opened.body.session as Json).id);
     for (let lot = 1; lot <= 3; lot += 1) {
-      await call(packer, 'POST', `/v1/packing/sessions/${sessionId}/scans`, {
-        scanId: randomUUID(),
-        code: skuCode,
-      });
+      const scanned = await pieceIn(sessionId, order, lot, 3);
+      expect(scanned.body.outcome, scanned.text).toBe('accepted');
       // N1: while packing, the count must leave a lot open after the closed ones.
       if (lot === 2) {
         const closeAll = await call(packer, 'PUT', `/v1/packing/orders/${order.id}/lots`, {
@@ -1498,6 +1554,7 @@ describe('after the ledger audit (W1 to W4, N7)', () => {
     });
     const device = { [TERMINAL_DEVICE_HEADER]: String(bound.body.token) };
     const order = await confirmedOrder();
+    await booked(order.id);
     const onBrowser = await call(admin, 'POST', '/v1/labels/print', {
       orderIds: [order.id],
       documents: ['label'],
@@ -1518,6 +1575,7 @@ describe('after the ledger audit (W1 to W4, N7)', () => {
     expect(unclaimed.body.code).toBe('PRINT_JOB_STATE');
     // A network printer's job is never the station's to finish.
     const other = await confirmedOrder();
+    await booked(other.id);
     const onRaw = await call(admin, 'POST', '/v1/labels/print', {
       orderIds: [other.id],
       documents: ['label'],

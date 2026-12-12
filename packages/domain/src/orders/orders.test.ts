@@ -54,6 +54,25 @@ const ALLOWED: readonly `${OrderStatus}->${OrderStatus}`[] = [
   'return_in_transit->returned',
   'partially_delivered->returned',
   'delivered->exchange',
+  // M58, D-1041: an outcome review correcting a booked order.
+  'partially_delivered->delivered',
+  'return_in_transit->delivered',
+  'delivered->partially_delivered',
+  'return_in_transit->partially_delivered',
+  'delivered->return_in_transit',
+  'partially_delivered->return_in_transit',
+  // M59, D-1054: an agent's customer return brought every delivered piece back.
+  'delivered->returned',
+];
+
+/** Statuses only an order that left with a courier can be in. */
+const AFTER_SHIPPING: readonly OrderStatus[] = [
+  'shipped',
+  'delivered',
+  'partially_delivered',
+  'return_in_transit',
+  'returned',
+  'exchange',
 ];
 
 describe('the order state machine (§9, invariant 7)', () => {
@@ -71,7 +90,15 @@ describe('the order state machine (§9, invariant 7)', () => {
       }
     }
     expect(asserted).toHaveLength(ORDER_STATUSES.length * ORDER_STATUSES.length);
-    expect(TRANSITIONS).toHaveLength(ALLOWED.length);
+    // One row per pair, but for `shipped → return_in_transit`, which a plain return and a paid
+    // one (M58, D-1040) share with different effects.
+    expect(new Set(TRANSITIONS.map((row) => `${row.from}->${row.to}`)).size).toBe(ALLOWED.length);
+    expect(TRANSITIONS).toHaveLength(ALLOWED.length + 1);
+    expect(
+      TRANSITIONS.filter((row) => row.from === 'shipped' && row.to === 'return_in_transit').map(
+        (row) => row.trigger,
+      ),
+    ).toEqual(['start_return', 'start_paid_return']);
   });
 
   it('never lets a shipped order be cancelled — §9 says it becomes a return', () => {
@@ -221,7 +248,14 @@ describe('the order state machine (§9, invariant 7)', () => {
            * picked a reachable starting point.
            */
           for (const outcome of ['delivered', 'partially_delivered'] as const) {
-            if (visited.indexOf(outcome) > 0) expect(visited).toContain('shipped');
+            const reached = visited.indexOf(outcome);
+            if (reached > 0) {
+              // Shipped on the way, or the walk began where only a shipped order can be (an
+              // outcome review corrects an order already booked, M58).
+              expect(visited.slice(0, reached).some((seen) => AFTER_SHIPPING.includes(seen))).toBe(
+                true,
+              );
+            }
           }
           // And a shipped order is never cancelled — it returns (§9).
           if (visited.includes('shipped')) {

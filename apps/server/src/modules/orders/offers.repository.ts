@@ -15,13 +15,17 @@ export interface WorkflowSettingsRow extends Record<string, unknown> {
   readonly auto_assign: boolean;
   readonly offer_seconds: number;
   readonly max_open: number;
+  readonly reviews_enabled: boolean;
+  readonly reviews_auto_assign: boolean;
+  readonly review_due_hours: number;
   readonly updated_by: string;
   readonly updated_at: Date | string;
 }
 
 export async function settingsOf(tx: Tx, orgId: string): Promise<WorkflowSettingsRow | undefined> {
   const rows = await tx.execute<WorkflowSettingsRow>(sql`
-    select auto_assign, offer_seconds, max_open, updated_by, updated_at
+    select auto_assign, offer_seconds, max_open, reviews_enabled, reviews_auto_assign,
+           review_due_hours, updated_by, updated_at
     from sales.workflow_settings where org_id = ${orgId}
   `);
   return rows[0];
@@ -34,17 +38,25 @@ export async function saveSettings(
     readonly autoAssign: boolean;
     readonly offerSeconds: number;
     readonly maxOpen: number;
+    readonly reviewsEnabled: boolean;
+    readonly reviewsAutoAssign: boolean;
+    readonly reviewDueHours: number;
     readonly updatedBy: string;
   },
 ): Promise<void> {
   await tx.execute(sql`
-    insert into sales.workflow_settings (org_id, auto_assign, offer_seconds, max_open, updated_by)
+    insert into sales.workflow_settings (org_id, auto_assign, offer_seconds, max_open,
+      reviews_enabled, reviews_auto_assign, review_due_hours, updated_by)
     values (${input.orgId}, ${input.autoAssign}, ${input.offerSeconds}, ${input.maxOpen},
+            ${input.reviewsEnabled}, ${input.reviewsAutoAssign}, ${input.reviewDueHours},
             ${input.updatedBy})
     on conflict (org_id) do update set
       auto_assign = excluded.auto_assign,
       offer_seconds = excluded.offer_seconds,
       max_open = excluded.max_open,
+      reviews_enabled = excluded.reviews_enabled,
+      reviews_auto_assign = excluded.reviews_auto_assign,
+      review_due_hours = excluded.review_due_hours,
       updated_by = excluded.updated_by,
       updated_at = now()
   `);

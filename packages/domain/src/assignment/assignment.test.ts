@@ -161,7 +161,7 @@ describe('pickAssignee', () => {
 // --- properties -------------------------------------------------------------------
 
 const presenceArb = fc.constantFrom<PresenceState>('active', 'idle', 'away');
-const kindArb = fc.constantFrom<WorkKind>('order', 'conversation');
+const kindArb = fc.constantFrom<WorkKind>('order', 'conversation', 'review');
 
 const candidatesArb = fc
   .uniqueArray(fc.integer({ min: 0, max: 40 }), { minLength: 0, maxLength: 12 })
@@ -211,7 +211,7 @@ describe('pickAssignee, for any team', () => {
           expect(chosen.openLoad).toBeLessThan(chosen.maxLoad);
           expect(declinedBy.has(chosen.userId)).toBe(false);
           expect(chosen.hasLiveOffer).toBe(false);
-          expect(chosen.workTypes).toContain(kind === 'order' ? 'orders' : 'messages');
+          expect(chosen.workTypes).toContain(kind === 'conversation' ? 'messages' : 'orders');
           // The least loaded among the eligible.
           expect(chosen.openLoad).toBe(Math.min(...eligible.map((one) => one.openLoad)));
         },

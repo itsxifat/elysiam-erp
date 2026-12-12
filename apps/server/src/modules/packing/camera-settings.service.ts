@@ -172,13 +172,16 @@ export class CameraSettingsService {
     return mapPackingErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
         await cameras.lockCameraSettings(tx, context.orgId);
-        const before = await cameras.cameraById(tx, context.orgId, id, { forUpdate: true });
+        // No key update, not update: a label scan holding one of its packings inserts a lot's
+        // recording whose key names this camera (M51), and that key check's share lock would
+        // wait on this one while this delete waits on the packing below: a deadlock.
+        const before = await cameras.cameraById(tx, context.orgId, id, { forNoKeyUpdate: true });
         if (before?.deleted_at !== null) {
           throw new PackingError('NOT_FOUND', 'No such camera.');
         }
-        // The camera, then its open packings (W1): a first accepted scan in flight on one of
-        // them commits first, so its recording is seen here and the delete refused; one that
-        // comes after finds the camera deleted and never records.
+        // The camera, then its open packings (W1): a label scan in flight on one of them
+        // commits first, so its recording is seen here and the delete refused; one that comes
+        // after finds the camera deleted and never records on it.
         await cameras.lockOpenSessionsOfCamera(tx, context.orgId, id);
         if (await cameras.cameraRecordingOpen(tx, context.orgId, id)) {
           throw new PackingError(

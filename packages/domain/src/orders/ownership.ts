@@ -24,6 +24,9 @@ export const OWNER_GATED_ACTS = [
   'exchange',
   'advance',
   'call',
+  // M59 (D-1054): opening, changing or cancelling a customer return after delivery. Receiving
+  // its pieces is the hub's, as a courier return is, so the station is not gated.
+  'takeback',
 ] as const;
 export type OwnerGatedAct = (typeof OWNER_GATED_ACTS)[number];
 

@@ -231,6 +231,12 @@ export interface InventoryApi {
       occurredAt: Date;
       lines: readonly (DispatchLine & { dispatchUnitCostPoisha: Poisha })[];
       memo?: string | null;
+      /**
+       * M59 (D-1057): what the movements are keyed on, when it is not the order's own return.
+       * A take-back's receipt (`order_takeback:<id>`) is a receipt of its own: keyed on the order
+       * alone, a SKU that came back once already would be taken for a retry and not moved.
+       */
+      dedupeScope?: string;
     },
   ): Promise<{ movementIds: readonly string[]; valuePoisha: string }>;
 
@@ -850,9 +856,11 @@ export class InventoryApiService implements InventoryApi {
       occurredAt: Date;
       lines: readonly (DispatchLine & { dispatchUnitCostPoisha: Poisha })[];
       memo?: string | null;
+      dedupeScope?: string;
     },
   ): Promise<{ movementIds: readonly string[]; valuePoisha: string }> {
     const movementIds: string[] = [];
+    const scope = input.dedupeScope ?? `order:${input.orderId}:return`;
     for (const line of input.lines) {
       const applied = await this.movements.apply(tx, actor, {
         skuId: line.skuId,
@@ -866,7 +874,7 @@ export class InventoryApiService implements InventoryApi {
         unitCostPoisha: line.dispatchUnitCostPoisha,
         refType: 'order',
         refId: input.orderId,
-        dedupeKey: `order:${input.orderId}:return:${line.skuId}:${input.locationId}`,
+        dedupeKey: `${scope}:${line.skuId}:${input.locationId}`,
         occurredAt: input.occurredAt,
         memo: input.memo ?? null,
       });

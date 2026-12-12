@@ -85,6 +85,18 @@
       "types": "./dist/locales/sections/staff.en.d.ts",
       "default": "./dist/locales/sections/staff.en.js"
     },
+    "./locales/sections/reviews.en": {
+      "types": "./dist/locales/sections/reviews.en.d.ts",
+      "default": "./dist/locales/sections/reviews.en.js"
+    },
+    "./locales/sections/takebacks.en": {
+      "types": "./dist/locales/sections/takebacks.en.d.ts",
+      "default": "./dist/locales/sections/takebacks.en.js"
+    },
+    "./locales/sections/analytics-insights.en": {
+      "types": "./dist/locales/sections/analytics-insights.en.d.ts",
+      "default": "./dist/locales/sections/analytics-insights.en.js"
+    },
     "./locales/sections/courier.en": {
       "types": "./dist/locales/sections/courier.en.d.ts",
       "default": "./dist/locales/sections/courier.en.js"

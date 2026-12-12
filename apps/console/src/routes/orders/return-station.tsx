@@ -722,6 +722,15 @@ function ReturnHeader({
           <StatusBadge tone={view.session.status === 'open' ? 'warning' : 'success'}>
             {t(view.session.status === 'open' ? 'rs.session.open' : 'rs.session.completed')}
           </StatusBadge>
+          {view.takeback == null ? null : (
+            <StatusBadge tone="info">
+              {t(
+                view.takeback.kind === 'exchange'
+                  ? 'rs.takeback.exchangeBadge'
+                  : 'rs.takeback.badge',
+              )}
+            </StatusBadge>
+          )}
           {view.order.courier === null ? null : (
             <StatusBadge tone="neutral">{view.order.courier}</StatusBadge>
           )}
@@ -736,6 +745,13 @@ function ReturnHeader({
           {view.order.recipient.name}
           {view.order.recipient.address === '' ? '' : ` · ${view.order.recipient.address}`}
         </p>
+        {view.takeback?.kind === 'exchange' ? (
+          <p className="text-sm font-medium" data-testid="exchange-bag">
+            {t('rs.takeback.exchangeOf')
+              .replace('{no}', view.takeback.orderNo ?? view.order.orderNumber)
+              .replace('{parcel}', view.takeback.exchangeOrderNo ?? '')}
+          </p>
+        ) : null}
       </div>
       <Button size="sm" variant="ghost" onClick={onClose}>
         {t('ps.closeOrder')}
@@ -944,8 +960,15 @@ function ReceivePanel({
   const o = useOrdersT();
   const id = useId();
   const [damaged, setDamaged] = useState<Record<string, number>>({});
-  const [returnReason, setReturnReason] = useState<ReturnReason | ''>('');
-  const [reason, setReason] = useState('');
+  // M59: a customer return keeps the reason the agent chose with the buyer.
+  const takeback = view.takeback ?? null;
+  const [returnReason, setReturnReason] = useState<ReturnReason | ''>(
+    (takeback?.returnReason as ReturnReason | undefined) ?? '',
+  );
+  const exchange = takeback?.kind === 'exchange';
+  const [reason, setReason] = useState(
+    takeback === null ? '' : t(exchange ? 'rs.takeback.exchangeReceived' : 'rs.takeback.received'),
+  );
   const [note, setNote] = useState('');
   const [damagedLocationId, setDamagedLocationId] = useState('');
   const locations = useQuery({
@@ -1003,7 +1026,15 @@ function ReceivePanel({
           <h2 id={id} className="text-base font-semibold tracking-tight">
             {t('rs.receive.title')}
           </h2>
-          <p className="text-sm text-muted-foreground">{t('rs.receive.detail')}</p>
+          <p className="text-sm text-muted-foreground">
+            {t(
+              takeback === null
+                ? 'rs.receive.detail'
+                : exchange
+                  ? 'rs.takeback.exchangeDetail'
+                  : 'rs.takeback.detail',
+            )}
+          </p>
         </div>
       </div>
       {short ? (
@@ -1076,28 +1107,38 @@ function ReceivePanel({
         })}
       </ul>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={t('rs.receive.reasonCode')} id={`${id}-code`}>
-          <Select
-            id={`${id}-code`}
-            required
-            value={returnReason}
-            placeholder={t('rs.receive.chooseReason')}
-            onValueChange={(value) => setReturnReason(value as ReturnReason | '')}
-            options={RETURN_REASONS.map((code) => ({
-              value: code,
-              label: o(`orders.reason.${code}` as OrdersMessageKey),
-            }))}
-          />
-        </Field>
-        <Field label={t('rs.receive.reason')} id={`${id}-reason`}>
-          <input
-            id={`${id}-reason`}
-            value={reason}
-            maxLength={500}
-            className={control}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </Field>
+        {takeback === null ? null : (
+          <p className="text-sm sm:col-span-2">
+            <span className="text-muted-foreground">{`${t('rs.takeback.reason')}: `}</span>
+            {o(`orders.reason.${takeback.returnReason}` as OrdersMessageKey)}
+          </p>
+        )}
+        {takeback !== null ? null : (
+          <Field label={t('rs.receive.reasonCode')} id={`${id}-code`}>
+            <Select
+              id={`${id}-code`}
+              required
+              value={returnReason}
+              placeholder={t('rs.receive.chooseReason')}
+              onValueChange={(value) => setReturnReason(value as ReturnReason | '')}
+              options={RETURN_REASONS.map((code) => ({
+                value: code,
+                label: o(`orders.reason.${code}` as OrdersMessageKey),
+              }))}
+            />
+          </Field>
+        )}
+        {takeback !== null ? null : (
+          <Field label={t('rs.receive.reason')} id={`${id}-reason`}>
+            <input
+              id={`${id}-reason`}
+              value={reason}
+              maxLength={500}
+              className={control}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </Field>
+        )}
         {damagedTotal === 0 ? null : (
           <Field
             label={t('rs.receive.damagedShelf')}

@@ -415,6 +415,7 @@ export class StaffActivityService {
       { header: 'Pieces packed', kind: 'number' },
       { header: 'Returns closed', kind: 'number' },
       { header: 'Returns received', kind: 'number' },
+      { header: 'Outcome reviews', kind: 'number' },
       { header: 'Mistakes', kind: 'number' },
       { header: 'Mistakes per 100 actions', kind: 'number' },
     ];
@@ -439,6 +440,7 @@ export class StaffActivityService {
       figures.packing.piecesPacked,
       figures.packing.returnsClosed,
       figures.returns.received,
+      figures.returns.reviewsDone,
       figures.mistakes,
       figures.mistakeRateTenths === null ? null : figures.mistakeRateTenths / 10,
     ]);

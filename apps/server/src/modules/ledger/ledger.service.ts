@@ -22,6 +22,7 @@ import { sql } from 'drizzle-orm';
 import type {
   AccountPartyBalance,
   JournalLineView,
+  LiveJournal,
   LedgerActor,
   LedgerApi,
   PostResult,
@@ -48,6 +49,10 @@ const WALLET_SUBTYPES: readonly string[] = [
  */
 @Injectable()
 export class LedgerService implements LedgerApi {
+  isPeriodClosed(tx: Tx, orgId: string, at: Date): Promise<boolean> {
+    return repo.closedPeriodFor(tx, orgId, periodOf(businessDate(at)).startsOn);
+  }
+
   async post(tx: Tx, actor: LedgerActor, draft: JournalDraft): Promise<PostResult> {
     validateJournalDraft(draft);
     const contentHash = createHash('sha256').update(canonicalDraft(draft)).digest('hex');
@@ -246,6 +251,19 @@ export class LedgerService implements LedgerApi {
       partyId: row.party_id,
       debitPoisha: BigInt(row.debit_poisha),
       creditPoisha: BigInt(row.credit_poisha),
+    }));
+  }
+
+  async liveJournalsOf(
+    tx: Tx,
+    orgId: string,
+    source: { readonly type: string; readonly id: string },
+  ): Promise<readonly LiveJournal[]> {
+    const rows = await repo.liveJournalsOfSource(tx, orgId, source.type, source.id.toLowerCase());
+    return rows.map((row) => ({
+      id: row.id,
+      event: row.idempotency_key.split(':').at(-1) ?? '',
+      businessDate: row.business_date,
     }));
   }
 

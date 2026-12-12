@@ -35,6 +35,7 @@ import type {
   ReturnableLine,
 } from './ports/orders.port.js';
 import type { WalletsPort } from './ports/wallets.port.js';
+import type { WorkflowSettings } from '../orders/orders.api.js';
 
 /**
  * Test-only setup for the courier suites.
@@ -669,6 +670,8 @@ export class TestOrdersPort implements OrdersPort {
       itemSummary: null,
       notes: row.notes,
       weightGrams: null,
+      exchangeOfOrderNo: null,
+      exchangeByHand: false,
     };
   }
 
@@ -711,8 +714,12 @@ export class TestOrdersPort implements OrdersPort {
       branch_id: string | null;
       location_id: string | null;
       courier_id: string | null;
+      created_by: string;
+      assigned_to: string | null;
+      exchange_of_order_id: string | null;
     }>(sql`
-      select status::text as status, branch_id, location_id, courier_id
+      select status::text as status, branch_id, location_id, courier_id, created_by, assigned_to,
+             exchange_of_order_id
       from sales.orders where org_id = ${orgId} and id = ${orderId}
     `);
     const row = rows[0];
@@ -722,6 +729,9 @@ export class TestOrdersPort implements OrdersPort {
       branchId: row.branch_id,
       locationId: row.location_id,
       courierId: row.courier_id,
+      createdBy: row.created_by,
+      assignedTo: row.assigned_to,
+      exchangeOfOrderId: row.exchange_of_order_id,
     };
   }
 
@@ -942,6 +952,53 @@ export class TestOrdersPort implements OrdersPort {
     const account = await this.accounts.accountBySubtype(tx, orgId, subtype);
     if (account === null) throw new Error(`the seeded chart has no ${subtype} account`);
     return account;
+  }
+
+  /**
+   * M58: the courier suites predate outcome reviews and book a partial on the courier's word, so
+   * this port says reviews are off. The review suite runs on the real orders module.
+   */
+  workflowSettings(): Promise<WorkflowSettings> {
+    return Promise.resolve({
+      autoAssign: false,
+      offerSeconds: 45,
+      maxOpen: 25,
+      courierBooking: 'manual',
+      notReceivedHours: 24,
+      reviewsEnabled: false,
+      reviewsAutoAssign: false,
+      reviewDueHours: 24,
+      exchangeBooking: 'by_hand',
+    });
+  }
+
+  reviewOrderFacts(): Promise<undefined> {
+    return Promise.resolve(undefined);
+  }
+
+  reviewPriceOptions(): Promise<readonly never[]> {
+    return Promise.resolve([]);
+  }
+
+  reviewQuote(): never {
+    throw new Error('outcome reviews are not part of the courier test port');
+  }
+
+  applyOutcomeReview(): never {
+    throw new Error('outcome reviews are not part of the courier test port');
+  }
+
+  // M59: no customer returns in the courier's own tests.
+  takebackForStation(): Promise<undefined> {
+    return Promise.resolve(undefined);
+  }
+
+  recordTakebackPickup(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
+  hasLiveTakeback(): Promise<boolean> {
+    return Promise.resolve(false);
   }
 }
 

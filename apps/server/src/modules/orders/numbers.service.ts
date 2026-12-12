@@ -34,6 +34,7 @@ import { mapOrderErrors, OrdersError } from './orders.errors.js';
 import { orderScopeSql } from './orders.scope.js';
 import { PROMO_PORT, type PromoPort } from './ports/promo.port.js';
 import { deliveredNetItems } from './revenue.js';
+import * as takebacks from './takebacks.repository.js';
 
 /**
  * A buyer's numbers, merging two records of one person, and an order's buyer (M48, D-870 to
@@ -301,6 +302,15 @@ export class CustomerNumbersService {
             'One of these records was already merged into another.',
           );
         }
+        // M59 (ledger audit W2): money the brand owes this record stays on it, never stranded
+        // on a record nobody works. Refund or spend it, or merge the other way.
+        const hold = await takebacks.creditHoldOf(tx, context.orgId, other.id);
+        if (hold.balancePoisha > 0n || hold.requestedRefunds > 0 || hold.openTakebacks > 0) {
+          throw new OrdersError(
+            'CUSTOMER_MERGE_INVALID',
+            'The record being merged away has buyer credit, a refund waiting or a return open. Merge it the other way, or settle those first.',
+          );
+        }
 
         const [keptPhones, otherPhones] = await Promise.all([
           numbers.activePhonesOf(tx, context.orgId, keptId, { forUpdate: true }),
@@ -414,6 +424,27 @@ export class CustomerNumbersService {
           return { orderId, customerId: target.id, changed: false };
         }
 
+        // M59 (ledger audit W1): credit on the order is the old buyer's, and an open return
+        // credits whoever the order names when its pieces arrive.
+        if (
+          BigInt(locked.buyer_credit_poisha) > 0n ||
+          (await takebacks.openTakebackOfOrder(tx, context.orgId, orderId)) !== undefined
+        ) {
+          throw new OrdersError(
+            'TAKEBACK_NOT_ALLOWED',
+            'This order carries buyer credit or has a customer return open. Take the credit off or settle the return before changing the buyer.',
+          );
+        }
+        // M59 (D-1056): an exchange order spends the original buyer's credit, and its leftover is
+        // theirs: it keeps that buyer while the exchange is open.
+        if (
+          (await takebacks.takebackOfExchangeOrder(tx, context.orgId, orderId))?.status === 'open'
+        ) {
+          throw new OrdersError(
+            'TAKEBACK_NOT_ALLOWED',
+            'This is an exchange order: it carries the original buyer’s credit, so its buyer stays the same while the exchange is open.',
+          );
+        }
         const [reached, lines] = await Promise.all([
           numbers.statusesReached(tx, context.orgId, orderId),
           repo.orderLines(tx, context.orgId, orderId),

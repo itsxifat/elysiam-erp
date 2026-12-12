@@ -638,6 +638,25 @@ export const orders = sales.table(
      * cancelled and this order is created in the same transaction with the changed items.
      */
     replacesOrderId: uuid('replaces_order_id'),
+    /**
+     * M58 (D-1040): the delivery charge a returning buyer paid at the door (a paid return). Booked
+     * as delivery income; the advance's keep cap (D-232) is lowered by it so the charge is not
+     * taken twice. Zero on every other order.
+     */
+    returnChargePaidPoisha: bigint('return_charge_paid_poisha', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
+    /**
+     * M59 (D-1055): the buyer's credit this order took from their balance, inside
+     * `advance_paid_poisha` (so the COD is lower by it), and how much of it its delivery spent.
+     * What was not spent goes back to the balance when the order ends.
+     */
+    buyerCreditPoisha: bigint('buyer_credit_poisha', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
+    buyerCreditSpentPoisha: bigint('buyer_credit_spent_poisha', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
     notes: text('notes'),
     /**
      * M48 (D-878): whom the order was placed for. The buyer (`customer_id`) is who ordered and
@@ -785,6 +804,14 @@ export const orders = sales.table(
     ),
     // M41 (D-718): the call summary is what `call_attempts` says, never a free-for-all.
     check('orders_call_attempts_not_negative', sql`${table.callAttempts} >= 0`),
+    // M58 (ledger audit N3): the delivery charge a returning buyer paid is never negative.
+    check('orders_return_charge_paid_not_negative', sql`${table.returnChargePaidPoisha} >= 0`),
+    check(
+      'orders_buyer_credit',
+      sql`${table.buyerCreditSpentPoisha} >= 0
+          and ${table.buyerCreditSpentPoisha} <= ${table.buyerCreditPoisha}
+          and ${table.buyerCreditPoisha} <= ${table.advancePaidPoisha}`,
+    ),
     check(
       'orders_last_call_outcome',
       sql`${table.lastCallOutcome} is null or ${table.lastCallOutcome} in
@@ -1049,7 +1076,8 @@ export const callAttempts = sales.table(
 /**
  * The brand's order workflow (M41, D-715): auto-assign, the offer countdown and the cap on open
  * orders per person. One row, written the first time an org admin saves; no row reads as the
- * defaults (off, 45 seconds, 25 orders).
+ * defaults (off, 45 seconds, 25 orders; M58's reviews on, offered automatically, overdue after 24
+ * hours).
  */
 export const workflowSettings = sales.table(
   'workflow_settings',
@@ -1060,11 +1088,18 @@ export const workflowSettings = sales.table(
     autoAssign: boolean('auto_assign').notNull().default(false),
     offerSeconds: integer('offer_seconds').notNull().default(45),
     maxOpen: integer('max_open').notNull().default(25),
+    /** M58 (D-1037): a courier's partial or return opens an outcome review. On by default. */
+    reviewsEnabled: boolean('reviews_enabled').notNull().default(true),
+    /** M58 (D-1043): reviews are offered to active people like new orders. On by default. */
+    reviewsAutoAssign: boolean('reviews_auto_assign').notNull().default(true),
+    /** M58: a review still open this many hours after it opened is overdue. */
+    reviewDueHours: integer('review_due_hours').notNull().default(24),
     updatedBy: text('updated_by').notNull(),
     ...timestamps,
   },
   (table) => [
     check('workflow_settings_offer_seconds', sql`${table.offerSeconds} between 15 and 300`),
     check('workflow_settings_max_open', sql`${table.maxOpen} between 1 and 200`),
+    check('workflow_settings_review_due_hours', sql`${table.reviewDueHours} between 1 and 168`),
   ],
 );

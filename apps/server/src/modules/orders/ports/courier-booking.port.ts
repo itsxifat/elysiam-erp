@@ -97,6 +97,26 @@ export interface CourierBookingPort {
    */
   recordHandover?(tx: Tx, orgId: string, orderId: string, at: Date, by: string): Promise<void>;
 
+  /**
+   * M59 (D-1054): whether a courier outcome review of this order is open. A customer return waits
+   * for it, as the review may still change what the buyer kept. Optional so a test's port need
+   * not implement it (then none is).
+   */
+  reviewOpen?(tx: Tx, orgId: string, orderId: string): Promise<boolean>;
+
+  /**
+   * M59 (D-1058): ask the order's courier to fetch a customer return from the buyer, as a job
+   * enqueued in the caller's transaction (invariant 6). `queued: false`, with words for the agent,
+   * when this courier cannot be asked from here (no parcel, no adapter that takes the request):
+   * the pickup is then booked in the courier's own panel. Optional so a test's port need not
+   * implement it (then every pickup is booked by hand).
+   */
+  requestReturnPickup?(
+    tx: Tx,
+    actor: { orgId: string; userId: string },
+    input: { readonly orderId: string; readonly takebackId: string },
+  ): Promise<{ readonly queued: true } | { readonly queued: false; readonly message: string }>;
+
   /** Enqueue a cancellation with the courier, in the caller's transaction. */
   cancelConsignment(
     tx: Tx,

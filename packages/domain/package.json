@@ -84,6 +84,10 @@
       "types": "./dist/packing/index.d.ts",
       "default": "./dist/packing/index.js"
     },
+    "./takeback": {
+      "types": "./dist/orders/takeback.d.ts",
+      "default": "./dist/orders/takeback.js"
+    },
     "./pricing": {
       "types": "./dist/pricing/index.d.ts",
       "default": "./dist/pricing/index.js"

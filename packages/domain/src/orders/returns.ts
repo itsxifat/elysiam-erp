@@ -41,8 +41,11 @@ export function isReturnReasonCode(value: unknown): value is ReturnReasonCode {
   return typeof value === 'string' && (RETURN_REASON_CODES as readonly string[]).includes(value);
 }
 
-/** A return is a parcel received back; an exchange is a delivered order swapped (§9). */
-export type ReturnKind = 'return' | 'exchange';
+/**
+ * A return is a parcel received back; an exchange is a delivered order swapped (§9); a customer
+ * return is pieces a buyer gave back after delivery (M59, D-1054).
+ */
+export type ReturnKind = 'return' | 'exchange' | 'customer_return';
 
 /** One group of recorded returns, as the SQL counts them. */
 export interface ReturnReasonCount {
@@ -55,6 +58,7 @@ export interface ReturnReasonLine {
   readonly reason: ReturnReasonCode;
   readonly returns: number;
   readonly exchanges: number;
+  readonly customerReturns: number;
   readonly total: number;
   /** Basis points of every return and exchange. The lines sum to exactly 10,000. */
   readonly shareBps: number;
@@ -64,6 +68,7 @@ export interface ReturnReasonReport {
   readonly total: number;
   readonly returns: number;
   readonly exchanges: number;
+  readonly customerReturns: number;
   /** Most common first; ties keep the list's own order, so the table does not reshuffle. */
   readonly reasons: readonly ReturnReasonLine[];
 }
@@ -99,7 +104,10 @@ export function sharesBps(counts: readonly number[]): number[] {
 
 /** The report by reason (check 3): counts per reason, split by kind, with exact shares. */
 export function summarizeReturnReasons(rows: readonly ReturnReasonCount[]): ReturnReasonReport {
-  const byReason = new Map<ReturnReasonCode, { returns: number; exchanges: number }>();
+  const byReason = new Map<
+    ReturnReasonCode,
+    { returns: number; exchanges: number; customerReturns: number }
+  >();
   for (const row of rows) {
     if (!Number.isSafeInteger(row.count) || row.count < 0) {
       throw new RangeError('summarizeReturnReasons(): a count must be a whole number ≥ 0.');
@@ -107,15 +115,20 @@ export function summarizeReturnReasons(rows: readonly ReturnReasonCount[]): Retu
     if (!isReturnReasonCode(row.reason)) {
       throw new RangeError(`summarizeReturnReasons(): "${String(row.reason)}" is not a reason.`);
     }
-    const entry = byReason.get(row.reason) ?? { returns: 0, exchanges: 0 };
+    const entry = byReason.get(row.reason) ?? { returns: 0, exchanges: 0, customerReturns: 0 };
     if (row.kind === 'exchange') entry.exchanges += row.count;
+    else if (row.kind === 'customer_return') entry.customerReturns += row.count;
     else entry.returns += row.count;
     byReason.set(row.reason, entry);
   }
 
   const present = RETURN_REASON_CODES.map((reason) => {
-    const entry = byReason.get(reason) ?? { returns: 0, exchanges: 0 };
-    return { reason, ...entry, total: entry.returns + entry.exchanges };
+    const entry = byReason.get(reason) ?? { returns: 0, exchanges: 0, customerReturns: 0 };
+    return {
+      reason,
+      ...entry,
+      total: entry.returns + entry.exchanges + entry.customerReturns,
+    };
   }).filter((line) => line.total > 0);
   // Stable sort: most common first, ties keep the list's order.
   present.sort((a, b) => b.total - a.total);
@@ -125,6 +138,7 @@ export function summarizeReturnReasons(rows: readonly ReturnReasonCount[]): Retu
     total: present.reduce((acc, line) => acc + line.total, 0),
     returns: present.reduce((acc, line) => acc + line.returns, 0),
     exchanges: present.reduce((acc, line) => acc + line.exchanges, 0),
+    customerReturns: present.reduce((acc, line) => acc + line.customerReturns, 0),
     reasons: present.map((line, index) => ({ ...line, shareBps: shares[index] ?? 0 })),
   };
 }

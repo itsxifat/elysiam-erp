@@ -190,6 +190,42 @@ export const ERROR_CODES = [
   'ORDER_OFFER_GONE',
   /** M41 (D-718): a call attempt that cannot be recorded as given. */
   'ORDER_CALL_INVALID',
+  /** M58: no such outcome review in this brand (or not one the caller may see). */
+  'REVIEW_NOT_FOUND',
+  /**
+   * M58 (D-1043): somebody else holds this review. Sent again with `x-acknowledge-owner: 1`,
+   * the act goes through and is audited, as M41's orders.
+   */
+  'REVIEW_HELD_BY_OTHER',
+  /** M58: the review is already done or withdrawn; an org admin redoes a done one. */
+  'REVIEW_CLOSED',
+  /** M58 (D-1043): the review offer was taken, declined, withdrawn or ran out before the answer. */
+  'REVIEW_OFFER_GONE',
+  /** M58 (D-1042): the sales desk has not reviewed this partly delivered parcel yet. */
+  'REVIEW_PENDING',
+  /** M58 (D-1046): an order holding an advance keeps the courier's word; it is not reviewed yet. */
+  'REVIEW_ADVANCE_ORDER',
+  /** M59: no such return or exchange of this order (or not one the caller may see). */
+  'TAKEBACK_NOT_FOUND',
+  /**
+   * M59 (D-1054): this order cannot be taken back now: not delivered, part of it still with the
+   * courier, nothing left with the buyer, its outcome under review, or another take-back open.
+   */
+  'TAKEBACK_NOT_ALLOWED',
+  /** M59: pieces that are not on the order or the take-back, or more than the buyer holds. */
+  'TAKEBACK_LINES_INVALID',
+  /** M59 (D-1054): a return charge below zero or above what the pieces are worth. */
+  'TAKEBACK_CHARGE_INVALID',
+  /** M59: a receipt with nothing in it; the take-back is cancelled instead. */
+  'TAKEBACK_NOTHING_BACK',
+  /** M59: the take-back is already received, cancelled or called off. */
+  'TAKEBACK_CLOSED',
+  /** M59 (D-1055): credit of nothing, more than the buyer holds, or more than the order costs. */
+  'BUYER_CREDIT_INVALID',
+  /** M59 (D-1055): no such refund in this brand. */
+  'BUYER_REFUND_NOT_FOUND',
+  /** M59 (D-1055): the refund is already paid or cancelled. */
+  'BUYER_REFUND_CLOSED',
   /**
    * A receipt changed the weighted average between pricing the dispatch and recording
    * it, so the cost written on the lines would not be the cost on the movements.

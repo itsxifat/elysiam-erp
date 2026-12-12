@@ -1,4 +1,4 @@
-import type { CourierBookingPolicy } from '@elysium/contracts';
+import type { CourierBookingPolicy, ExchangeBookingPolicy } from '@elysium/contracts';
 
 import { api } from '../../api.js';
 import type { OrderRow, OrderStatus } from './api.js';
@@ -140,8 +140,13 @@ export interface WorkflowSettings {
   readonly maxOpen: number;
   /** When the courier is booked (D-901). */
   readonly courierBooking: CourierBookingPolicy;
+  /** M59 (D-1053): an exchange is booked in the courier's own panel, or through its API. */
+  readonly exchangeBooking?: ExchangeBookingPolicy;
   /** Hours after the handover before an unreceived parcel is listed (D-903). */
   readonly notReceivedHours: number;
+  readonly reviewsEnabled: boolean;
+  readonly reviewsAutoAssign: boolean;
+  readonly reviewDueHours: number;
 }
 
 export const getWorkflowSettings = () => api.get<WorkflowSettings>('/v1/orders/workflow-settings');
@@ -164,6 +169,8 @@ export interface TeamMember {
   readonly hubLocationId: string | null;
   readonly presence: Presence & { readonly lastSeenAt: string | null };
   readonly openOrders: number;
+  /** M58: the courier outcome reviews they hold. */
+  readonly openReviews: number;
   readonly confirmedToday: number;
   readonly offer: {
     readonly id: string;
@@ -173,9 +180,14 @@ export interface TeamMember {
 }
 
 export const teamBoard = () =>
-  api.get<{ settings: WorkflowSettings; waiting: number; people: TeamMember[]; at: string }>(
-    '/v1/orders/team-board',
-  );
+  api.get<{
+    settings: WorkflowSettings;
+    waiting: number;
+    /** M58: open courier outcome reviews nobody holds yet. */
+    reviewsWaiting: number;
+    people: TeamMember[];
+    at: string;
+  }>('/v1/orders/team-board');
 
 // --- presence and desk profiles -----------------------------------------------------
 

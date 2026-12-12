@@ -387,6 +387,25 @@ describe('the Steadfast adapter (UNVERIFIED — see the file comment)', () => {
     expect(events?.[0]?.occurredAt?.toISOString()).toBe('2026-03-05T09:00:00.000Z');
   });
 
+  it('reads Steadfast’s zone-less updated_at as Dhaka time (M58, D-1038)', async () => {
+    // The body Steadfast sent for ELY-2611-00088 on 2026-11-10, received at 09:55:21 UTC.
+    const raw = Buffer.from(
+      JSON.stringify({
+        consignment_id: 318442958,
+        invoice: 'ELY-2611-00088',
+        status: 'partial_delivered',
+        cod_amount: 730,
+        updated_at: '2026-11-10 15:55:21',
+      }),
+      'utf8',
+    );
+    const events = await adapter.parseWebhook(CONTEXT, {
+      headers: { authorization: 'Bearer token-0123456789abcdef' },
+      raw,
+    });
+    expect(events?.[0]?.occurredAt?.toISOString()).toBe('2026-11-10T09:55:21.000Z');
+  });
+
   it('accepts nothing when no webhook token is configured', async () => {
     /*
      * The default that matters. "Accept everything when no secret is set" is what turns a
@@ -477,6 +496,60 @@ describe('the Steadfast adapter (UNVERIFIED — see the file comment)', () => {
       }
       fetchMock.mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
       await expect(adapter.parcelExists(CONTEXT, 'CUR-2609-00004')).rejects.toSatisfy(
+        (error: unknown) => error instanceof CourierError && error.retryable,
+      );
+    });
+  });
+
+  describe('requestReturn (M59, D-1058, UNVERIFIED fields)', () => {
+    const ref = { consignmentNo: '1424107', reference: 'CUR-2609-00004', trackingCode: null };
+
+    it('posts the consignment id as a number with the reason, and keeps the request id', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ status: 200, message: 'Return request created', data: { id: 77 } }),
+      );
+      const answer = await adapter.requestReturn(CONTEXT, {
+        ref,
+        reason: 'Customer return: size issue; <fragile>',
+      });
+      expect(answer).toEqual({ accepted: true, requestRef: '77' });
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://courier.example.test/api/v1/create_return_request');
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(typeof init.body === 'string' ? init.body : '{}')).toEqual({
+        consignment_id: 1424107,
+        reason: 'Customer return: size issue fragile',
+      });
+    });
+
+    it('takes Steadfast’s refusal as its words, on an HTTP error or a JSON status', async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ status: 400, message: 'Consignment already delivered' }),
+      );
+      expect(await adapter.requestReturn(CONTEXT, { ref, reason: null })).toEqual({
+        accepted: false,
+        message:
+          'Steadfast refused the pickup request: Consignment already delivered. Book the pickup in Steadfast’s panel.',
+      });
+      fetchMock.mockResolvedValueOnce(jsonResponse({ message: 'no' }, 422));
+      expect((await adapter.requestReturn(CONTEXT, { ref, reason: null })).accepted).toBe(false);
+      // A parcel that is not the caller's answers 401 (Steadfast's document): refused, not a
+      // credentials failure that would stop the account.
+      fetchMock.mockResolvedValueOnce(new Response('', { status: 401 }));
+      expect(await adapter.requestReturn(CONTEXT, { ref, reason: null })).toEqual({
+        accepted: false,
+        message:
+          'Steadfast refused the pickup request (401). Book the pickup in Steadfast’s panel.',
+      });
+    });
+
+    it('retries a courier that did not answer', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ message: 'busy' }, 503));
+      await expect(adapter.requestReturn(CONTEXT, { ref, reason: null })).rejects.toSatisfy(
+        (error: unknown) => error instanceof CourierError && error.retryable,
+      );
+      fetchMock.mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
+      await expect(adapter.requestReturn(CONTEXT, { ref, reason: null })).rejects.toSatisfy(
         (error: unknown) => error instanceof CourierError && error.retryable,
       );
     });

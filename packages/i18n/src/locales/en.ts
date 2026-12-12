@@ -1452,6 +1452,8 @@ const en = {
   'orders.status.returned': 'Returned',
   'orders.status.cancelled': 'Cancelled',
   'orders.status.exchange': 'Exchanged',
+  // M59 (D-1056): an order raised to exchange a delivered order's pieces.
+  'orders.exchangeOrder': 'Exchange',
 
   'orders.channel.facebook': 'Facebook',
   'orders.channel.whatsapp': 'WhatsApp',
@@ -1695,6 +1697,7 @@ const en = {
   'orders.returns.colReason': 'Reason',
   'orders.returns.colReturns': 'Returns',
   'orders.returns.colExchanges': 'Exchanges',
+  'orders.returns.colCustomerReturns': 'After delivery',
   'orders.returns.colTotal': 'Total',
   'orders.returns.colShare': 'Share',
   'orders.returns.total': 'All reasons',
@@ -2681,30 +2684,6 @@ const en = {
   'analytics.unattributed': 'No campaign',
   'analytics.unknownAgent': 'Not on the staff list',
   'analytics.unnamedBranch': 'Showroom',
-  'analytics.insights': 'What the rules noticed',
-  'analytics.insights.month': 'For {month}, against your own three months before it',
-  'analytics.insights.none': 'No rule fired for this month.',
-  'analytics.insight.outsideDhakaReturns.title': 'Outside-Dhaka returns are high',
-  'analytics.insight.outsideDhakaReturns.detail':
-    '{rate} of outside-Dhaka parcels came back, {gap} above your usual of {median}. Consider an advance delivery charge on outside-Dhaka COD orders.',
-  'analytics.insight.returnRateRising.title': 'The return rate is rising',
-  'analytics.insight.returnRateRising.detail':
-    'Returns are {rate}, up from {previous} last month. Check which channels and products the returns come from.',
-  'analytics.insight.campaignBelowBreakEven.title': 'A campaign is below break-even',
-  'analytics.insight.campaignBelowBreakEven.detail':
-    '{campaign} spent {spend} and returned {roas} in delivered goods. Review its audience or pause it.',
-  'analytics.insight.cpdoRising.title': 'Delivered orders cost more to win',
-  'analytics.insight.cpdoRising.detail':
-    'Ad spend per delivered order is {cpdo}, up {rise} from {previous} last month.',
-  'analytics.insight.slowPickup.title': 'Orders wait too long at the desk',
-  'analytics.insight.slowPickup.detail':
-    'The mean pickup is {mean} over {pickups} orders. Put more agents on the queue at busy hours.',
-  'analytics.insight.channelReturns.title': 'One channel returns more',
-  'analytics.insight.channelReturns.detail':
-    '{channel} orders come back at {rate}, against {brand} for the brand.',
-  'analytics.insight.deliverySuccessBelowUsual.title': 'Delivery success is below your usual',
-  'analytics.insight.deliverySuccessBelowUsual.detail':
-    '{success} of finished orders were delivered, {gap} below your usual of {median}.',
   'analytics.severity.warning': 'Needs attention',
   'analytics.severity.info': 'Worth a look',
   'analytics.narrative': 'Summary',

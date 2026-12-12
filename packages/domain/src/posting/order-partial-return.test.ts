@@ -71,6 +71,7 @@ const correction = (input: {
   before: bigint;
   after: bigint;
   released?: bigint;
+  credit?: bigint;
   cost: bigint;
 }): JournalDraft =>
   orderPartialReturnDraft({
@@ -81,9 +82,11 @@ const correction = (input: {
     inventory: A.inventory,
     cogs: A.cogs,
     otherPayable: A.otherPayable,
+    customerAdvance: A.customerAdvance,
     netBeforePoisha: poisha(input.before),
     netAfterPoisha: poisha(input.after),
     advanceReleasedPoisha: poisha(input.released ?? 0n),
+    creditReleasedPoisha: poisha(input.credit ?? 0n),
     costPoisha: poisha(input.cost),
     branchId: null,
     memo: 'Order ELY-2611-00130 pieces back',
@@ -114,6 +117,31 @@ describe('orderPartialReturnDraft (D-1028)', () => {
     expect(net([draft], 'sales_revenue')).toBe(80_000n);
     expect(net([draft], 'other_payable')).toBe(-50_000n);
     expect(net([draft], 'sales_discounts')).toBe(-30_000n);
+  });
+
+  it('puts buyer credit that no longer applies back in Customer advance (M59, W4)', () => {
+    // The same, but Tk 300 of the advance was buyer credit, spent first: it goes back on their
+    // balance, and only Tk 200 of cash is owed in Other payables.
+    const draft = correction({
+      before: 120_000n,
+      after: 40_000n,
+      released: 50_000n,
+      credit: 30_000n,
+      cost: 0n,
+    });
+    validateJournalDraft(draft);
+    expect(net([draft], 'customer_advance')).toBe(-30_000n);
+    expect(net([draft], 'other_payable')).toBe(-20_000n);
+    expect(net([draft], 'sales_discounts')).toBe(-30_000n);
+    expect(() =>
+      correction({
+        before: 120_000n,
+        after: 40_000n,
+        released: 50_000n,
+        credit: 50_001n,
+        cost: 0n,
+      }),
+    ).toThrow(/more than the advance released/);
   });
 
   it('takes the side a poisha of rounding gives, and refuses a journal of nothing', () => {
@@ -148,10 +176,14 @@ describe('orderPartialReturnDraft (D-1028)', () => {
         fc.bigInt({ min: 0n, max: 10_000_000n }),
         fc.bigInt({ min: 0n, max: 10_000_000n }),
         fc.bigInt({ min: 0n, max: 10_000_000n }),
-        (before, after, released, cost) => {
+        fc.integer({ min: 0, max: 100 }),
+        (before, after, released, cost, creditShare) => {
           fc.pre(before !== after || released > 0n || cost > 0n);
-          const draft = correction({ before, after, released, cost });
+          const credit = (released * BigInt(creditShare)) / 100n;
+          const draft = correction({ before, after, released, credit, cost });
           validateJournalDraft(draft);
+          // Whatever the split, the buyer's money released is the whole release.
+          expect(net([draft], 'customer_advance') + net([draft], 'other_payable')).toBe(-released);
           return balanced(draft);
         },
       ),

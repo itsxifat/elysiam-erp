@@ -190,6 +190,46 @@ export const COURIER_ROUTE_FIXTURES: Readonly<Record<string, () => Call>> = {
     },
   }),
 
+  // M58: courier outcome reviews. An unknown review answers 404 to whoever may call the route.
+  'GET /v1/courier/reviews': () => ({ url: '/v1/courier/reviews' }),
+  'GET /v1/courier/reviews/offers/mine': () => ({ url: '/v1/courier/reviews/offers/mine' }),
+  'POST /v1/courier/reviews/offers/:offerId/accept': () => ({
+    url: `/v1/courier/reviews/offers/${randomUUID()}/accept`,
+  }),
+  'POST /v1/courier/reviews/offers/:offerId/decline': () => ({
+    url: `/v1/courier/reviews/offers/${randomUUID()}/decline`,
+  }),
+  'POST /v1/courier/reviews/backfill': () => ({ url: '/v1/courier/reviews/backfill' }),
+  'GET /v1/courier/reviews/:id': () => ({ url: `/v1/courier/reviews/${randomUUID()}` }),
+  'POST /v1/courier/reviews/:id/claim': () => ({
+    url: `/v1/courier/reviews/${randomUUID()}/claim`,
+  }),
+  'POST /v1/courier/reviews/:id/release': () => ({
+    url: `/v1/courier/reviews/${randomUUID()}/release`,
+  }),
+  'POST /v1/courier/reviews/:id/assign': () => ({
+    url: `/v1/courier/reviews/${randomUUID()}/assign`,
+    body: { userId: null },
+  }),
+  'POST /v1/courier/reviews/:id/calls': () => ({
+    url: `/v1/courier/reviews/${randomUUID()}/calls`,
+    body: { outcome: 'no_answer' },
+  }),
+  'POST /v1/courier/reviews/:id/quote': () => ({
+    url: `/v1/courier/reviews/${randomUUID()}/quote`,
+    body: { outcome: 'returned', lines: [], deliveryPaidPoisha: '0', returnReason: 'other' },
+  }),
+  'POST /v1/courier/reviews/:id/save': () => ({
+    url: `/v1/courier/reviews/${randomUUID()}/save`,
+    body: { outcome: 'returned', lines: [], deliveryPaidPoisha: '0', returnReason: 'other' },
+  }),
+  'GET /v1/courier/orders/:orderId/reviews': () => ({
+    url: `/v1/courier/orders/${fixtures().orderId}/reviews`,
+  }),
+  'POST /v1/courier/orders/:orderId/reviews/redo': () => ({
+    url: `/v1/courier/orders/${fixtures().orderId}/reviews/redo`,
+  }),
+
   'GET /v1/courier/settlements': () => ({ url: '/v1/courier/settlements' }),
   'GET /v1/courier/settlements/:id': () => ({
     url: `/v1/courier/settlements/${fixtures().settlementId}`,

@@ -143,6 +143,7 @@ const REASON_WORDS: Readonly<Record<UsageReason, readonly [string, string]>> = {
   stock_reserved: ['reservation', 'reservations'],
   stock_documents: ['stock document', 'stock documents'],
   order_lines: ['order line', 'order lines'],
+  takeback_lines: ['piece returned after delivery', 'pieces returned after delivery'],
   orders: ['order', 'orders'],
   pos_lines: ['till sale or return line', 'till sale or return lines'],
   pos_registers: ['till', 'tills'],

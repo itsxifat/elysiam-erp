@@ -503,10 +503,20 @@ export const LEFT_THE_MERCHANT: readonly ParcelStatus[] = [
  * takes the amount and the delivered lines. A full delivery keeps the fallback: a rider
  * who delivered everything collected the COD.
  */
+export interface CourierTriggerOptions {
+  readonly collectedKnown?: boolean;
+  /**
+   * M58, D-1037: a courier's partial delivery is reviewed by a person before anything is booked.
+   * Steadfast says "partially delivered" whenever its rider collected anything, usually only the
+   * delivery charge with every piece coming back, so its word cannot say what was sold.
+   */
+  readonly reviewPartials?: boolean;
+}
+
 export function orderTriggerFor(
   status: ParcelStatus,
   from: OrderStatus,
-  options: { readonly collectedKnown?: boolean } = {},
+  options: CourierTriggerOptions = {},
 ): OrderTrigger | null {
   /*
    * The handover, on the courier's word (D-390).
@@ -530,6 +540,8 @@ export function orderTriggerFor(
       return from === 'shipped' ? 'deliver' : null;
     case 'partial_delivered':
       if (options.collectedKnown === false) return null;
+      // The handover above still applies: the parcel left. What was sold waits for the review.
+      if (options.reviewPartials === true) return null;
       return from === 'shipped' ? 'deliver_partially' : null;
     case 'return_in_transit':
     case 'returned_to_merchant':
@@ -567,7 +579,7 @@ export function orderTriggerFor(
 export function courierTriggersFor(
   status: ParcelStatus,
   from: OrderStatus,
-  options: { readonly collectedKnown?: boolean } = {},
+  options: CourierTriggerOptions = {},
 ): readonly OrderTrigger[] {
   const triggers: OrderTrigger[] = [];
   let at: OrderStatus = from;

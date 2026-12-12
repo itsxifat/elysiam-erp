@@ -80,6 +80,17 @@ export function ordersRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     component: lazyRouteComponent(() => import('./team-board.js'), 'TeamBoardPage'),
   });
 
+  const reviews = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/orders/reviews',
+    component: lazyRouteComponent(() => import('./review-queue.js'), 'ReviewQueue'),
+  });
+  const review = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/orders/reviews/$reviewId',
+    component: lazyRouteComponent(() => import('./review-page.js'), 'ReviewPage'),
+  });
+
   const detail = createRoute({
     getParentRoute: () => rootRoute,
     path: '/orders/$orderId',
@@ -99,6 +110,20 @@ export function ordersRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     component: lazyRouteComponent(() => import('./order-return.js'), 'OrderReturnPage'),
   });
 
+  // M59 (D-1054): a delivered order's customer return, opened after the buyer's call.
+  const customerReturn = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/orders/$orderId/customer-return',
+    component: lazyRouteComponent(() => import('./customer-return.js'), 'CustomerReturnPage'),
+  });
+
+  // M59 (D-1056): a courier exchange of a delivered order's pieces, opened after the buyer's call.
+  const exchange = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/orders/$orderId/exchange',
+    component: lazyRouteComponent(() => import('./exchange.js'), 'ExchangePage'),
+  });
+
   return [
     list,
     desk,
@@ -109,8 +134,12 @@ export function ordersRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     packing,
     hub,
     team,
+    reviews,
+    review,
     detail,
     edit,
     returnItems,
+    customerReturn,
+    exchange,
   ] as const;
 }

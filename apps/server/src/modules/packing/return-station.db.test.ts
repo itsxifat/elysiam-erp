@@ -224,6 +224,16 @@ beforeAll(async () => {
   resetCourierEnv();
   harness = await startHttpHarness('m51-return-station');
   await applyCourierMigrations();
+  // D-1028 is a partial booked on the courier's word: a brand with M58's reviews off.
+  await withSystem(
+    async (tx) =>
+      tx.execute(sql`
+        insert into sales.workflow_settings (org_id, updated_by, reviews_enabled)
+        values (${ORG_A}, 'usr_test', false)
+        on conflict (org_id) do update set reviews_enabled = false
+      `),
+    { orgId: ORG_A },
+  );
   jobs = await JobsRuntime.start({
     role: 'worker',
     connectionString: harness.database.ownerUrl,

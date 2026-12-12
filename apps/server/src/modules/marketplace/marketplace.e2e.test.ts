@@ -17,6 +17,7 @@ import {
   type HttpHarness,
   type RoleClient,
 } from '../../testing/http-harness.js';
+import { printLabelsForTest } from '../../testing/labels.js';
 import { makeLocation, seedProductWithSkus, warehouseId } from '../inventory/inventory.testing.js';
 import { applyOrderMigrations, seedStockLevel, stockAt } from '../orders/orders.testing.js';
 import { ORDERS_API, type OrdersApi } from '../orders/orders.api.js';
@@ -925,6 +926,8 @@ describe('order intake, held to its money (the ledger audit)', () => {
     expect((await orderRow(orderId))?.cod_amount_poisha).toBe('150000');
 
     const orders = harness.app.get<OrdersApi>(ORDERS_API);
+    // The hub's order of work (D-928): the label is printed before the Pack.
+    await printLabelsForTest({ orgId: ORG_A, orderId, userId: admin.userId });
     await withOrg({ orgId: ORG_A, userId: admin.userId }, async (tx) => {
       await orders.transition(tx, { orgId: ORG_A, userId: admin.userId }, orderId, 'confirm');
       await orders.transition(tx, { orgId: ORG_A, userId: admin.userId }, orderId, 'pack');

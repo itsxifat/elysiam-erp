@@ -11,7 +11,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeft, Cake, Heart } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useId, useState, type ReactNode } from 'react';
 
 import { ApiError } from '../../api.js';
 import { useAbility, useOrgWide } from '../../auth/session.js';
@@ -27,6 +27,11 @@ import { listAccounts } from '../website/api.js';
 import { CallButton } from '../calls/call-button.js';
 import { NumbersCard } from '../people/numbers-card.js';
 import { ChatsCard, PersonCards } from '../people/profile-cards.js';
+
+// M59 (D-1055): the buyer's credit, in a chunk of its own; most buyers never have any.
+const BuyerCreditCard = lazy(() =>
+  import('./buyer-credit-card.js').then((module) => ({ default: module.BuyerCreditCard })),
+);
 
 /** A birthday or an anniversary can be decades back: the calendar lists the years. */
 const OCCASION_YEARS = { from: 1930, to: new Date().getUTCFullYear() } as const;
@@ -254,6 +259,10 @@ function ProfileBody({ profile }: { readonly profile: BuyerProfile }) {
       </div>
 
       <WebsiteAccounts customerId={customer.id} />
+
+      <Suspense fallback={null}>
+        <BuyerCreditCard customerId={customer.id} />
+      </Suspense>
 
       {/* M49 (D-895): the chats this buyer had, and the notes written in them. */}
       <ChatsCard customerId={customer.id} />

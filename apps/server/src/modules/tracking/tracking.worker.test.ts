@@ -25,6 +25,7 @@ describe('the tracking hub’s worker', () => {
     const events = {
       onOrderCreated: vi.fn(() => Promise.resolve()),
       onStatusChanged: vi.fn(() => Promise.resolve()),
+      onDeliveryReviewed: vi.fn(() => Promise.resolve()),
     };
     await registerTrackingJobs({
       jobs,
@@ -34,9 +35,15 @@ describe('the tracking hub’s worker', () => {
       setup: { importAll: () => Promise.resolve(0) } as unknown as TrackingSetupService,
       report: () => undefined,
     } as never);
-    expect([...heard.keys()].sort()).toEqual(['order.created', 'order.status_changed']);
+    expect([...heard.keys()].sort()).toEqual([
+      'order.created',
+      'order.delivery_reviewed',
+      'order.status_changed',
+    ]);
     await heard.get('order.status_changed')?.({ payload: {} });
     expect(events.onStatusChanged).toHaveBeenCalledTimes(1);
+    await heard.get('order.delivery_reviewed')?.({ payload: {} });
+    expect(events.onDeliveryReviewed).toHaveBeenCalledTimes(1);
     expect(queues).toEqual([TRACKING_QUEUES.deliver.name, TRACKING_QUEUES.purge.name]);
   });
 });

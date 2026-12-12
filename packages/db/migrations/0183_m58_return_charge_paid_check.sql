@@ -1,0 +1,1 @@
+ALTER TABLE "sales"."orders" ADD CONSTRAINT "orders_return_charge_paid_not_negative" CHECK ("sales"."orders"."return_charge_paid_poisha" >= 0);

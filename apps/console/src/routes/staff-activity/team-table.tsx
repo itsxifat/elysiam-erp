@@ -122,6 +122,13 @@ const COLUMNS: readonly Column[] = [
     render: (f) => count(f.orders.callAttempts),
   },
   {
+    key: 'reviews',
+    label: 'staff.col.reviewsDone',
+    group: 'staff.group.orders',
+    value: (f) => f.returns.reviewsDone,
+    render: (f) => count(f.returns.reviewsDone),
+  },
+  {
     key: 'delivered',
     label: 'staff.col.deliveryRate',
     group: 'staff.group.orders',

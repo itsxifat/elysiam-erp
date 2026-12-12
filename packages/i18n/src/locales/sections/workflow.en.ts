@@ -63,6 +63,7 @@ const en = {
   'wf.act.release_hold': 'released from hold',
   'wf.act.cancel': 'cancelled',
   'wf.act.exchange': 'exchanged',
+  'wf.act.takeback': 'handled a return',
   'wf.act.advance': 'recorded an advance',
   'wf.act.call': 'logged a call',
   'wf.act.reassign': 'reassigned',
@@ -199,6 +200,8 @@ const en = {
   'wf.team.person': 'Person',
   'wf.team.status': 'Status',
   'wf.team.open': 'Open orders',
+  'wf.team.reviews': 'Open reviews',
+  'wf.team.reviewsWaiting': 'Reviews waiting',
   'wf.team.confirmed': 'Confirmed today',
   'wf.team.offer': 'Offer',
   'wf.team.offerOpen': 'Offer open',
@@ -230,6 +233,11 @@ const en = {
   'wf.settings.booking.manual': 'By hand, from the order page',
   'wf.settings.bookingHint':
     'Booking gives the parcel its consignment number. Only then is the order listed in Ready for label; it is packed only after its label is printed, and handed to the courier only after it is packed. On Confirm, an order needs its courier set before it can be confirmed; an order whose courier has no account here gets no label until it is booked.',
+  'wf.settings.exchangeBooking': 'Book an exchange',
+  'wf.settings.exchangeBooking.by_hand': 'By hand, in the courier’s panel',
+  'wf.settings.exchangeBooking.api': 'Through the courier’s API',
+  'wf.settings.exchangeBookingHint':
+    'Steadfast’s API has no exchange: an exchange order is booked in its panel, marked Exchange, and its consignment ID entered on the order. Choose the API only for a courier whose API books exchanges.',
   'wf.settings.notReceived': 'Hours for the courier to receive a parcel',
   'wf.settings.notReceivedHint':
     'After the handover, a parcel the courier still has not received (Steadfast still says in review) is listed under Stuck parcels and the supervisors are told. Between 1 and 72.',

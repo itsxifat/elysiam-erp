@@ -12,7 +12,10 @@ import {
   ownRiderCourier,
   seedCustomer,
   seedAdvance,
+  seedBuyerCredit,
+  seedBuyerRefund,
   seedOrder,
+  seedTakeback,
   seedStockLevel,
   walletAccount,
   type SeedOrderLine,
@@ -243,6 +246,46 @@ async function personWithAddress(): Promise<{ customerId: string; addressId: str
   return { customerId, addressId: rows[0]?.id ?? '' };
 }
 
+/** M59: a fresh order delivered in full, nobody's, with its dispatch cost recorded. */
+async function deliveredOrder(): Promise<string> {
+  return freshOrder('delivered', {
+    lines: [dispatched(0, { deliveredQty: 2 })],
+    withCourier: true,
+  });
+}
+
+/** M59: the order's first line, for a customer return naming it. */
+async function firstLineOf(orderId: string): Promise<string> {
+  const rows = await withSystem(
+    (tx) =>
+      tx.execute<{ id: string }>(sql`
+        select id from sales.order_lines where org_id = ${ORG_A} and order_id = ${orderId}
+        order by position limit 1
+      `),
+    { orgId: ORG_A },
+  );
+  const id = rows[0]?.id;
+  if (id === undefined) throw new Error('the fixture order has no line');
+  return id;
+}
+
+/**
+ * M59: a cancelled order of this buyer, created by nobody of the suite (so the buyer stays
+ * nobody's), for the credit entry that explains their seeded balance.
+ */
+async function personOrder(customerId: string): Promise<string> {
+  const order = await seedOrder(ORG_A, {
+    status: 'cancelled',
+    customerId,
+    locationId: state().location,
+    lines: [line(0)],
+    reserve: false,
+    assignedTo: null,
+    createdBy: FIXTURE_USER,
+  });
+  return order.id;
+}
+
 /** A line as a shipped order carries it: the dispatch cost is already recorded. */
 function dispatched(index: number, overrides: Partial<SeedOrderLine> = {}): SeedOrderLine {
   return line(index, { dispatchUnitCostPoisha: UNIT_COST, ...overrides });
@@ -468,6 +511,111 @@ export const ORDERS_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call> 
         lines: [{ skuId: sku(1).id, qty: 1 }],
         locationId: state().location,
       },
+    };
+  },
+
+  // --- M59: customer returns after delivery, buyer credit and refunds -----------
+
+  'GET /v1/orders/:id/takebacks': async () => ({
+    url: `/v1/orders/${await deliveredOrder()}/takebacks`,
+  }),
+
+  'POST /v1/orders/:id/customer-returns': async () => {
+    const orderId = await deliveredOrder();
+    return {
+      url: `/v1/orders/${orderId}/customer-returns`,
+      body: {
+        lines: [{ orderLineId: await firstLineOf(orderId), qty: 1 }],
+        returnReason: 'size_issue',
+        how: 'customer_sends',
+        refundChoice: 'credit',
+      },
+    };
+  },
+
+  'POST /v1/order-takebacks/:id/cancel': async () => ({
+    url: `/v1/order-takebacks/${await seedTakeback(ORG_A, { orderId: await deliveredOrder() })}/cancel`,
+    body: { reason: 'The buyer kept the pieces after all' },
+  }),
+
+  'POST /v1/order-takebacks/:id/refund-choice': async () => ({
+    url: `/v1/order-takebacks/${await seedTakeback(ORG_A, { orderId: await deliveredOrder() })}/refund-choice`,
+    body: { refundChoice: 'refund' },
+  }),
+
+  'POST /v1/order-takebacks/:id/pickup': async () => ({
+    url: `/v1/order-takebacks/${await seedTakeback(ORG_A, { orderId: await deliveredOrder(), how: 'courier_pickup' })}/pickup`,
+    body: { consignmentNo: 'SF123456' },
+  }),
+
+  'POST /v1/order-takebacks/:id/pickup-request': async () => ({
+    // Refused before: asked again, it is refused again (no parcel), which is still the act.
+    url: `/v1/order-takebacks/${await seedTakeback(ORG_A, { orderId: await deliveredOrder(), how: 'courier_pickup', courierRequestState: 'refused' })}/pickup-request`,
+  }),
+
+  'GET /v1/customers/:id/credit': async () => ({
+    url: `/v1/customers/${(await freshPerson()).customerId}/credit`,
+  }),
+
+  'POST /v1/customers/:id/credit/refunds': async () => {
+    const { customerId } = await freshPerson();
+    await seedBuyerCredit(ORG_A, {
+      customerId,
+      orderId: await personOrder(customerId),
+      amountPoisha: 5_000n,
+    });
+    return { url: `/v1/customers/${customerId}/credit/refunds`, body: { amountPoisha: '5000' } };
+  },
+
+  'POST /v1/orders/:id/buyer-credit': async () => {
+    const orderId = await freshOrder('pending');
+    await seedBuyerCredit(ORG_A, {
+      customerId: state().customerId,
+      orderId,
+      amountPoisha: 1_000n,
+    });
+    return { url: `/v1/orders/${orderId}/buyer-credit`, body: { amountPoisha: '1000' } };
+  },
+
+  'POST /v1/orders/:id/buyer-credit/remove': async () => {
+    // Pending, holding 10 Tk of the buyer's credit as its advance.
+    const orderId = await freshOrder('pending', { advancePaidPoisha: 1_000n });
+    await withSystem(
+      (tx) =>
+        tx.execute(sql`
+          update sales.orders set buyer_credit_poisha = 1000
+          where org_id = ${ORG_A} and id = ${orderId}
+        `),
+      { orgId: ORG_A },
+    );
+    return { url: `/v1/orders/${orderId}/buyer-credit/remove`, body: { amountPoisha: '1000' } };
+  },
+
+  'GET /v1/buyer-refunds': () => ({ url: '/v1/buyer-refunds' }),
+
+  'POST /v1/buyer-refunds/:id/pay': async () => {
+    const { customerId } = await freshPerson();
+    const id = await seedBuyerRefund(ORG_A, {
+      customerId,
+      orderId: await personOrder(customerId),
+      amountPoisha: 5_000n,
+    });
+    return {
+      url: `/v1/buyer-refunds/${id}/pay`,
+      body: { walletAccountId: state().walletAccountId },
+    };
+  },
+
+  'POST /v1/buyer-refunds/:id/cancel': async () => {
+    const { customerId } = await freshPerson();
+    const id = await seedBuyerRefund(ORG_A, {
+      customerId,
+      orderId: await personOrder(customerId),
+      amountPoisha: 5_000n,
+    });
+    return {
+      url: `/v1/buyer-refunds/${id}/cancel`,
+      body: { reason: 'The buyer would rather keep it as credit' },
     };
   },
 

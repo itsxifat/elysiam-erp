@@ -15,7 +15,13 @@ import { applyIntakeMigrations } from '../intake/intake.testing.js';
 import { seedProductWithSkus, warehouseId } from '../inventory/inventory.testing.js';
 import { seedWallet } from '../wallets/wallets.testing.js';
 import { seedMissedCallBack, seedPendingOrder } from '../staff-activity/staff-activity.testing.js';
-import { ownRiderCourier, seedCustomer, seedOrder, seedStockLevel } from './orders.testing.js';
+import {
+  ownRiderCourier,
+  seedBuyerCredit,
+  seedCustomer,
+  seedOrder,
+  seedStockLevel,
+} from './orders.testing.js';
 
 /**
  * The order desk's real-stack Playwright run: a throwaway database with throwaway users
@@ -162,12 +168,17 @@ async function create(): Promise<void> {
     { label: 'agent2', grants: [{ orgId, role: 'sales' }] },
     // M41: the order workflow's supervisor (order-workflow.stack.ts), an org admin of their own
     // so their two-step enrolment never races another suite's.
+    { label: 'reviewadmin', grants: [{ orgId, role: 'org_admin' }] },
     { label: 'supervisor', grants: [{ orgId, role: 'org_admin' }] },
     // M57: staff activity (staff-activity.stack.ts): an org admin who reviews, and two agents
     // at the order desk, their own so no other suite's work changes what they show.
     { label: 'activityadmin', grants: [{ orgId, role: 'org_admin' }] },
     { label: 'activityagent', grants: [{ orgId, role: 'sales' }] },
     { label: 'activitypeer', grants: [{ orgId, role: 'sales' }] },
+    // M59: returns after delivery and exchanges (returns-exchange.stack.ts): the agent who takes
+    // the buyer's call, and an org admin for Settings → Order workflow.
+    { label: 'returns', grants: [{ orgId, role: 'sales' }] },
+    { label: 'returnsadmin', grants: [{ orgId, role: 'org_admin' }] },
   ];
 
   const users: { role: string; email: string; userId: string }[] = [];
@@ -360,6 +371,34 @@ async function create(): Promise<void> {
    * brand's own rider as their courier, because the delivery journal names one (§7).
    */
   const rider = await ownRiderCourier(orgId);
+  // An old partial with no confirmed outcome. The browser test opens its review via backfill.
+  const reviewOrder = await seedOrder(orgId, {
+    customerId: advanceBuyer,
+    status: 'shipped',
+    lines: [firstLine],
+    locationId: location,
+    courierId: rider,
+    deliveryChargePoisha: 8000n,
+    createdBy: desk.userId,
+    assignedTo: desk.userId,
+  });
+  await withSystem(
+    async (tx) => {
+      const [account] = await tx.execute<{ id: string }>(sql`
+      insert into courier.courier_accounts (org_id, courier_id, provider_code, label, verified, is_active)
+      values (${orgId}, ${rider}, 'fake', 'Browser test courier', true, true)
+      on conflict (org_id, courier_id) do update set label=excluded.label returning id
+    `);
+      await tx.execute(sql`
+      insert into courier.consignments (org_id, order_id, courier_account_id, courier_id, consignment_no,
+        reference, booking_state, status, raw_status, cod_amount_poisha, booked_at, created_by)
+      select o.org_id, o.id, ${account!.id}, o.courier_id, o.order_no, o.order_no, 'booked',
+        'partial_delivered', 'Partial delivery', o.cod_amount_poisha, now(), ${desk.userId}
+      from sales.orders o where o.org_id=${orgId} and o.id=${reviewOrder.id}
+    `);
+    },
+    { orgId },
+  );
   const lifecycleOrder = await seedOrder(orgId, {
     customerId: advanceBuyer,
     status: 'pending',
@@ -411,6 +450,42 @@ async function create(): Promise<void> {
     assignedTo: desk.userId,
   });
 
+  /*
+   * M59: the returns agent's delivered orders (two pieces each), one for a customer return and
+   * one for an exchange, and a buyer holding credit with a pending order to spend it on. The
+   * own rider has the fake courier's account above, so the exchange order is booked by hand in
+   * its "panel" (D-1053).
+   */
+  const returnsAgent = users.find((one) => one.role === 'returns')?.userId ?? '';
+  const returnsBuyer = await seedCustomer(orgId, {
+    phoneE164: `+88018${String(10_000_000 + Math.floor(Math.random() * 89_999_999))}`,
+    name: 'Return Buyer',
+  });
+  const twoDelivered = { ...firstLine, qty: 2, deliveredQty: 2 };
+  const handled = {
+    customerId: returnsBuyer,
+    locationId: location,
+    courierId: rider,
+    createdBy: returnsAgent,
+    assignedTo: returnsAgent,
+  };
+  const returnOrder = await seedOrder(orgId, {
+    ...handled,
+    status: 'delivered',
+    lines: [twoDelivered],
+  });
+  const exchangeOrder = await seedOrder(orgId, {
+    ...handled,
+    status: 'delivered',
+    lines: [twoDelivered],
+  });
+  const creditOrder = await seedOrder(orgId, { ...handled, status: 'pending', lines: [firstLine] });
+  await seedBuyerCredit(orgId, {
+    customerId: returnsBuyer,
+    orderId: returnOrder.id,
+    amountPoisha: 50_000n,
+  });
+
   process.stdout.write(
     `${JSON.stringify({
       databaseName: database.databaseName,
@@ -428,8 +503,12 @@ async function create(): Promise<void> {
       productName: `Product e2e${run}`,
       advanceOrder: { id: advanceOrder.id, orderNo: advanceOrder.orderNo },
       lifecycleOrder,
+      reviewOrder,
       bulkOrder,
       packOrder,
+      returnOrder,
+      exchangeOrder,
+      creditOrder,
       packSkus: {
         right: { code: firstSku.code, barcode: barcodes[0] ?? '' },
         wrongSize: { code: skus[1]?.code ?? '', barcode: barcodes[1] ?? '' },

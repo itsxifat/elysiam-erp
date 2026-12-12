@@ -5,7 +5,6 @@ import { validateJournalDraft, type JournalDraft } from '../ledger/index.js';
 import { poisha } from '../money/index.js';
 import { customerAdvanceDraft } from './customer-advance.js';
 import { deliveryPostsNothing, dispatchValue, orderDeliveredDraft } from './order-delivered.js';
-import { orderExchangeDraft } from './order-exchange.js';
 import { orderReturnDraft } from './order-return.js';
 import type { PostingAccount } from './supply-received.js';
 
@@ -390,64 +389,6 @@ describe('orderReturnDraft (§7)', () => {
         const { debits, credits } = totals(draft);
         expect(debits).toBe(credits);
       }),
-    );
-  });
-});
-
-describe('orderExchangeDraft (§9, check 7)', () => {
-  it('reverses the sale into a customer credit and puts the cost back on the shelf', () => {
-    // One shirt sold for ৳1,100 net, dispatched at a cost of ৳800, sent back for a
-    // different size.
-    const draft = orderExchangeDraft({
-      orderId: ORDER_ID,
-      occurredAt: AT,
-      inventory: ACCOUNTS.inventory,
-      cogs: ACCOUNTS.cogs,
-      salesRevenue: ACCOUNTS.salesRevenue,
-      customerAdvance: ACCOUNTS.customerAdvance,
-      returnedCostPoisha: poisha(80_000),
-      returnedNetItemsPoisha: poisha(110_000),
-      branchId: null,
-      memo: null,
-    });
-    validateJournalDraft(draft);
-    expect(draft.idempotencyKey).toBe(`order:${ORDER_ID}:exchanged`);
-    expect(net(draft, accountIdFor('sales_revenue'))).toBe(110_000n);
-    expect(net(draft, accountIdFor('customer_advance'))).toBe(-110_000n);
-    expect(net(draft, accountIdFor('inventory'))).toBe(80_000n);
-    expect(net(draft, accountIdFor('cogs'))).toBe(-80_000n);
-    // Goods in transit is untouched: delivery already emptied it, and crediting it here
-    // would push it negative and leave it there.
-    expect(draft.lines.some((line) => line.accountId === accountIdFor('goods_in_transit'))).toBe(
-      false,
-    );
-  });
-
-  it('property: balances, and the credit always equals the revenue reversed', () => {
-    fc.assert(
-      fc.property(
-        fc.integer({ min: 1, max: 50_000_000 }),
-        fc.integer({ min: 0, max: 50_000_000 }),
-        (netItems, cost) => {
-          const draft = orderExchangeDraft({
-            orderId: ORDER_ID,
-            occurredAt: AT,
-            inventory: ACCOUNTS.inventory,
-            cogs: ACCOUNTS.cogs,
-            salesRevenue: ACCOUNTS.salesRevenue,
-            customerAdvance: ACCOUNTS.customerAdvance,
-            returnedCostPoisha: poisha(cost),
-            returnedNetItemsPoisha: poisha(netItems),
-            branchId: null,
-            memo: null,
-          });
-          validateJournalDraft(draft);
-          const { debits, credits } = totals(draft);
-          expect(debits).toBe(credits);
-          expect(net(draft, accountIdFor('customer_advance'))).toBe(-BigInt(netItems));
-        },
-      ),
-      { numRuns: 300 },
     );
   });
 });

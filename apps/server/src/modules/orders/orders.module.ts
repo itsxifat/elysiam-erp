@@ -8,6 +8,7 @@ import { InventoryModule } from '../inventory/inventory.module.js';
 import { LedgerModule } from '../ledger/ledger.module.js';
 import { AdvancesController } from './advances.controller.js';
 import { AdvancesService } from './advances.service.js';
+import { BuyerCreditService } from './buyer-credit.service.js';
 import { BuyersService } from './buyers.service.js';
 import { CustomersService } from './customers.service.js';
 import { DeskService } from './desk.service.js';
@@ -23,7 +24,10 @@ import {
 } from './orders.controller.js';
 import { OrdersService } from './orders.service.js';
 import { ReturnReasonsService } from './returns.service.js';
+import { TakebacksController } from './takebacks.controller.js';
+import { TakebacksService } from './takebacks.service.js';
 import { TransitionsService } from './transitions.service.js';
+import { ReviewBookingService } from './review-booking.service.js';
 import { PROMO_API } from '../promo/promo.api.js';
 import { BuyerHistoryBinding } from './buyer-history.binding.js';
 import { OrdersReferencesBinding } from './references.binding.js';
@@ -35,9 +39,12 @@ import { BuyerProfileService } from './profile.service.js';
 import { ReengagementService } from './reengagement.service.js';
 import { NOTIFY_PORT } from './ports/notify.port.js';
 import { BrandLogoRegistry } from './ports/brand-logo.port.js';
+import { BoardLoadsRegistry } from './ports/board-loads.port.js';
 import { CourierBookingRegistry } from './ports/courier-booking.port.js';
 import { DeliveryObserverRegistry } from './ports/delivery-observer.port.js';
 import { HandoverGuardRegistry } from './ports/handover-guard.port.js';
+import { ExchangeSwapRegistry } from './ports/exchange-swap.port.js';
+import { TakebackStationRegistry } from './ports/takeback-station.port.js';
 import { ParcelObserverRegistry } from './ports/parcel-observer.port.js';
 import { PROMO_PORT } from './ports/promo.port.js';
 import { TeamModule } from '../team/team.module.js';
@@ -116,6 +123,8 @@ import { CustomerNumbersService } from './numbers.service.js';
     // M48: a buyer's numbers, merges and an order's buyer (D-870 to D-889).
     CustomerNumbersController,
     OrderBuyerController,
+    // M59: customer returns after delivery, buyer credit and its refunds (D-1054, D-1055).
+    TakebacksController,
   ],
   providers: [
     CustomersService,
@@ -127,10 +136,20 @@ import { CustomerNumbersService } from './numbers.service.js';
     // M46 (D-817, D-808): packing hears of booked parcels and guards a multi-lot Ship.
     ParcelObserverRegistry,
     HandoverGuardRegistry,
+    // M59 (W6): the return station says whether it has a take-back's pieces.
+    TakebackStationRegistry,
+    // M59 (D-1056): the take-backs hear an exchange order's delivery and its call-off.
+    ExchangeSwapRegistry,
+    // M58: the courier module's outcome reviews, for the team board.
+    BoardLoadsRegistry,
     // M17: advances end inside the order's own transitions (D-232, D-233).
     AdvancesService,
+    // M59: buyer credit (spent and given back inside the order's transitions) and take-backs.
+    BuyerCreditService,
+    TakebacksService,
     ReturnReasonsService,
     TransitionsService,
+    ReviewBookingService,
     OrdersService,
     DocumentsService,
     // M11: the desk's reads and bulk confirm, and the buyer list. Neither is exported —
@@ -164,6 +183,10 @@ import { CustomerNumbersService } from './numbers.service.js';
     // M46: the courier notifies booked parcels; packing listens and guards Ship.
     ParcelObserverRegistry,
     HandoverGuardRegistry,
+    // M59 (W6): the return station registers whether it has started on a take-back.
+    TakebackStationRegistry,
+    // M58: the courier module registers its open reviews for the team board.
+    BoardLoadsRegistry,
     // M43 (D-754): the storefront registers the website's logo for the order documents.
     BrandLogoRegistry,
     CrmService,

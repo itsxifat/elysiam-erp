@@ -8,6 +8,7 @@ import { RollupService } from './modules/analytics/rollup.service.js';
 import { BookingService } from './modules/courier/booking.service.js';
 import { CourierModule } from './modules/courier/courier.module.js';
 import { registerCourierJobs } from './modules/courier/courier.worker.js';
+import { ReviewOffersService } from './modules/courier/review-offers.service.js';
 import { SettlementsService } from './modules/courier/settlements.service.js';
 import { StuckParcelsService } from './modules/courier/stuck.service.js';
 import { CourierSyncService } from './modules/courier/sync.service.js';
@@ -146,6 +147,8 @@ export async function registerWorkerJobs(deps: WorkerJobDependencies): Promise<v
     settlements: context.get(SettlementsService),
     // D-903: parcels handed over that the courier has not received.
     stuck: context.get(StuckParcelsService),
+    // M58: courier outcome review offers.
+    reviewOffers: context.get(ReviewOffersService),
     report,
     logger,
   });

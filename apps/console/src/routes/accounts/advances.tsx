@@ -18,7 +18,8 @@ import { useId, useState } from 'react';
 
 import { ApiError } from '../../api.js';
 import { useAbility } from '../../auth/session.js';
-import { useLocale } from '../../i18n/locale.js';
+import { useLocale, useT } from '../../i18n/locale.js';
+import '../../i18n/takebacks.js';
 import {
   advanceQueue,
   refundAdvance,
@@ -30,6 +31,7 @@ import { ADVANCE_TONE } from '../orders/advances-panel.js';
 import { useOrdersT, type OrdersMessageKey } from '../orders/messages.js';
 import { ordersPath } from '../orders/paths.js';
 import { AccountsHeader } from './accounts-parts.js';
+import { BuyerRefunds } from './buyer-refunds.js';
 import { dhakaToday, listWallets } from './api.js';
 import { useAccountsT } from './messages.js';
 
@@ -43,7 +45,8 @@ import { useAccountsT } from './messages.js';
  * the screen says why in the server's own words.
  */
 
-type Tab = 'pending' | 'refund_due';
+/** M59 (D-1055): buyer refunds sit beside the advances' own, as accounts' order money. */
+type Tab = 'pending' | 'refund_due' | 'buyer_refunds';
 interface Acting {
   readonly kind: 'verify' | 'reject' | 'refund';
   readonly row: QueueRow;
@@ -57,6 +60,7 @@ const TAB =
 export function AdvancesPage() {
   const a = useAccountsT();
   const t = useOrdersT();
+  const tb = useT();
   const { locale } = useLocale();
   const ability = useAbility();
   const allowed = ability.can('create', 'Wallet');
@@ -66,8 +70,8 @@ export function AdvancesPage() {
 
   const queue = useQuery({
     queryKey: ['accounts', 'advances', tab],
-    queryFn: () => advanceQueue([tab]),
-    enabled: allowed,
+    queryFn: () => advanceQueue([tab === 'refund_due' ? 'refund_due' : 'pending']),
+    enabled: allowed && tab !== 'buyer_refunds',
   });
   const items = queue.data?.items ?? [];
 
@@ -87,7 +91,7 @@ export function AdvancesPage() {
           aria-label={a('accounts.advances.title')}
           className="inline-flex gap-0.5 rounded-lg bg-muted p-0.5"
         >
-          {(['pending', 'refund_due'] as const).map((value) => (
+          {(['pending', 'refund_due', 'buyer_refunds'] as const).map((value) => (
             <button
               key={value}
               type="button"
@@ -96,7 +100,13 @@ export function AdvancesPage() {
               className={cn(TAB, tab === value && 'bg-background font-medium text-foreground')}
               onClick={() => setTab(value)}
             >
-              {a(value === 'pending' ? 'accounts.advances.toVerify' : 'accounts.advances.toRefund')}
+              {value === 'buyer_refunds'
+                ? tb('tb.refunds.tab')
+                : a(
+                    value === 'pending'
+                      ? 'accounts.advances.toVerify'
+                      : 'accounts.advances.toRefund',
+                  )}
             </button>
           ))}
         </div>
@@ -107,7 +117,9 @@ export function AdvancesPage() {
           </p>
         )}
 
-        {queue.isPending ? (
+        {tab === 'buyer_refunds' ? (
+          <BuyerRefunds onDone={setNotice} />
+        ) : queue.isPending ? (
           <Skeleton className="h-40 w-full" />
         ) : queue.isError ? (
           <ErrorState

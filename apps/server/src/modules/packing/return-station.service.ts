@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import {
   type ErrorCode,
   type PackingRemovalInput,
@@ -38,7 +38,16 @@ import type { ActiveContext } from '../../platform/http/context.js';
 import { CATALOG_API, type CatalogApi } from '../catalog/catalog.api.js';
 import { COURIER_API, type CourierApi } from '../courier/courier.api.js';
 import { IAM_API, type IamApi } from '../iam/iam.api.js';
-import { ORDERS_API, type OrdersApi, type PackingFacts } from '../orders/orders.api.js';
+import {
+  TakebackStationRegistry,
+  type TakebackStation,
+} from '../orders/ports/takeback-station.port.js';
+import {
+  ORDERS_API,
+  type OrdersApi,
+  type PackingFacts,
+  type StationTakeback,
+} from '../orders/orders.api.js';
 import * as cameras from './camera.repository.js';
 import * as labels from './labels.repository.js';
 import {
@@ -107,7 +116,7 @@ export interface ReturnLabelAnswer {
  * the station (invariant 5).
  */
 @Injectable()
-export class ReturnStationService {
+export class ReturnStationService implements TakebackStation, OnModuleInit {
   constructor(
     @Inject(ORDERS_API) private readonly orders: OrdersApi,
     @Inject(CATALOG_API) private readonly catalog: CatalogApi,
@@ -117,7 +126,27 @@ export class ReturnStationService {
     private readonly audit: AuditService,
     private readonly terminals: TerminalsService,
     private readonly station: PackStationService,
+    private readonly takebackStation: TakebackStationRegistry,
   ) {}
+
+  onModuleInit(): void {
+    this.takebackStation.register(this);
+  }
+
+  /** M59 (W6): whether a take-back's pieces were opened here, so the agent may not cancel it. */
+  async hasStarted(
+    tx: Tx,
+    input: { readonly orgId: string; readonly orderId: string; readonly takebackId: string },
+  ): Promise<boolean> {
+    const session = await repo.sessionByOrder(
+      tx,
+      input.orgId,
+      input.orderId,
+      'return',
+      input.takebackId,
+    );
+    return session !== undefined;
+  }
 
   /** Open the return station on a parcel that came back, or resume its inspection. */
   async open(
@@ -130,10 +159,29 @@ export class ReturnStationService {
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
         const here = await this.terminals.resolve(tx, context, token, 'packing');
         const orderId = await this.findOrder(tx, context.orgId, request, input);
-        let session = await repo.sessionByOrder(tx, context.orgId, orderId, 'return');
-        if (session === undefined) {
+        // M59 (D-1054): a delivered order's customer return is received here too, as its own
+        // inspection; an order has one open at a time, and never while a courier return is due.
+        const takeback = await this.orders.openTakebackForStation(tx, context.orgId, orderId);
+        // M59 (D-1057): an exchange's old pieces come with its parcel's rider, after its delivery.
+        if (takeback?.kind === 'exchange' && !takeback.swapped) {
+          throw new PackingError('PACKING_NOT_RETURNABLE', exchangeNotYet(takeback));
+        }
+        let session = await repo.sessionByOrder(
+          tx,
+          context.orgId,
+          // An exchange opened by its parcel's label is the original's inspection.
+          takeback?.orderId ?? orderId,
+          'return',
+          takeback?.id ?? null,
+        );
+        if (session === undefined && takeback !== undefined) {
+          session = await this.openTakebackSession(tx, context, request, takeback, here);
+        } else if (session === undefined) {
           const [facts] = await this.orders.packingFacts(tx, context.orgId, [orderId]);
           if (facts === undefined) throw new PackingError('NOT_FOUND', 'No such order.');
+          // M58 (D-1042): a parcel the courier called partly delivered waits for its review.
+          const pending = await this.courier.reviewPendingAtStation(tx, context.orgId, orderId);
+          if (pending !== null) throw new PackingError('PACKING_NOT_RETURNABLE', pending);
           this.assertReturnable(facts);
           if ((await this.courier.parcelOfOrder(tx, context.orgId, orderId)) === null) {
             throw new PackingError(
@@ -210,7 +258,12 @@ export class ReturnStationService {
   ) {
     return mapPackingErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-        const { session, facts } = await this.locked(tx, context.orgId, request, sessionId);
+        const { session, facts, takeback } = await this.locked(
+          tx,
+          context.orgId,
+          request,
+          sessionId,
+        );
         const again = await repo.scanByScanId(tx, context.orgId, sessionId, input.scanId);
         if (again !== undefined) {
           return this.answer(again.outcome as PackScanOutcome, again.sku_id, null, {
@@ -219,14 +272,15 @@ export class ReturnStationService {
           });
         }
         this.assertOpen(session);
-        this.assertReturnable(facts);
+        this.assertReceivable(facts, takeback);
         const code = normaliseScannedCode(input.code);
-        const label = readOrderLabel(code, labelFactsOf(facts));
+        const label = await this.bagLabel(tx, context.orgId, facts, takeback, code);
         if (label !== null) {
           const answer = await this.labelScan(tx, context, request, session, {
             scanId: input.scanId,
             code,
-            lot: label.lot,
+            // A take-back comes back as one bag, whichever of the parcel's labels it carries.
+            lot: takeback === null ? label.lot : null,
           });
           return this.answer('label', null, answer, {
             view: await this.view(tx, context.orgId, session, context.userId),
@@ -236,7 +290,7 @@ export class ReturnStationService {
         const recordings = await rec.recordingsOf(tx, context.orgId, sessionId);
         const running = recordings.find((row) => row.stopped_at === null);
         if (running === undefined) {
-          const lotCount = await labels.lotCountOf(tx, context.orgId, session.order_id);
+          const lotCount = await this.lotCountFor(tx, context.orgId, session);
           throw new PackingError(
             'PACKING_LABEL_FIRST',
             lotCount > 1
@@ -248,7 +302,7 @@ export class ReturnStationService {
           code === '' ? undefined : await this.catalog.lookupCode(tx, context.orgId, code);
         const earlier = await repo.scansOf(tx, context.orgId, sessionId);
         const outcome = judgePackScan({
-          needs: (await this.needsOf(tx, context.orgId, facts)).needs,
+          needs: (await this.needsOf(tx, context.orgId, facts, takeback)).needs,
           packed: packedCounts(
             earlier.map((row) => ({ skuId: row.sku_id, outcome: row.outcome as PackScanOutcome })),
           ),
@@ -296,11 +350,16 @@ export class ReturnStationService {
   ) {
     return mapPackingErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-        const { session, facts } = await this.locked(tx, context.orgId, request, sessionId);
+        const { session, facts, takeback } = await this.locked(
+          tx,
+          context.orgId,
+          request,
+          sessionId,
+        );
         const again = await repo.scanByScanId(tx, context.orgId, sessionId, input.scanId);
         if (again !== undefined) return this.view(tx, context.orgId, session, context.userId);
         this.assertOpen(session);
-        this.assertReturnable(facts);
+        this.assertReceivable(facts, takeback);
         const scans = await repo.scansOf(tx, context.orgId, sessionId);
         const running = (await rec.recordingsOf(tx, context.orgId, sessionId)).find(
           (row) => row.stopped_at === null,
@@ -366,12 +425,17 @@ export class ReturnStationService {
   ) {
     return mapPackingErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-        const { session, facts } = await this.locked(tx, context.orgId, request, sessionId);
+        const { session, facts, takeback } = await this.locked(
+          tx,
+          context.orgId,
+          request,
+          sessionId,
+        );
         const again = await repo.scanByScanId(tx, context.orgId, sessionId, input.scanId);
         if (again !== undefined) return this.view(tx, context.orgId, session, context.userId);
         this.assertOpen(session);
-        this.assertReturnable(facts);
-        const lotCount = await labels.lotCountOf(tx, context.orgId, session.order_id);
+        this.assertReceivable(facts, takeback);
+        const lotCount = await this.lotCountFor(tx, context.orgId, session);
         const recordings = await rec.recordingsOf(tx, context.orgId, sessionId);
         const running = recordings.find((row) => row.stopped_at === null)?.lot_no ?? null;
         let lot: number | null = running;
@@ -462,11 +526,16 @@ export class ReturnStationService {
   ) {
     return mapPackingErrors(() =>
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-        const { session, facts } = await this.locked(tx, context.orgId, request, sessionId);
+        const { session, facts, takeback } = await this.locked(
+          tx,
+          context.orgId,
+          request,
+          sessionId,
+        );
         const again = await repo.scanByScanId(tx, context.orgId, sessionId, input.scanId);
         if (again !== undefined) return this.view(tx, context.orgId, session, context.userId);
         this.assertOpen(session);
-        this.assertReturnable(facts);
+        this.assertReceivable(facts, takeback);
         const running = (await rec.recordingsOf(tx, context.orgId, sessionId)).find(
           (row) => row.stopped_at === null,
         );
@@ -477,7 +546,7 @@ export class ReturnStationService {
           );
         }
         const earlier = await repo.scansOf(tx, context.orgId, sessionId);
-        const { needs } = await this.needsOf(tx, context.orgId, facts);
+        const { needs } = await this.needsOf(tx, context.orgId, facts, takeback);
         const need = needs.find((entry) => entry.skuId === input.skuId);
         const outcome = judgePackScan({
           needs,
@@ -532,6 +601,9 @@ export class ReturnStationService {
       withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
         const peek = await this.sessionInScope(tx, context.orgId, request, sessionId, false);
         this.assertOpen(peek);
+        if (peek.takeback_id !== null) {
+          return this.receiveTakeback(tx, context, request, sessionId, input);
+        }
         // The consignment first, as every receipt takes it (N1): two routes at one parcel wait.
         const parcel = await this.courier.parcelOfOrder(tx, context.orgId, peek.order_id, {
           forUpdate: true,
@@ -575,7 +647,7 @@ export class ReturnStationService {
         }
         // What this receipt leaves out can never be booked in later (a parcel has one receipt),
         // so it is said out loud first (D-939).
-        const missing = await this.missingWords(tx, context.orgId, facts, back);
+        const missing = await this.missingWords(tx, context.orgId, facts, back, null);
         const opened = new Set(
           (await rec.recordingsOf(tx, context.orgId, sessionId)).map((row) => row.lot_no),
         );
@@ -670,6 +742,142 @@ export class ReturnStationService {
     );
   }
 
+  /**
+   * M59 (D-1054): a customer return's pieces received into stock, in the station's transaction:
+   * the order's `receiveTakeback` (stock back at the dispatch cost, the journal, what the buyer is
+   * owed, the order `returned` once every delivered piece is back), then the session completes.
+   * The take-back keeps its own reason: the agent chose it with the buyer on the phone.
+   */
+  private async receiveTakeback(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    sessionId: string,
+    input: PackingReturnReceiveInput,
+  ) {
+    const { session, facts, takeback } = await this.locked(tx, context.orgId, request, sessionId);
+    this.assertOpen(session);
+    this.assertReceivable(facts, takeback);
+    if (takeback === null) throw new PackingError('NOT_FOUND', 'No such return.');
+    const scans = await repo.scansOf(tx, context.orgId, sessionId);
+    const back = packedCounts(
+      scans.map((row) => ({ skuId: row.sku_id, outcome: row.outcome as PackScanOutcome })),
+    );
+    // An exchange's bag with none of the old pieces in it is still received: every piece is then
+    // a claim on the courier (D-1057). A customer return with nothing back is cancelled instead.
+    if (back.size === 0 && !(takeback?.kind === 'exchange' && input.acknowledgeShort === true)) {
+      throw new PackingError(
+        'RETURN_RECEIPT_INVALID',
+        'Scan or add at least one piece that came back before receiving the return.',
+      );
+    }
+    const damaged = new Map<string, number>();
+    for (const entry of input.damaged) {
+      damaged.set(entry.skuId, (damaged.get(entry.skuId) ?? 0) + entry.qty);
+    }
+    for (const [skuId, qty] of damaged) {
+      if (qty > (back.get(skuId) ?? 0)) {
+        throw new PackingError(
+          'RETURN_RECEIPT_INVALID',
+          'More pieces are marked damaged than were scanned back for one item.',
+        );
+      }
+    }
+    // A take-back has one receipt too: what is not here now stays with the buyer (D-939).
+    const missing = await this.missingWords(tx, context.orgId, facts, back, takeback);
+    if (missing !== '' && input.acknowledgeShort !== true) {
+      throw new PackingError(
+        'RETURN_RECEIPT_INVALID',
+        `${missing}. A return has one receipt: confirm this, or scan them first.`,
+      );
+    }
+    for (const row of await rec.recordingsOf(tx, context.orgId, sessionId)) {
+      if (row.stopped_at !== null) continue;
+      await stopLotIfRunning(tx, this.audit, {
+        orgId: context.orgId,
+        userId: context.userId,
+        request,
+        session,
+        lot: row.lot_no,
+        reason: 'received',
+      });
+    }
+    const received = await this.orders.receiveTakeback(tx, context, request, takeback.id, {
+      lines: [...back].map(([skuId, qty]) => ({
+        skuId,
+        sellableQty: qty - (damaged.get(skuId) ?? 0),
+        damagedQty: damaged.get(skuId) ?? 0,
+      })),
+      ...(input.damagedLocationId === undefined
+        ? {}
+        : { damagedLocationId: input.damagedLocationId }),
+    });
+    if (!(await repo.completeSession(tx, context.orgId, sessionId, context.userId))) {
+      throw new PackingError('CONFLICT', 'This return changed; open it again.');
+    }
+    await this.audit.record(tx, {
+      orgId: context.orgId,
+      actorUserId: context.userId,
+      operation: 'update',
+      action: 'packing.takeback_received',
+      entityType: 'packing_session',
+      entityId: sessionId,
+      before: { status: 'open', orderStatus: facts.status },
+      after: {
+        status: 'completed',
+        takebackId: takeback.id,
+        orderStatus: received.orderStatus,
+        journalId: received.journalId,
+        pieces: [...back.values()].reduce((sum, qty) => sum + qty, 0),
+        damaged: [...damaged.values()].reduce((sum, qty) => sum + qty, 0),
+        ...(missing === '' ? {} : { missing }),
+        ...(input.inspectionNote === undefined ? {} : { note: input.inspectionNote }),
+      },
+      request,
+    });
+    const done = await repo.sessionById(tx, context.orgId, sessionId);
+    return this.view(tx, context.orgId, done ?? session, context.userId);
+  }
+
+  /** M59: a customer return's inspection, opened at the station by its order's number or label. */
+  private async openTakebackSession(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    takeback: StationTakeback,
+    here: Awaited<ReturnType<TerminalsService['resolve']>>,
+  ): Promise<repo.SessionRow> {
+    const settings = await repo.settingsOf(tx, context.orgId);
+    const { row, created } = await repo.openSession(tx, {
+      orgId: context.orgId,
+      orderId: takeback.orderId,
+      orderNo: takeback.orderNo,
+      videoRequired: settings?.video_enabled ?? true,
+      startedBy: context.userId,
+      terminalId: here?.terminal.id ?? null,
+      kind: 'return',
+      takebackId: takeback.id,
+    });
+    if (created) {
+      await this.audit.record(tx, {
+        orgId: context.orgId,
+        actorUserId: context.userId,
+        operation: 'create',
+        action: 'packing.takeback_opened',
+        entityType: 'packing_session',
+        entityId: row.id,
+        after: {
+          orderId: takeback.orderId,
+          orderNo: takeback.orderNo,
+          takebackId: takeback.id,
+          videoRequired: row.video_required,
+        },
+        request,
+      });
+    }
+    return row;
+  }
+
   /** The newest return inspections of orders the caller may see. */
   async list(context: ActiveContext, request: object, query: PackingSessionsQuery) {
     return mapPackingErrors(() =>
@@ -732,7 +940,7 @@ export class ReturnStationService {
     scan: { readonly scanId: string; readonly code: string; readonly lot: number | null },
   ): Promise<ReturnLabelAnswer> {
     const orgId = context.orgId;
-    const lotCount = await labels.lotCountOf(tx, orgId, session.order_id);
+    const lotCount = await this.lotCountFor(tx, orgId, session);
     const recordings = await rec.recordingsOf(tx, orgId, session.id);
     const running = recordings.find((row) => row.stopped_at === null)?.lot_no ?? null;
     const reread = isLabelReread({
@@ -810,17 +1018,27 @@ export class ReturnStationService {
     const session = await repo.sessionById(tx, orgId, opened.id, { forUpdate: true });
     if (session?.status !== 'open') return;
     const [facts] = await this.orders.packingFacts(tx, orgId, [session.order_id]);
-    if (facts === undefined || !RETURNABLE.includes(facts.status)) return;
+    if (facts === undefined) return;
+    if (session.takeback_id === null) {
+      if (!RETURNABLE.includes(facts.status)) return;
+    }
+    const takeback =
+      session.takeback_id === null
+        ? null
+        : ((await this.orders.takebackForStation(tx, orgId, session.takeback_id)) ?? null);
+    if (session.takeback_id !== null && takeback?.status !== 'open') return;
     const code = normaliseScannedCode(typed);
-    const label = readOrderLabel(code, labelFactsOf(facts));
+    const label = await this.bagLabel(tx, orgId, facts, takeback, code);
     if (label === null) return;
+    // A take-back comes back as one bag, whichever of the parcel's labels it carries.
+    const scannedLot = session.takeback_id === null ? label.lot : null;
     const recordings = await rec.recordingsOf(tx, orgId, session.id);
     if (recordings.some((row) => row.stopped_at === null)) return;
     // Opening again only resumes the return: a done bag reopens at the station's own scan.
-    if (recordings.length > 0 && label.lot === null) return;
+    if (recordings.length > 0 && scannedLot === null) return;
     const verdict = judgeReturnLabelScan({
-      lotCount: await labels.lotCountOf(tx, orgId, session.order_id),
-      scannedLot: label.lot,
+      lotCount: await this.lotCountFor(tx, orgId, session),
+      scannedLot,
       recordingLot: null,
       doneLots: new Set(recordings.map((row) => row.lot_no)),
     });
@@ -843,6 +1061,24 @@ export class ReturnStationService {
       lot: verdict.lot,
       labelScan: written,
     });
+  }
+
+  /**
+   * The bag's label: the order's own, or for an exchange (M59, D-1057) its parcel's, which is the
+   * label on the rider's bag that brings the old pieces back.
+   */
+  private async bagLabel(
+    tx: Tx,
+    orgId: string,
+    facts: PackingFacts,
+    takeback: StationTakeback | null,
+    code: string,
+  ): Promise<ReturnType<typeof readOrderLabel>> {
+    const own = readOrderLabel(code, labelFactsOf(facts));
+    const exchangeOrderId = takeback?.exchangeOrderId ?? null;
+    if (own !== null || exchangeOrderId === null) return own;
+    const [parcel] = await this.orders.packingFacts(tx, orgId, [exchangeOrderId]);
+    return parcel === undefined ? null : readOrderLabel(code, labelFactsOf(parcel));
   }
 
   /** The order a code or id names, inside the caller's scope; one answer for none and hidden. */
@@ -894,11 +1130,50 @@ export class ReturnStationService {
     orgId: string,
     request: object,
     sessionId: string,
-  ): Promise<{ readonly session: repo.SessionRow; readonly facts: PackingFacts }> {
+  ): Promise<{
+    readonly session: repo.SessionRow;
+    readonly facts: PackingFacts;
+    /** M59: the customer return this inspection receives, or null for a courier's parcel. */
+    readonly takeback: StationTakeback | null;
+  }> {
     const peek = await this.sessionInScope(tx, orgId, request, sessionId, false);
     const facts = await this.lockedFacts(tx, orgId, peek.order_id);
     const session = (await repo.sessionById(tx, orgId, sessionId, { forUpdate: true })) ?? peek;
-    return { session, facts };
+    return { session, facts, takeback: await this.takebackOf(tx, orgId, session) };
+  }
+
+  /** The customer return a session receives (M59), or null for a courier's parcel. */
+  private async takebackOf(
+    tx: Tx,
+    orgId: string,
+    session: repo.SessionRow,
+  ): Promise<StationTakeback | null> {
+    if (session.takeback_id === null) return null;
+    const takeback = await this.orders.takebackForStation(tx, orgId, session.takeback_id);
+    if (takeback === undefined) throw new PackingError('NOT_FOUND', 'No such return.');
+    return takeback;
+  }
+
+  /** A take-back comes back as one bag (M59); a courier's parcel in as many as it went out in. */
+  private async lotCountFor(tx: Tx, orgId: string, session: repo.SessionRow): Promise<number> {
+    return session.takeback_id === null ? labels.lotCountOf(tx, orgId, session.order_id) : 1;
+  }
+
+  /** Whether the session's return may still be received: the take-back's, or the parcel's. */
+  private assertReceivable(facts: PackingFacts, takeback: StationTakeback | null): void {
+    if (takeback === null) {
+      this.assertReturnable(facts);
+      return;
+    }
+    if (takeback.status !== 'open') {
+      throw new PackingError(
+        'PACKING_NOT_RETURNABLE',
+        `The ${takeback.kind === 'exchange' ? 'exchange' : 'customer return'} of order ${takeback.orderNo} is already ${takeback.status.replaceAll('_', ' ')}.`,
+      );
+    }
+    if (takeback.kind === 'exchange' && !takeback.swapped) {
+      throw new PackingError('PACKING_NOT_RETURNABLE', exchangeNotYet(takeback));
+    }
   }
 
   private async lockedFacts(tx: Tx, orgId: string, orderId: string): Promise<PackingFacts> {
@@ -930,7 +1205,31 @@ export class ReturnStationService {
    * What may come back, per SKU, with each SKU's product (to tell a wrong size): the pieces still
    * with the courier, and on a partly delivered order the ones counted as kept too (D-1028).
    */
-  private async needsOf(tx: Tx, orgId: string, facts: PackingFacts) {
+  private async needsOf(
+    tx: Tx,
+    orgId: string,
+    facts: PackingFacts,
+    takeback: StationTakeback | null,
+  ) {
+    if (takeback !== null) {
+      // M59: a customer return expects the pieces its agent named, and no more of any.
+      const skuFacts = await this.catalog.webSkuFacts(
+        tx,
+        orgId,
+        takeback.lines.map((line) => line.skuId),
+      );
+      const productOf = new Map(skuFacts.map((fact) => [fact.id, fact.productId]));
+      return {
+        needs: packNeeds(
+          takeback.lines.map((line) => ({
+            skuId: line.skuId,
+            productId: productOf.get(line.skuId) ?? null,
+            qty: line.qty,
+          })),
+        ),
+        expected: new Map(takeback.lines.map((line) => [line.skuId, line.qty])),
+      };
+    }
     const returnable = await this.orders.returnableLines(tx, orgId, facts.id);
     const skuFacts = await this.catalog.webSkuFacts(
       tx,
@@ -958,8 +1257,9 @@ export class ReturnStationService {
     orgId: string,
     facts: PackingFacts,
     back: ReadonlyMap<string, number>,
+    takeback: StationTakeback | null,
   ): Promise<string> {
-    const { expected } = await this.needsOf(tx, orgId, facts);
+    const { expected } = await this.needsOf(tx, orgId, facts, takeback);
     const codeOf = new Map(facts.lines.map((line) => [line.skuId, line.skuCode]));
     const missing = [...expected]
       .filter(([skuId, qty]) => qty > (back.get(skuId) ?? 0))
@@ -991,6 +1291,7 @@ export class ReturnStationService {
   private async view(tx: Tx, orgId: string, session: repo.SessionRow, callerId: string) {
     const [facts] = await this.orders.packingFacts(tx, orgId, [session.order_id]);
     if (facts === undefined) throw new PackingError('NOT_FOUND', 'No such order.');
+    const takeback = await this.takebackOf(tx, orgId, session);
     const [list, scans, videos, nameBook, recordings, lotCount, extraCameras, idleMs] =
       await Promise.all([
         this.scanner.packingList(tx, orgId, facts),
@@ -998,14 +1299,14 @@ export class ReturnStationService {
         repo.videosOf(tx, orgId, [session.id]),
         this.iam.nameBook(tx, orgId),
         rec.recordingsOf(tx, orgId, session.id),
-        labels.lotCountOf(tx, orgId, session.order_id),
+        this.lotCountFor(tx, orgId, session),
         cameras.extraCamerasOf(tx, orgId, session.id),
         idlePauseMsOf(tx, orgId),
       ]);
     const names = new Map(nameBook);
     const open = session.status === 'open';
     const { needs, expected: stillOut } = open
-      ? await this.needsOf(tx, orgId, facts)
+      ? await this.needsOf(tx, orgId, facts, takeback)
       : { needs: [], expected: new Map<string, number>() };
     const back = packedCounts(
       scans.map((row) => ({ skuId: row.sku_id, outcome: row.outcome as PackScanOutcome })),
@@ -1059,8 +1360,12 @@ export class ReturnStationService {
     const lotPieces = piecesByLot(scans.map((row) => ({ lot: row.lot_no, outcome: row.outcome })));
     const unitsExpected = lines.reduce((sum, line) => sum + line.expected, 0);
     const unitsBack = lines.reduce((sum, line) => sum + line.back, 0);
-    // M53 (D-948): what the packer put in each bag, when it went through the station.
-    const packing = await repo.sessionByOrder(tx, orgId, session.order_id, 'pack');
+    // M53 (D-948): what the packer put in each bag, when it went through the station. A
+    // customer return (M59) is one bag of the buyer's own, so the parcel's bags say nothing.
+    const packing =
+      takeback === null
+        ? await repo.sessionByOrder(tx, orgId, session.order_id, 'pack')
+        : undefined;
     const wentOut =
       packing === undefined
         ? new Map<number, number>()
@@ -1072,6 +1377,20 @@ export class ReturnStationService {
           );
     return {
       kind: 'return' as const,
+      /** M59: the customer return this inspection receives; null for a courier's parcel. */
+      takeback:
+        takeback === null
+          ? null
+          : {
+              id: takeback.id,
+              kind: takeback.kind,
+              how: takeback.how,
+              status: takeback.status,
+              returnReason: takeback.returnReason,
+              /** M59 (D-1057): "Exchange: old pieces of A", brought by parcel B's rider. */
+              orderNo: takeback.orderNo,
+              exchangeOrderNo: takeback.exchangeOrderNo,
+            },
       idlePauseMs: idleMs,
       recordings: recordingViews(recordings, scans, names, new Date()),
       labelNeeded: open && running === null && doneLots.size < lotCount,
@@ -1172,4 +1491,12 @@ function returnRefusal(verdict: Extract<LabelVerdict, { kind: 'refused' }>, lotC
     return 'Every bag of this parcel is done: receive the return, or scan a bag’s own label to reopen it.';
   }
   return labelRefusalWords(verdict, lotCount);
+}
+
+/** Why an exchange's old pieces are not received yet (D-1057): its parcel is not delivered. */
+function exchangeNotYet(takeback: StationTakeback): string {
+  return `These are the old pieces of exchange ${takeback.orderNo}. Exchange parcel ${takeback.exchangeOrderNo ?? ''} is not delivered yet, so they are received only after it is.`.replace(
+    '  ',
+    ' ',
+  );
 }

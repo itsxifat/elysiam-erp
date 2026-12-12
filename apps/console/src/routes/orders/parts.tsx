@@ -16,6 +16,7 @@ import { useAbility } from '../../auth/session.js';
 import { useT } from '../../i18n/locale.js';
 import '../../i18n/packing.js';
 import '../../i18n/workflow.js';
+import '../../i18n/reviews.js';
 import { useRealtime, type RealtimeStatus } from '../../realtime/use-realtime.js';
 import type { OrderStatus } from './api.js';
 import { ordersPath } from './paths.js';
@@ -58,6 +59,9 @@ export function OrdersNav() {
         activeOptions={{ exact: true, includeSearch: false }}
       >
         {t('orders.nav.list')}
+      </Link>
+      <Link to={ordersPath('/orders/reviews')} className={TAB} activeProps={ACTIVE}>
+        {tr('rv.tab')}
       </Link>
       <Link to={ordersPath('/orders/returns')} className={TAB} activeProps={ACTIVE}>
         {t('orders.nav.returns')}
@@ -128,6 +132,9 @@ const ORDER_EVENTS = [
   'order.released',
   'order.edited',
   'order.offer_closed',
+  // M59: returns after delivery.
+  'order.takeback_opened',
+  'order.takeback_received',
 ] as const;
 
 export function useOrderEvents(): RealtimeStatus {

@@ -46,6 +46,8 @@ export * from './storefront/index.js';
 // M57: staff activity: settings and mistake reviews.
 export * from './staff-activity/index.js';
 export * from './supply/index.js';
+// M59: customer returns after delivery, exchanges' old pieces, buyer credit and refunds.
+export * from './takebacks/index.js';
 export * from './targets/index.js';
 // M47: phone calls through Envo.
 export * from './telephony/index.js';

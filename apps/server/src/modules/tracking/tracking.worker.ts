@@ -27,6 +27,7 @@ export async function registerTrackingJobs(deps: TrackingWorkerDependencies): Pr
 
   dispatcher.on('order.created', (event) => events.onOrderCreated(event));
   dispatcher.on('order.status_changed', (event) => events.onStatusChanged(event));
+  dispatcher.on('order.delivery_reviewed', (event) => events.onDeliveryReviewed(event));
 
   await jobs.work(
     TRACKING_QUEUES.deliver.name,

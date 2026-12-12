@@ -123,6 +123,20 @@ export interface CourierAdapter {
    */
   parcelExists?(context: AdapterContext, reference: string): Promise<boolean>;
   cancelParcel?(context: AdapterContext, ref: ParcelRef): Promise<void>;
+  /**
+   * M59 (D-1058): ask the courier to fetch pieces back from the buyer of a parcel it carried.
+   * `accepted`, with the courier's id for the request when it gives one, or `refused` with its
+   * words (a refusal is not retried: the pickup is then booked in the courier's own panel). Throws
+   * `COURIER_UNAVAILABLE` (retryable) when the courier did not answer. An outbound call: never
+   * inside a transaction (invariant 6). Optional: a courier without it is always booked by hand.
+   */
+  requestReturn?(
+    context: AdapterContext,
+    input: { readonly ref: ParcelRef; readonly reason: string | null },
+  ): Promise<
+    | { readonly accepted: true; readonly requestRef: string | null }
+    | { readonly accepted: false; readonly message: string }
+  >;
   /** The courier's own status word and the instant, for `normalizeStatus` to map. */
   getStatus(
     context: AdapterContext,

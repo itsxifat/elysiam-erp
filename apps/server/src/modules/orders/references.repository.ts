@@ -20,6 +20,19 @@ export async function orderLinesForSkus(
   return rows[0]?.n ?? 0;
 }
 
+/** M59: the pieces of take-backs (customer returns and exchanges) naming these SKUs. */
+export async function takebackLinesForSkus(
+  tx: Tx,
+  orgId: string,
+  skuIds: readonly string[],
+): Promise<number> {
+  const rows = await tx.execute<{ n: number }>(sql`
+    select count(*)::int as n from sales.order_takeback_lines
+    where org_id = ${orgId} and sku_id = any (${sql.param([...skuIds])}::uuid[])
+  `);
+  return rows[0]?.n ?? 0;
+}
+
 export async function ordersAtLocation(tx: Tx, orgId: string, locationId: string): Promise<number> {
   const rows = await tx.execute<{ n: number }>(sql`
     select count(*)::int as n from sales.orders where org_id = ${orgId} and location_id = ${locationId}

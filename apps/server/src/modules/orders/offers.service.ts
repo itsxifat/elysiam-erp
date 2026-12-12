@@ -1,5 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type { CourierBookingPolicy, WorkflowSettingsInput } from '@elysium/contracts';
+import type {
+  CourierBookingPolicy,
+  ExchangeBookingPolicy,
+  WorkflowSettingsInput,
+} from '@elysium/contracts';
 import { withGlobal, withOrg, type Tx } from '@elysium/db';
 import {
   MAX_OPEN_DEFAULT,
@@ -19,6 +23,7 @@ import type { ActiveContext } from '../../platform/http/context.js';
 import { enqueue } from '../../platform/jobs/enqueue.js';
 import { TEAM_API, type TeamApi } from '../team/team.api.js';
 import { OFFER_QUEUES } from './offers.queues.js';
+import { BoardLoadsRegistry } from './ports/board-loads.port.js';
 import * as offers from './offers.repository.js';
 import { mapOrderErrors, OrdersError } from './orders.errors.js';
 import * as repo from './orders.repository.js';
@@ -78,6 +83,14 @@ export interface WorkflowSettings {
   readonly courierBooking: CourierBookingPolicy;
   /** D-903: hours after the handover before an unreceived parcel is listed. */
   readonly notReceivedHours: number;
+  /** M58 (D-1037): a courier's partial or return opens an outcome review (on unless saved off). */
+  readonly reviewsEnabled: boolean;
+  /** M58 (D-1043): reviews are offered to active people (on unless saved off). */
+  readonly reviewsAutoAssign: boolean;
+  /** M58: hours before an open review is overdue. */
+  readonly reviewDueHours: number;
+  /** M59 (D-1053): exchange parcels are booked by hand in the courier's panel until chosen. */
+  readonly exchangeBooking: ExchangeBookingPolicy;
 }
 
 const iso = (value: Date | string | null): string | null =>
@@ -90,6 +103,7 @@ export class OffersService {
   constructor(
     @Inject(TEAM_API) private readonly team: TeamApi,
     private readonly audit: AuditService,
+    private readonly boardLoads: BoardLoadsRegistry,
   ) {}
 
   // --- settings ---------------------------------------------------------------------
@@ -104,6 +118,10 @@ export class OffersService {
       courierBooking: await repo.courierBookingSetting(tx, orgId),
       notReceivedHours:
         (await repo.notReceivedHoursSetting(tx, orgId)) ?? NOT_RECEIVED_HOURS.default,
+      reviewsEnabled: row?.reviews_enabled ?? true,
+      reviewsAutoAssign: row?.reviews_auto_assign ?? true,
+      reviewDueHours: row?.review_due_hours ?? 24,
+      exchangeBooking: await repo.exchangeBookingSetting(tx, orgId),
     };
   }
 
@@ -128,6 +146,9 @@ export class OffersService {
           autoAssign: input.autoAssign,
           offerSeconds: input.offerSeconds,
           maxOpen: input.maxOpen,
+          reviewsEnabled: input.reviewsEnabled ?? before.reviewsEnabled,
+          reviewsAutoAssign: input.reviewsAutoAssign ?? before.reviewsAutoAssign,
+          reviewDueHours: input.reviewDueHours ?? before.reviewDueHours,
           updatedBy: context.userId,
         });
         if (input.courierBooking !== undefined) {
@@ -136,6 +157,14 @@ export class OffersService {
             context.orgId,
             'orders.courier_booking',
             input.courierBooking,
+          );
+        }
+        if (input.exchangeBooking !== undefined) {
+          await repo.saveOrgSetting(
+            tx,
+            context.orgId,
+            'orders.exchange_booking',
+            input.exchangeBooking,
           );
         }
         if (input.notReceivedHours !== undefined) {
@@ -341,13 +370,15 @@ export class OffersService {
     };
     return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
       const now = await transactionNow(tx);
-      const [settings, members, loads, confirmed, live, waiting] = await Promise.all([
+      const [settings, members, loads, confirmed, live, waiting, reviews] = await Promise.all([
         this.settingsIn(tx, context.orgId),
         this.team.members(tx, context.orgId),
         offers.openLoads(tx, context.orgId),
         offers.confirmedToday(tx, context.orgId),
         offers.liveOffers(tx, context.orgId),
         offers.waitingCount(tx, context.orgId),
+        // M58: the courier outcome reviews each person holds, and the ones waiting.
+        this.boardLoads.reviewLoads(tx, context.orgId),
       ]);
       const offerOf = new Map(live.map((row) => [row.user_id, row]));
       const people = members
@@ -355,7 +386,8 @@ export class OffersService {
           (member) =>
             member.roles.some((role) => BOARD_ROLES.includes(role)) ||
             member.workTypes.length > 0 ||
-            loads.has(member.userId),
+            loads.has(member.userId) ||
+            reviews.held.has(member.userId),
         )
         .filter((member) => inScope(member.branchIds))
         .map((member) => {
@@ -371,6 +403,7 @@ export class OffersService {
               lastSeenAt: iso(member.presence.lastSeenAt),
             },
             openOrders: loads.get(member.userId) ?? 0,
+            openReviews: reviews.held.get(member.userId) ?? 0,
             confirmedToday: confirmed.get(member.userId) ?? 0,
             offer:
               offer === undefined
@@ -378,7 +411,13 @@ export class OffersService {
                 : { id: offer.id, orderId: offer.order_id, expiresAt: iso(offer.expires_at) },
           };
         });
-      return { settings, waiting, people, at: now.toISOString() };
+      return {
+        settings,
+        waiting,
+        reviewsWaiting: reviews.waiting,
+        people,
+        at: now.toISOString(),
+      };
     });
   }
 
