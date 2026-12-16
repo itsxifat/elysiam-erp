@@ -36,6 +36,7 @@ import { ORDERS_PORT, type OrdersPort } from './ports/orders.port.js';
 import { OutcomeReviewsController } from './reviews.controller.js';
 import { ReviewOffersService } from './review-offers.service.js';
 import { OutcomeReviewsService } from './reviews.service.js';
+import { ParcelCollectionsService } from './parcel-collections.service.js';
 import { TeamModule } from '../team/team.module.js';
 import { WALLETS_PORT, type WalletsPort } from './ports/wallets.port.js';
 import { CourierSyncService } from './sync.service.js';
@@ -178,6 +179,8 @@ import { ReviewBoardBinding } from './review-board.binding.js';
     // M58: courier outcome reviews and their offers.
     OutcomeReviewsService,
     ReviewOffersService,
+    // D-1072: what the courier owes for a parcel, lowered when an exchange is settled at the door.
+    ParcelCollectionsService,
   ],
   exports: [
     OutcomeReviewsService,

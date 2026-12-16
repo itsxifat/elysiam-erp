@@ -97,6 +97,19 @@ export const exchangeAttachSchema = z
     creditUsedPoisha: poishaString.optional(),
     /** What happens to any credit B's discount did not use, once the old pieces are received. */
     refundChoice: z.enum(['refund', 'credit']),
+    /**
+     * D-1072, settled at the door: pieces of B itself the buyer refused at the door, back in the
+     * same rider's bag. Lines of B.
+     */
+    exchangeReturnLines: z
+      .array(z.object({ orderLineId: uuid, qty: z.number().int().min(1).max(10_000) }).strict())
+      .max(200)
+      .optional(),
+    /**
+     * D-1072: what B's rider collected at the door, when its COD was cut at the courier by phone;
+     * left out, what the courier owes for B.
+     */
+    collectedPoisha: poishaString.optional(),
   })
   .strict();
 export type ExchangeAttachInput = z.infer<typeof exchangeAttachSchema>;

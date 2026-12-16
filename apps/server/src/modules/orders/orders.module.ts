@@ -46,6 +46,7 @@ import { HandoverGuardRegistry } from './ports/handover-guard.port.js';
 import { ExchangeSwapRegistry } from './ports/exchange-swap.port.js';
 import { TakebackStationRegistry } from './ports/takeback-station.port.js';
 import { ParcelObserverRegistry } from './ports/parcel-observer.port.js';
+import { ParcelCollectionRegistry } from './ports/parcel-collection.port.js';
 import { PROMO_PORT } from './ports/promo.port.js';
 import { TeamModule } from '../team/team.module.js';
 import { OffersService } from './offers.service.js';
@@ -140,6 +141,8 @@ import { CustomerNumbersService } from './numbers.service.js';
     TakebackStationRegistry,
     // M59 (D-1056): the take-backs hear an exchange order's delivery and its call-off.
     ExchangeSwapRegistry,
+    // D-1072: the courier module says what it owes for a parcel, and lowers it at the door.
+    ParcelCollectionRegistry,
     // M58: the courier module's outcome reviews, for the team board.
     BoardLoadsRegistry,
     // M17: advances end inside the order's own transitions (D-232, D-233).
@@ -187,6 +190,8 @@ import { CustomerNumbersService } from './numbers.service.js';
     TakebackStationRegistry,
     // M58: the courier module registers its open reviews for the team board.
     BoardLoadsRegistry,
+    // D-1072: the courier module registers what it owes for a parcel.
+    ParcelCollectionRegistry,
     // M43 (D-754): the storefront registers the website's logo for the order documents.
     BrandLogoRegistry,
     CrmService,

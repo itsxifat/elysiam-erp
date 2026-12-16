@@ -27,7 +27,13 @@ import '../../i18n/takebacks.js';
 import '../../i18n/workflow.js';
 import { useStaffNames } from '../../staff-names.js';
 import { getOrder, type OrderDetail } from './api.js';
-import { everyHeldPiece, quoteAttach, type AttachQuote } from './attach-exchange-logic.js';
+import {
+  everyHeldPiece,
+  quoteAttach,
+  quoteDoor,
+  type AttachQuote,
+  type DoorQuote,
+} from './attach-exchange-logic.js';
 import { stepPicked } from './customer-return-logic.js';
 import { FieldBlock, Segmented, SummaryRow } from './customer-return.js';
 import { useOrdersT, type OrdersMessageKey } from './messages.js';
@@ -169,6 +175,9 @@ function AttachForm({
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [askOwnerOfChosen, setAskOwnerOfChosen] = useState(false);
+  // D-1072: the exchange order's own pieces refused at the door, and what its rider collected.
+  const [pickedNew, setPickedNew] = useState<Record<string, number>>({});
+  const [collectedText, setCollectedText] = useState<string | null>(null);
 
   const chosen = attachable.find((candidate) => candidate.id === chosenId) ?? null;
   const staff = useStaffNames([chosen?.assignedTo]);
@@ -190,7 +199,40 @@ function AttachForm({
     : typedUsed === undefined
       ? base
       : quoteAttach(returnable, picked, chosen?.orderDiscountPoisha ?? null, typedUsed);
-  const usedShown = usedText ?? (base.ok ? poishaToTaka(base.creditUsedPoisha) : '');
+  // D-1072: the door, once a piece of the exchange order came back or its rider collected less.
+  const typedCollected = collectedText === null ? undefined : takaToPoisha(collectedText);
+  const collectedInvalid = typedCollected === null || typedCollected?.startsWith('-') === true;
+  const atDoor =
+    chosen !== null &&
+    (Object.values(pickedNew).some((qty) => qty > 0) ||
+      (typeof typedCollected === 'string' && typedCollected !== chosen.courierOwedPoisha));
+  const collectedOption =
+    typeof typedCollected === 'string' ? { collectedPoisha: typedCollected } : {};
+  const doorDefault =
+    atDoor && chosen !== null
+      ? quoteDoor(returnable, picked, chosen, pickedNew, collectedOption)
+      : null;
+  const door: DoorQuote | { readonly ok: false; readonly problem: 'amount' } | null = !atDoor
+    ? null
+    : usedInvalid || collectedInvalid
+      ? { ok: false, problem: 'amount' }
+      : typeof typedUsed === 'string'
+        ? quoteDoor(returnable, picked, chosen, pickedNew, {
+            ...collectedOption,
+            creditUsedPoisha: typedUsed,
+          })
+        : doorDefault;
+  const usedShown =
+    usedText ??
+    (doorDefault?.ok === true
+      ? poishaToTaka(doorDefault.creditUsedPoisha)
+      : base.ok
+        ? poishaToTaka(base.creditUsedPoisha)
+        : '');
+  const collectedShown =
+    collectedText ??
+    (chosen?.courierOwedPoisha == null ? '' : poishaToTaka(chosen.courierOwedPoisha));
+  const newHeld = chosen?.lines.filter((line) => line.deliveredQty > 0) ?? [];
 
   const attach = useMutation({
     mutationFn: (ack: boolean) =>
@@ -204,8 +246,22 @@ function AttachForm({
           returnReason: returnReason as ReturnReason,
           ...(note.trim() === '' ? {} : { note: note.trim() }),
           // Always the figure the summary used, so what it showed is what is stored.
-          ...(quote.ok ? { creditUsedPoisha: quote.creditUsedPoisha } : {}),
+          ...(atDoor
+            ? door?.ok === true
+              ? { creditUsedPoisha: door.creditUsedPoisha }
+              : {}
+            : quote.ok
+              ? { creditUsedPoisha: quote.creditUsedPoisha }
+              : {}),
           refundChoice,
+          ...(atDoor
+            ? {
+                exchangeReturnLines: Object.entries(pickedNew)
+                  .filter(([, qty]) => qty > 0)
+                  .map(([orderLineId, qty]) => ({ orderLineId, qty })),
+                ...collectedOption,
+              }
+            : {}),
         },
         ack,
       ),
@@ -217,25 +273,49 @@ function AttachForm({
       setProblem(`${t('tb.failed')} ${error instanceof Error ? error.message : String(error)}`),
   });
 
-  const leftoverBarred = quote.ok && quote.leftoverPoisha !== '0' && !mayLeaveLeftover;
+  // Money the brand pays, credits, loses or no longer expects from its courier: a supervisor's.
+  const doorMoves =
+    door?.ok === true &&
+    (door.leftoverPoisha !== '0' || door.shortPoisha !== '0' || door.uncollectedPoisha !== '0');
+  const leftoverBarred = atDoor
+    ? doorMoves && !mayLeaveLeftover
+    : quote.ok && quote.leftoverPoisha !== '0' && !mayLeaveLeftover;
   const ready =
-    chosen !== null && quote.ok && !leftoverBarred && returnReason !== '' && !attach.isPending;
+    chosen !== null &&
+    (atDoor ? door?.ok === true : quote.ok) &&
+    !leftoverBarred &&
+    returnReason !== '' &&
+    !attach.isPending;
   const chosenNo = chosen?.orderNo ?? '';
-  const quoteProblem = quote.ok
-    ? null
-    : quote.problem === 'no_order'
-      ? t('tb.at.choose')
-      : quote.problem === 'nothing_back'
-        ? t('tb.x.nothingBack')
-        : quote.problem === 'unpaid'
-          ? t('tb.at.unpaid')
-          : quote.problem === 'amount'
-            ? t('tb.at.amountInvalid')
-            : quote.problem === 'over_discount'
-              ? t('tb.at.overDiscount').replace('{no}', chosenNo)
-              : quote.problem === 'over_credit'
-                ? t('tb.at.overCredit')
-                : t('tb.new.notOnOrder');
+  const shownProblem = atDoor
+    ? door?.ok === false
+      ? door.problem
+      : null
+    : quote.ok
+      ? null
+      : quote.problem;
+  const quoteProblem =
+    shownProblem === null
+      ? null
+      : shownProblem === 'no_order'
+        ? t('tb.at.choose')
+        : shownProblem === 'nothing_back'
+          ? t('tb.x.nothingBack')
+          : shownProblem === 'unpaid'
+            ? t('tb.at.unpaid')
+            : shownProblem === 'amount'
+              ? t('tb.at.amountInvalid')
+              : shownProblem === 'over_discount'
+                ? t('tb.at.overDiscount').replace('{no}', chosenNo)
+                : shownProblem === 'over_credit'
+                  ? t('tb.at.overCredit')
+                  : shownProblem === 'over_collected'
+                    ? t('tb.door.overCollected')
+                    : shownProblem === 'same_item'
+                      ? t('tb.door.sameItem')
+                      : shownProblem === 'all_new'
+                        ? t('tb.door.allNew')
+                        : t('tb.new.notOnOrder');
   const money = (value: string | null) =>
     value === null ? '—' : <Money poisha={value} locale={locale} />;
 
@@ -294,6 +374,8 @@ function AttachForm({
                       onChange={() => {
                         setChosenId(candidate.id);
                         setUsedText(null);
+                        setPickedNew({});
+                        setCollectedText(null);
                       }}
                       className="mt-0.5 size-4 accent-primary"
                     />
@@ -378,6 +460,71 @@ function AttachForm({
             </ul>
           </section>
 
+          {chosen?.status !== 'delivered' ? null : (
+            <section
+              aria-labelledby={`${id}-door`}
+              className="space-y-3 rounded-lg border border-border bg-card p-4"
+              data-testid="attach-door"
+            >
+              <div className="space-y-1">
+                <h2 id={`${id}-door`} className="text-sm font-medium">
+                  {t('tb.door.title').replace('{no}', chosenNo)}
+                </h2>
+                <p className="text-xs text-muted-foreground">{t('tb.door.detail')}</p>
+              </div>
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {newHeld.map((line) => {
+                  const count = pickedNew[line.orderLineId] ?? 0;
+                  return (
+                    <li
+                      key={line.orderLineId}
+                      className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-sm"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{line.productName}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {line.skuCode} · {t('tb.new.held')}:{' '}
+                          <span className="tabular-nums">{String(line.deliveredQty)}</span>
+                        </span>
+                      </span>
+                      <Stepper
+                        count={count}
+                        name={line.productName}
+                        max={line.deliveredQty}
+                        onStep={(by) =>
+                          setPickedNew((current) => ({
+                            ...current,
+                            [line.orderLineId]: Math.max(
+                              0,
+                              Math.min(line.deliveredQty, (current[line.orderLineId] ?? 0) + by),
+                            ),
+                          }))
+                        }
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+              {chosen.courierOwedPoisha === null ? null : (
+                <FieldBlock
+                  label={t('tb.door.collected').replace('{no}', chosenNo)}
+                  id={`${id}-collected`}
+                  hint={chosen.courierSettled ? t('tb.door.settled') : t('tb.door.collectedHint')}
+                >
+                  <input
+                    id={`${id}-collected`}
+                    inputMode="decimal"
+                    value={collectedShown}
+                    disabled={chosen.courierSettled}
+                    aria-invalid={collectedInvalid}
+                    className={cn(control, 'max-w-48 text-right tabular-nums')}
+                    onChange={(event) => setCollectedText(event.target.value)}
+                  />
+                </FieldBlock>
+              )}
+            </section>
+          )}
+
           <section className="grid gap-4 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
             <FieldBlock label={t('tb.new.reason')} id={`${id}-reason`}>
               <Select
@@ -438,41 +585,73 @@ function AttachForm({
           <h2 id={`${id}-summary`} className="text-sm font-medium">
             {t('tb.at.summary')}
           </h2>
-          <dl className="space-y-2 text-sm" data-testid="attach-summary">
-            {quote.ok && quote.shortPoisha !== '0' ? (
-              <>
-                <SummaryRow label={t('tb.value')}>{money(quote.valuePoisha)}</SummaryRow>
-                <SummaryRow label={t('tb.new.short')}>
-                  {money((-BigInt(quote.shortPoisha)).toString())}
-                </SummaryRow>
-              </>
-            ) : null}
-            <SummaryRow label={t('tb.x.credit')}>
-              {money(quote.ok ? quote.creditPoisha : null)}
-            </SummaryRow>
-            <SummaryRow label={t('tb.at.given')}>
-              {money(quote.ok ? (-BigInt(quote.creditUsedPoisha)).toString() : null)}
-            </SummaryRow>
-            <SummaryRow label={t('tb.x.leftover')} strong divided>
-              {money(quote.ok ? quote.leftoverPoisha : null)}
-            </SummaryRow>
-            {quote.ok && quote.discountLeftPoisha !== '0' ? (
-              <SummaryRow label={t('tb.at.discountLeft').replace('{no}', chosenNo)}>
-                {money(quote.discountLeftPoisha)}
+          {atDoor ? (
+            <dl className="space-y-2 text-sm" data-testid="attach-summary">
+              <SummaryRow label={t('tb.door.oldPaid').replace('{no}', order.orderNo)}>
+                {money(door?.ok === true ? door.oldPaidPoisha : null)}
               </SummaryRow>
-            ) : null}
-          </dl>
+              <SummaryRow label={t('tb.door.newPaid').replace('{no}', chosenNo)}>
+                {money(door?.ok === true ? door.refusedValuePoisha : null)}
+              </SummaryRow>
+              <SummaryRow label={t('tb.x.credit')} divided>
+                {money(door?.ok === true ? door.creditPoisha : null)}
+              </SummaryRow>
+              <SummaryRow label={t('tb.at.given')}>
+                {money(door?.ok === true ? (-BigInt(door.creditUsedPoisha)).toString() : null)}
+              </SummaryRow>
+              <SummaryRow label={t('tb.door.uncollected')}>
+                {money(door?.ok === true ? (-BigInt(door.uncollectedPoisha)).toString() : null)}
+              </SummaryRow>
+              <SummaryRow label={t('tb.x.leftover')} strong divided>
+                {money(door?.ok === true ? door.leftoverPoisha : null)}
+              </SummaryRow>
+              {door?.ok === true && door.shortPoisha !== '0' ? (
+                <SummaryRow label={t('tb.door.short')}>{money(door.shortPoisha)}</SummaryRow>
+              ) : null}
+            </dl>
+          ) : (
+            <dl className="space-y-2 text-sm" data-testid="attach-summary">
+              {quote.ok && quote.shortPoisha !== '0' ? (
+                <>
+                  <SummaryRow label={t('tb.value')}>{money(quote.valuePoisha)}</SummaryRow>
+                  <SummaryRow label={t('tb.new.short')}>
+                    {money((-BigInt(quote.shortPoisha)).toString())}
+                  </SummaryRow>
+                </>
+              ) : null}
+              <SummaryRow label={t('tb.x.credit')}>
+                {money(quote.ok ? quote.creditPoisha : null)}
+              </SummaryRow>
+              <SummaryRow label={t('tb.at.given')}>
+                {money(quote.ok ? (-BigInt(quote.creditUsedPoisha)).toString() : null)}
+              </SummaryRow>
+              <SummaryRow label={t('tb.x.leftover')} strong divided>
+                {money(quote.ok ? quote.leftoverPoisha : null)}
+              </SummaryRow>
+              {quote.ok && quote.discountLeftPoisha !== '0' ? (
+                <SummaryRow label={t('tb.at.discountLeft').replace('{no}', chosenNo)}>
+                  {money(quote.discountLeftPoisha)}
+                </SummaryRow>
+              ) : null}
+            </dl>
+          )}
           {quoteProblem === null ? null : (
             <p role="status" className="text-sm text-muted-foreground">
               {quoteProblem}
             </p>
           )}
-          {quote.ok && quote.leftoverPoisha !== '0' ? (
+          {atDoor ? (
+            doorMoves ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {leftoverBarred ? t('tb.door.barred') : t('tb.door.check')}
+              </p>
+            ) : null
+          ) : quote.ok && quote.leftoverPoisha !== '0' ? (
             <p role="status" className="text-sm text-muted-foreground">
               {leftoverBarred ? t('tb.at.leftoverBarred') : t('tb.at.leftoverCheck')}
             </p>
           ) : null}
-          {chosen === null ? null : (
+          {chosen === null || atDoor ? null : (
             <p className="text-xs text-muted-foreground">
               {(chosen.status === 'delivered' ? t('tb.at.now') : t('tb.at.later')).replace(
                 '{no}',

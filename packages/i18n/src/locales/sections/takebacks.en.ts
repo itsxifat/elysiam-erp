@@ -150,6 +150,30 @@ const en = {
   'tb.at.overDiscount': 'That is more than the order discount on {no}.',
   'tb.at.overCredit': 'That is more than the buyer paid for the pieces coming back.',
   'tb.at.amountInvalid': 'Write the amount in taka, like 1497 or 60.50.',
+  // D-1072: an exchange settled at the door, the buyer keeping a mix of old and new pieces.
+  'tb.door.title': 'Pieces of {no} that came back at the door',
+  'tb.door.detail':
+    'If the buyer refused some of the new pieces, count the ones in the rider’s bag. Leave them at nothing when the buyer kept every new piece.',
+  'tb.door.collected': 'What {no}’s rider collected (Tk)',
+  'tb.door.collectedHint':
+    'What the courier owes for the parcel now. Lower it when its COD was cut at the courier by phone.',
+  'tb.door.settled':
+    'The courier’s statement for this parcel is already in, so what its rider collected is on it.',
+  'tb.door.oldPaid': 'Paid for the pieces of {no}',
+  'tb.door.newPaid': 'Booked for the pieces of {no}',
+  'tb.door.uncollected': 'Not collected by the rider',
+  'tb.door.short': 'Not covered: the brand’s loss',
+  'tb.door.overCollected':
+    'The rider cannot have collected more than the courier owes for the parcel.',
+  'tb.door.sameItem':
+    'The same item came back from both orders, and the return station cannot tell those pieces apart. Settle this one with accounts.',
+  'tb.door.allNew':
+    'Every new piece came back, so the buyer kept none of the exchange: that is the parcel’s return.',
+  'tb.door.barred':
+    'This changes what the buyer or the courier owes, so an admin or a branch manager settles it.',
+  'tb.door.check':
+    'Check the rider’s bag and what was collected before you settle: the station receives the bag as one return.',
+  'tb.door.fromParcel': 'From {no}',
   'tb.at.leftoverCheck':
     'The buyer is owed this once the pieces are received, as credit or a refund. If it was paid back when the exchange was sent, choose a refund, and accounts records it from the wallet it left.',
   'tb.at.leftoverBarred':

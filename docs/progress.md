@@ -5312,3 +5312,54 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
     on Elysiam that is two for the 00593 return, caused by the wrong order (owner: claude).
   - A cancelled inspection's video has no expiry and reads pending; a browser part can still be
     uploaded to it (owner: claude).
+
+## 2026-12-16 · An exchange settled at the door (D-1072)
+
+- **Asked:** the owner: ELY-2612-00018 was exchanged by ELY-2612-00377; the buyer kept one shirt of
+  each and gave one of each back to the rider. "Make a solution … so we can deal with this and
+  further same situations." Chosen: one door screen. The owner's facts: the rider collected
+  Tk 100 and brought back 0160-XL and 0224-XL.
+- **Found:** 00377 went out on 4 Dec, before the ERP had exchanges, as an ordinary order at full
+  price (COD Tk 1,098 in the ERP, reported delivered with that figure, no statement yet); the
+  return note says its COD was cut to Tk 100 at Steadfast. A customer return was opened on 00377
+  for both its shirts on 16 Dec and the hub scanned 0295 (refused) and 0221 (accepted) into it.
+- **Built:** on top of D-1070's Attach exchange order, which now also takes the exchange order's
+  pieces refused at the door and what its rider collected.
+  - **Domain:** `planExchangeDoor` (the credit is what the buyer paid for every piece back; the
+    exchange order's typed discount and what the rider did not collect were that credit; the rest
+    is the leftover, what it cannot cover a short collection) and the posting rule
+    `orderExchangeDoorDraft`; the swap rule gained a `refused` event.
+  - **Server:** `settleAtDoor` in the attach's transaction (the parcel, then both orders locked;
+    journals `swapped`, `attached`, `refused`, `door`), the courier's expected collection lowered
+    through a new port the courier module registers, the station's receipt and view taking the
+    exchange order's pieces, the candidates list carrying what the courier owes.
+  - **Migration 0190:** a take-back line may be of its exchange order.
+  - **Console:** the attach page's door section (the parcel's pieces, what its rider collected)
+    and summary; the returns card marks a piece from the parcel and names every piece.
+- **Tests:**
+  - Domain: `exchange-door.test.ts` and `order-exchange-door.test.ts` (worked example of this
+    case and properties: the books land on the kept pieces for any mix), 26 passed with the other
+    exchange posting tests.
+  - Real Postgres `exchange-door.e2e.test.ts`: 4 passed (this case: nothing owed, the courier
+    owes Tk 100, a Tk 100 statement matched with no exception, the bag received by the parcel's
+    label as one return, stock and Goods in transit back, trial balance 0; the whole COD
+    collected: Tk 998 credited at the receipt; the refusals).
+  - Neighbouring suites (exchange, attach, take-backs, return station, outcome reviews, courier
+    DB, domain orders and posting): 474 passed.
+  - Console `attach-exchange-logic.test.ts`: 9 passed.
+  - `pnpm verify`: VERIFY_RESULT.
+- **Auditors:** ledger-auditor: 1 critical, 4 warnings, 4 notes (D-1072).
+  - C1: a parcel matched on an unposted statement was not held; now held, tested.
+  - W1: the door's short counted on the original; now the exchange order's, tested.
+  - W2: orders of different branches are refused.
+  - W3: the missing real-Postgres cases added (a short with a discount, one item on both sides,
+    a pending statement): `exchange-door.e2e.test.ts` now 4 passed.
+  - W4 (one supervisor lowers what the courier owes) left as M58's and D-1070's precedent.
+- **Decisions:** D-1072.
+- **New dependencies:** none.
+- **Follow-ups:**
+  - An exchange made with the ERP's Exchange whose buyer keeps a mix at the door (its swap runs at
+    the parcel's delivery, so a kept old piece is a courier claim at the receipt) (owner: claude).
+  - ELY-2612-00377's open customer return must be cancelled before the door can be settled; the
+    hub's scans (0295, 0221) differ from the owner's account (0160, 0224): the station will refuse
+    pieces that do not match what is recorded (owner: human).

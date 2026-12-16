@@ -42,9 +42,15 @@ export interface TakebackRow extends Record<string, unknown> {
 
 export interface TakebackLineRow extends Record<string, unknown> {
   readonly takeback_id: string;
+  /**
+   * The order the line is of: the take-back's own, or for an exchange settled at the door
+   * (D-1072) its exchange order, whose refused pieces came back in the same bag.
+   */
+  readonly order_id: string;
   readonly order_line_id: string;
   readonly sku_id: string;
   readonly sku_code: string;
+  readonly product_name: string;
   readonly qty: number;
   readonly received_qty: number | null;
 }
@@ -233,7 +239,8 @@ export async function takebackLines(
 ): Promise<TakebackLineRow[]> {
   if (takebackIds.length === 0) return [];
   return tx.execute<TakebackLineRow>(sql`
-    select l.takeback_id, l.order_line_id, l.sku_id, ol.sku_code, l.qty, l.received_qty
+    select l.takeback_id, ol.order_id, l.order_line_id, l.sku_id, ol.sku_code, ol.product_name,
+           l.qty, l.received_qty
     from sales.order_takeback_lines l
     join sales.order_lines ol on ol.org_id = l.org_id and ol.id = l.order_line_id
     where l.org_id = ${orgId} and l.takeback_id = any (${sql.param([...takebackIds])}::uuid[])

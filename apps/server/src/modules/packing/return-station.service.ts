@@ -1343,7 +1343,11 @@ export class ReturnStationService implements TakebackStation, OnModuleInit {
     takeback: StationTakeback | null,
   ): Promise<string> {
     const { expected } = await this.needsOf(tx, orgId, facts, takeback);
-    const codeOf = new Map(facts.lines.map((line) => [line.skuId, line.skuCode]));
+    const codeOf = new Map([
+      ...facts.lines.map((line) => [line.skuId, line.skuCode] as const),
+      // D-1072: the exchange parcel's own pieces, by the take-back's lines.
+      ...(takeback?.lines.map((line) => [line.skuId, line.skuCode] as const) ?? []),
+    ]);
     const missing = [...expected]
       .filter(([skuId, qty]) => qty > (back.get(skuId) ?? 0))
       .map(
@@ -1405,6 +1409,16 @@ export class ReturnStationService implements TakebackStation, OnModuleInit {
     );
     const items = new Map<string, (typeof list.items)[number]>();
     for (const item of list.items) if (!items.has(item.skuId)) items.set(item.skuId, item);
+    // D-1072: an exchange settled at the door brings back pieces of its exchange parcel too.
+    const parcelId = takeback?.exchangeOrderId ?? null;
+    if (parcelId !== null && takeback?.lines.some((line) => line.orderId === parcelId) === true) {
+      const [parcelFacts] = await this.orders.packingFacts(tx, orgId, [parcelId]);
+      if (parcelFacts !== undefined) {
+        const parcelList = await this.scanner.packingList(tx, orgId, parcelFacts);
+        for (const item of parcelList.items)
+          if (!items.has(item.skuId)) items.set(item.skuId, item);
+      }
+    }
     const maxOf = new Map(needs.map((need) => [need.skuId, need.required]));
     const skuIds = [...new Set([...items.keys()])].filter(
       (skuId) => (maxOf.get(skuId) ?? 0) > 0 || (back.get(skuId) ?? 0) > 0,

@@ -7,6 +7,7 @@ import type {
 import { withOrg, type Tx } from '@elysium/db';
 import {
   add,
+  assertDoorKeepsAPiece,
   assertExchangeAttachable,
   assertTakebackOpenable,
   businessDate,
@@ -18,11 +19,13 @@ import {
   mayLeaveAttachLeftover,
   orderCustomerReturnDraft,
   orderExchangeAttachedDraft,
+  orderExchangeDoorDraft,
   orderExchangeReceivedDraft,
   orderExchangeSwapDraft,
   planCustomerReturn,
   planExchange,
   planExchangeAttach,
+  planExchangeDoor,
   poisha,
   receiveTakeback,
   sub,
@@ -60,6 +63,7 @@ import {
   type ExchangeSwapHandler,
 } from './ports/exchange-swap.port.js';
 import { TakebackStationRegistry } from './ports/takeback-station.port.js';
+import { ParcelCollectionRegistry } from './ports/parcel-collection.port.js';
 import { orderLevelDiscount } from './revenue.js';
 import * as takebacks from './takebacks.repository.js';
 import { TransitionsService } from './transitions.service.js';
@@ -86,6 +90,8 @@ export interface StationTakeback {
   /** An exchange swapped: its parcel was delivered, so its rider has the pieces. */
   readonly swapped: boolean;
   readonly lines: readonly {
+    /** The take-back's order, or its exchange order for a piece refused at the door (D-1072). */
+    readonly orderId: string;
     readonly skuId: string;
     readonly skuCode: string;
     readonly qty: number;
@@ -143,6 +149,7 @@ export class TakebacksService implements ExchangeSwapHandler {
     private readonly advances: AdvancesService,
     private readonly swaps: ExchangeSwapRegistry,
     @Inject(PROMO_PORT) private readonly promo: PromoPort,
+    private readonly collections: ParcelCollectionRegistry,
   ) {}
 
   /** What an order's offers give off its goods: none of it can be an old exchange's credit. */
@@ -604,6 +611,12 @@ export class TakebacksService implements ExchangeSwapHandler {
             refusal = error.message;
           }
           const lines = await repo.orderLines(tx, orgId, row.id);
+          // D-1072: what the courier owes for its parcel, the door's default for what was collected.
+          const parcel = await this.collections.collectionOf(tx, {
+            orgId,
+            orderId: row.id,
+            lock: false,
+          });
           items.push({
             id: row.id,
             orderNo: row.order_no,
@@ -626,12 +639,18 @@ export class TakebacksService implements ExchangeSwapHandler {
             /** Who handles it (D-710): attaching it is their act too, so the page asks first. */
             assignedTo: row.assigned_to,
             lines: lines.map((line) => ({
+              orderLineId: line.id,
               skuId: line.sku_id,
               skuCode: line.sku_code,
               productName: line.product_name,
               qty: line.qty,
+              deliveredQty: line.delivered_qty,
+              returnedQty: line.returned_qty,
               unitPricePoisha: line.unit_price_poisha,
+              discountPoisha: line.discount_poisha,
             })),
+            courierOwedPoisha: parcel === null ? null : parcel.owedPoisha.toString(),
+            courierSettled: parcel?.settled ?? false,
             refusal,
           });
         }
@@ -697,6 +716,12 @@ export class TakebacksService implements ExchangeSwapHandler {
           throw new OrdersError('ORDER_NOT_FOUND', 'No such exchange order.');
         }
         await attachable(peeked, peekedExchange);
+        // D-1072: settled at the door. B's parcel is locked before the orders, as the courier's
+        // webhook, statement import and reviews lock a parcel before its order.
+        const askedDoor = isDoorSettlement(input);
+        const parcel = askedDoor
+          ? await this.collections.collectionOf(tx, { orgId, orderId: input.exchangeOrderId })
+          : null;
         const candidate = await repo.lockOrderInScope(tx, orgId, input.exchangeOrderId, scope);
         if (candidate === undefined) {
           throw new OrdersError('ORDER_NOT_FOUND', 'No such exchange order.');
@@ -707,6 +732,17 @@ export class TakebacksService implements ExchangeSwapHandler {
         await this.gate.check(tx, context, request, candidate, 'exchange');
         await attachable(order, candidate);
         const plan = await this.planExchangeIn(tx, context, order, input);
+        // Nothing but what the courier owes collected and no piece of B back: D-1070's attach.
+        const atDoor =
+          askedDoor &&
+          ((input.exchangeReturnLines?.length ?? 0) > 0 ||
+            (input.collectedPoisha !== undefined &&
+              BigInt(input.collectedPoisha) !== (parcel?.owedPoisha ?? 0n)));
+        if (atDoor) {
+          await this.settleAtDoor(tx, context, request, order, candidate, plan, input, parcel);
+          const fresh = await repo.orderById(tx, orgId, order.id);
+          return this.orderView(tx, orgId, fresh ?? order);
+        }
         const candidateLines = await repo.orderLines(tx, orgId, candidate.id);
         const attach = planExchangeAttach({
           creditPoisha: plan.paidValuePoisha,
@@ -832,6 +868,328 @@ export class TakebacksService implements ExchangeSwapHandler {
   }
 
   /**
+   * An exchange settled at the door (D-1072), in the attach's transaction: B's parcel, then B, then
+   * A locked, both checked attachable and A's pieces planned (`planExchangeIn`). B was delivered and
+   * its buyer kept a mix: some of A's pieces and some of B's came back in its rider's bag, and the
+   * rider collected `collectedPoisha` (B's COD cut at the courier by phone).
+   *
+   * One take-back carries both orders' pieces, so the station opens the bag as one return. Then, by
+   * `planExchangeDoor`: B's typed discount becomes its advance (`attached`, as D-1070), A's pieces
+   * swap (`swapped`), B's refused pieces reverse on B (`refused`), and what the rider did not collect
+   * is the credit spent, or a short collection (`door`), with what the courier owes for the parcel
+   * lowered to what its rider collected. The leftover is the buyer's at the station receipt.
+   */
+  private async settleAtDoor(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    order: repo.OrderRow,
+    candidate: repo.OrderRow,
+    plan: TakebackPlan,
+    input: ExchangeAttachInput,
+    parcel: Awaited<ReturnType<ParcelCollectionRegistry['collectionOf']>>,
+  ): Promise<void> {
+    const orgId = context.orgId;
+    const no = candidate.order_no;
+    if (candidate.status !== 'delivered') {
+      throw new OrdersError(
+        'TAKEBACK_NOT_ALLOWED',
+        `${no} is ${candidate.status.replaceAll('_', ' ')}, so nothing has happened at its door yet. Attach it without the door's pieces or collection: its delivery swaps it.`,
+      );
+    }
+    // Ledger audit W2: each order's pieces would sit in the other's branch at the receipt.
+    if (candidate.branch_id !== order.branch_id) {
+      throw new OrdersError(
+        'TAKEBACK_NOT_ALLOWED',
+        `${no} and ${order.order_no} are of different branches, so the door cannot be settled here. Ask accounts.`,
+      );
+    }
+    const owed = parcel?.owedPoisha ?? 0n;
+    if (input.collectedPoisha !== undefined) {
+      if (parcel === null) {
+        throw new OrdersError(
+          'TAKEBACK_NOT_ALLOWED',
+          `${no} has no courier parcel, so what its rider collected is not changed here.`,
+        );
+      }
+      if (parcel.settled && BigInt(input.collectedPoisha) !== owed) {
+        throw new OrdersError(
+          'TAKEBACK_NOT_ALLOWED',
+          `${no}'s courier statement is already imported, so what its rider collected is on it. Ask accounts to correct it.`,
+        );
+      }
+    }
+    // A difference a statement or a review booked on B is its own; the door adds none on top.
+    if ((await this.collectionDifference(tx, orgId, candidate)) !== 0n) {
+      throw new OrdersError(
+        'TAKEBACK_NOT_ALLOWED',
+        `${no} already has a short or over collection booked, so its door cannot be settled on top of it. Ask accounts to look at it.`,
+      );
+    }
+    const bLines = await repo.orderLines(tx, orgId, candidate.id);
+    const lineById = new Map(bLines.map((line) => [line.id, line]));
+    const refusedAsked = input.exchangeReturnLines ?? [];
+    const oldSkus = new Set(plan.lines.map((line) => line.skuId));
+    for (const entry of refusedAsked) {
+      const line = lineById.get(entry.orderLineId);
+      if (line === undefined) {
+        throw new OrdersError('TAKEBACK_LINES_INVALID', `One of those pieces is not on ${no}.`);
+      }
+      if (oldSkus.has(line.sku_id)) {
+        throw new OrdersError(
+          'TAKEBACK_LINES_INVALID',
+          `${line.sku_code} came back from both orders, and the return station cannot tell those pieces apart. Settle this exchange with accounts.`,
+        );
+      }
+    }
+    assertDoorKeepsAPiece({
+      orderNo: no,
+      heldPieces: bLines.reduce((sum, line) => sum + line.delivered_qty, 0),
+      refusedPieces: refusedAsked.reduce((sum, entry) => sum + entry.qty, 0),
+    });
+    const bDiscount = poisha(orderLevelDiscount(candidate, bLines));
+    const typed = exchangeAttachableDiscount({
+      orderDiscountPoisha: bDiscount,
+      offerDiscountPoisha: await this.offerGoods(tx, orgId, candidate.id),
+    });
+    const used =
+      input.creditUsedPoisha === undefined ? typed : poisha(BigInt(input.creditUsedPoisha));
+    if (used > typed) {
+      throw new OrdersError(
+        'BUYER_CREDIT_INVALID',
+        'The credit used cannot be more than the discount typed on the exchange order.',
+      );
+    }
+    // B's refused pieces, worth what its delivery booked once U1 is its advance (D-1060's rule).
+    const refusedPlan =
+      refusedAsked.length === 0
+        ? null
+        : planCustomerReturn({
+            lines: lineStates(bLines),
+            requested: refusedAsked.map((entry) => ({
+              orderLineId: entry.orderLineId,
+              qty: entry.qty,
+            })),
+            orderDiscountPoisha: sub(bDiscount, used),
+            chargePoisha: ZERO,
+          });
+    const collected = input.collectedPoisha === undefined ? owed : BigInt(input.collectedPoisha);
+    const door = planExchangeDoor({
+      oldPaidPoisha: plan.paidValuePoisha,
+      refusedValuePoisha: refusedPlan?.paidValuePoisha ?? ZERO,
+      typedDiscountPoisha: typed,
+      creditUsedPoisha: used,
+      courierOwedPoisha: poisha(owed),
+      collectedPoisha: poisha(collected),
+    });
+    // D-1070's W1, and a collection lowered: money the brand pays, credits, loses or no longer
+    // expects from its courier. A supervisor's call.
+    if (
+      (door.leftoverPoisha > 0n || door.shortPoisha > 0n || door.uncollectedPoisha > 0n) &&
+      !mayLeaveAttachLeftover(context.roles, context.isSuperAdmin)
+    ) {
+      throw new OrdersError(
+        'FORBIDDEN',
+        `Settling ${no} at the door changes what the buyer or the courier owes. An admin or a branch manager settles it.`,
+      );
+    }
+    if (
+      !(await repo.attachAsExchangeOrder(tx, {
+        orgId,
+        orderId: candidate.id,
+        exchangeOfOrderId: order.id,
+        creditPoisha: door.creditUsedPoisha,
+      }))
+    ) {
+      throw new OrdersError('TAKEBACK_CLOSED', `${no} changed; open it again.`);
+    }
+    const takebackId = await this.recordExchangeOpened(
+      tx,
+      context,
+      request,
+      order,
+      { id: candidate.id, orderNo: no },
+      {
+        ...plan,
+        lines: [...plan.lines, ...(refusedPlan?.lines ?? [])],
+        valuePoisha: add(plan.valuePoisha, refusedPlan?.valuePoisha ?? ZERO),
+        paidValuePoisha: door.creditPoisha,
+        owedPoisha: door.creditPoisha,
+      },
+      input,
+    );
+    const at = new Date();
+    const exchangeOrder = await repo.orderById(tx, orgId, candidate.id);
+    if (exchangeOrder === undefined) throw new Error('the order attached here is gone');
+    const swap = await this.beforeDelivery(tx, context, request, exchangeOrder, at, {
+      originalCreditPoisha: plan.paidValuePoisha,
+    });
+    if (swap === null) {
+      throw new OrdersError('TAKEBACK_CLOSED', 'This exchange changed while it was settled.');
+    }
+    const accounts = await this.accounts(tx, orgId, [
+      'customer_advance',
+      'sales_revenue',
+      'sales_discounts',
+      'goods_in_transit',
+      'cogs',
+      'courier_receivable',
+    ]);
+    const memo = `Order ${no}: the exchange of ${order.order_no} settled at the door`;
+    const post = async (draft: Parameters<LedgerApi['post']>[2]) => {
+      const posted = await this.ledger.post(tx, { orgId, userId: context.userId }, draft);
+      if (!posted.created) {
+        throw new OrdersError('TAKEBACK_CLOSED', 'This exchange was already settled.');
+      }
+    };
+    if (door.creditUsedPoisha > 0n) {
+      await post(
+        orderExchangeAttachedDraft({
+          takebackId,
+          occurredAt: at,
+          customerAdvance: accounts('customer_advance'),
+          salesRevenue: accounts('sales_revenue'),
+          creditUsedPoisha: door.creditUsedPoisha,
+          branchId: exchangeOrder.branch_id,
+          memo,
+        }),
+      );
+      await this.customers.applyStats(tx, orgId, exchangeOrder.customer_id, {
+        ltvPoisha: door.creditUsedPoisha,
+      });
+    }
+    let refusedValue: Poisha = ZERO;
+    if (refusedPlan !== null) {
+      // B's lines as they stand after the attach: its discount less U1, as `refusedPlan` read it.
+      const freshLines = await repo.orderLines(tx, orgId, exchangeOrder.id);
+      const refused = swapExchange({
+        lines: lineStates(freshLines),
+        takeback: refusedPlan.lines.map((line) => ({
+          orderLineId: line.orderLineId,
+          qty: line.qty,
+        })),
+        orderDiscountPoisha: poisha(orderLevelDiscount(exchangeOrder, freshLines)),
+        creditPoisha: refusedPlan.paidValuePoisha,
+      });
+      refusedValue = refused.valuePoisha;
+      if (refused.valuePoisha > 0n || refused.costPoisha > 0n) {
+        await post(
+          orderExchangeSwapDraft({
+            takebackId,
+            event: 'refused',
+            occurredAt: at,
+            salesRevenue: accounts('sales_revenue'),
+            ...(refused.collectionSharePoisha === 0n
+              ? {}
+              : { salesDiscounts: accounts('sales_discounts') }),
+            customerAdvance: accounts('customer_advance'),
+            goodsInTransit: accounts('goods_in_transit'),
+            cogs: accounts('cogs'),
+            valuePoisha: refused.valuePoisha,
+            creditPoisha: refused.creditPoisha,
+            costPoisha: refused.costPoisha,
+            branchId: exchangeOrder.branch_id,
+            memo: `Order ${no}: pieces refused at the door of the exchange of ${order.order_no}`,
+          }),
+        );
+      }
+      for (const line of refused.lines) {
+        await repo.setLineFulfilment(tx, {
+          orgId,
+          orderId: exchangeOrder.id,
+          skuId: line.skuId,
+          deliveredQty: line.deliveredQty,
+          returnedQty: line.returnedQty,
+        });
+      }
+      await this.customers.applyStats(tx, orgId, exchangeOrder.customer_id, {
+        ltvPoisha: sub(ZERO, refused.valuePoisha),
+      });
+    }
+    if (door.uncollectedPoisha > 0n || door.advanceSpentPoisha !== 0n) {
+      await post(
+        orderExchangeDoorDraft({
+          takebackId,
+          occurredAt: at,
+          courierReceivable: accounts('courier_receivable'),
+          courierId: parcel?.courierId ?? exchangeOrder.courier_id ?? '',
+          customerAdvance: accounts('customer_advance'),
+          ...(door.shortPoisha > 0n ? { salesDiscounts: accounts('sales_discounts') } : {}),
+          uncollectedPoisha: door.uncollectedPoisha,
+          advanceSpentPoisha: door.advanceSpentPoisha,
+          shortPoisha: door.shortPoisha,
+          branchId: exchangeOrder.branch_id,
+          memo: `${memo}: the rider collected ${takaText(poisha(collected))}`,
+        }),
+      );
+    }
+    if (door.uncollectedPoisha > 0n) {
+      if (parcel === null) throw new Error('a collection was lowered on an order with no parcel');
+      await this.collections.lower(tx, {
+        orgId,
+        consignmentId: parcel.consignmentId,
+        amountPoisha: door.uncollectedPoisha,
+        effectiveOn: businessDate(at),
+        reason: `Exchange of ${order.order_no} settled at the door: the rider collected ${takaText(poisha(collected))}.`,
+        createdBy: context.userId,
+      });
+    }
+    // Recorded, not yet the buyer's: credited (or refunded) at the station receipt (D-1068).
+    if (
+      !(await takebacks.setLeftover(tx, {
+        orgId,
+        id: swap.takebackId,
+        leftoverPoisha: door.leftoverPoisha,
+      }))
+    ) {
+      throw new OrdersError('TAKEBACK_CLOSED', 'This exchange changed while it was settled.');
+    }
+    await this.audit.record(tx, {
+      orgId,
+      actorUserId: context.userId,
+      operation: 'update',
+      action: 'order.exchange_settled_at_door',
+      entityType: 'order',
+      entityId: candidate.id,
+      before: {
+        exchangeOfOrderId: null,
+        status: candidate.status,
+        discountPoisha: candidate.discount_poisha,
+        advancePaidPoisha: candidate.advance_paid_poisha,
+        courierOwedPoisha: owed.toString(),
+      },
+      after: {
+        exchangeOfOrderId: order.id,
+        originalOrderNo: order.order_no,
+        takebackId,
+        originalPieces: plan.lines.reduce((sum, line) => sum + line.qty, 0),
+        refusedPieces: refusedPlan?.lines.reduce((sum, line) => sum + line.qty, 0) ?? 0,
+        collectedPoisha: collected.toString(),
+        creditPoisha: door.creditPoisha.toString(),
+        creditUsedPoisha: door.creditUsedPoisha.toString(),
+        refusedValuePoisha: refusedValue.toString(),
+        uncollectedPoisha: door.uncollectedPoisha.toString(),
+        shortPoisha: door.shortPoisha.toString(),
+        leftoverPoisha: door.leftoverPoisha.toString(),
+      },
+      request,
+    });
+    await emit(
+      tx,
+      'order.exchange_attached',
+      {
+        id: candidate.id,
+        orderNo: no,
+        originalOrderId: order.id,
+        takebackId,
+        at: at.toISOString(),
+        deliveredAt: iso(candidate.delivered_at),
+      },
+      { orgId },
+    );
+  }
+
+  /**
    * The swap (D-1056), in the exchange order's delivery transaction, before its own journal: the
    * original locked after it (the exchange order, then the original, then the take-back), the
    * old pieces' sale reversed into the credit the exchange opened with, their cost moved from COGS
@@ -844,6 +1202,11 @@ export class TakebacksService implements ExchangeSwapHandler {
     request: AuditableRequest,
     exchangeOrder: repo.OrderRow,
     at: Date,
+    /**
+     * D-1072: the credit for the original's pieces alone, when the take-back's credit also holds
+     * the exchange parcel's refused pieces (they reverse on `refused`). Left out, all of it.
+     */
+    options: { readonly originalCreditPoisha?: Poisha } = {},
   ): Promise<ExchangeSwap | null> {
     const orgId = context.orgId;
     const peek = await takebacks.takebackOfExchangeOrder(tx, orgId, exchangeOrder.id);
@@ -862,15 +1225,17 @@ export class TakebacksService implements ExchangeSwapHandler {
     if (order === undefined) throw new OrdersError('ORDER_NOT_FOUND', 'No such order.');
     const takeback = await takebacks.takebackById(tx, orgId, peek.id, { forUpdate: true });
     if (takeback?.status !== 'open' || takeback.swapped_at !== null) return null;
-    const [lines, ownLines] = await Promise.all([
+    const [lines, allLines] = await Promise.all([
       repo.orderLines(tx, orgId, order.id),
       takebacks.takebackLines(tx, orgId, [takeback.id]),
     ]);
+    // The original's old pieces; the exchange parcel's own refused at the door are `refused`'s.
+    const ownLines = allLines.filter((line) => line.order_id === order.id);
     const swapped = swapExchange({
       lines: lineStates(lines),
       takeback: ownLines.map((line) => ({ orderLineId: line.order_line_id, qty: line.qty })),
       orderDiscountPoisha: poisha(orderLevelDiscount(order, lines)),
-      creditPoisha: poisha(BigInt(takeback.credit_poisha ?? '0')),
+      creditPoisha: options.originalCreditPoisha ?? poisha(BigInt(takeback.credit_poisha ?? '0')),
     });
     const memo = `Order ${order.order_no} exchanged through ${exchangeOrder.order_no}`;
     let journalId: string | null = null;
@@ -1094,10 +1459,27 @@ export class TakebacksService implements ExchangeSwapHandler {
       repo.orderLines(tx, orgId, order.id),
       takebacks.takebackLines(tx, orgId, [takeback.id]),
     ]);
+    // D-1072: an exchange settled at the door also brings back pieces of its exchange order, at
+    // that order's dispatch cost. A SKU is on one side only (the door refuses one on both).
+    const exchangeOrder =
+      takeback.exchange_order_id === null
+        ? undefined
+        : await repo.orderById(tx, orgId, takeback.exchange_order_id);
+    const exchangeLines =
+      exchangeOrder !== undefined && ownLines.some((line) => line.order_id === exchangeOrder.id)
+        ? await repo.orderLines(tx, orgId, exchangeOrder.id)
+        : [];
     const lineOfSku = new Map(ownLines.map((line) => [line.sku_id, line]));
-    const costOf = new Map(
-      lines.map((line) => [line.sku_id, poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0'))]),
-    );
+    const costsOf = (orderLines: readonly repo.OrderLineRow[], ofOrderId: string) =>
+      orderLines
+        .filter((line) => lineOfSku.get(line.sku_id)?.order_id === ofOrderId)
+        .map(
+          (line) => [line.sku_id, poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0'))] as const,
+        );
+    const costOf = new Map([
+      ...costsOf(lines, order.id),
+      ...(exchangeOrder === undefined ? [] : costsOf(exchangeLines, exchangeOrder.id)),
+    ]);
     const got = new Map<string, { sellable: number; damaged: number }>();
     for (const entry of input.lines) {
       const own = lineOfSku.get(entry.skuId);
@@ -1126,8 +1508,9 @@ export class TakebacksService implements ExchangeSwapHandler {
       }
       got.set(entry.skuId, after);
     }
-    const batch = (condition: 'sellable' | 'damaged') =>
+    const batch = (condition: 'sellable' | 'damaged', ofOrderId: string) =>
       [...got]
+        .filter(([skuId]) => lineOfSku.get(skuId)?.order_id === ofOrderId)
         .map(([skuId, counts]) => ({
           skuId,
           qty: condition === 'sellable' ? counts.sellable : counts.damaged,
@@ -1135,30 +1518,39 @@ export class TakebacksService implements ExchangeSwapHandler {
         }))
         .filter((entry) => entry.qty > 0);
     let receivedCost: Poisha = ZERO;
-    for (const condition of ['sellable', 'damaged'] as const) {
-      const entries = batch(condition);
-      if (entries.length === 0) continue;
-      const locationId =
-        condition === 'sellable'
-          ? await this.transitions.locationFor(tx, context, order)
-          : await this.damagedShelf(tx, context, input.damagedLocationId);
-      const moved = await this.inventory.receiveCustomerReturn(
-        tx,
-        { orgId, userId: context.userId },
-        {
-          orderId: order.id,
-          locationId,
-          occurredAt,
-          lines: entries,
-          memo,
-          dedupeScope: `order_takeback:${takeback.id}:${condition}`,
-        },
-      );
-      const value = poisha(BigInt(moved.valuePoisha));
-      if (value > 0n && moved.movementIds.length === 0) {
-        throw new OrdersError('TAKEBACK_CLOSED', 'These pieces are already back in stock.');
+    // The original's pieces under the original, the exchange parcel's under the parcel (D-1072).
+    const sides = [
+      { of: order, scope: '' },
+      ...(exchangeLines.length === 0 || exchangeOrder === undefined
+        ? []
+        : [{ of: exchangeOrder, scope: ':exchange' }]),
+    ];
+    for (const side of sides) {
+      for (const condition of ['sellable', 'damaged'] as const) {
+        const entries = batch(condition, side.of.id);
+        if (entries.length === 0) continue;
+        const locationId =
+          condition === 'sellable'
+            ? await this.transitions.locationFor(tx, context, side.of)
+            : await this.damagedShelf(tx, context, input.damagedLocationId);
+        const moved = await this.inventory.receiveCustomerReturn(
+          tx,
+          { orgId, userId: context.userId },
+          {
+            orderId: side.of.id,
+            locationId,
+            occurredAt,
+            lines: entries,
+            memo,
+            dedupeScope: `order_takeback:${takeback.id}:${condition}${side.scope}`,
+          },
+        );
+        const value = poisha(BigInt(moved.valuePoisha));
+        if (value > 0n && moved.movementIds.length === 0) {
+          throw new OrdersError('TAKEBACK_CLOSED', 'These pieces are already back in stock.');
+        }
+        receivedCost = add(receivedCost, value);
       }
-      receivedCost = add(receivedCost, value);
     }
     let missingCost: Poisha = ZERO;
     const missingWords: string[] = [];
@@ -1171,10 +1563,6 @@ export class TakebacksService implements ExchangeSwapHandler {
     }
     let journalId: string | null = null;
     if (receivedCost > 0n || missingCost > 0n) {
-      const exchangeOrder =
-        takeback.exchange_order_id === null
-          ? undefined
-          : await repo.orderById(tx, orgId, takeback.exchange_order_id);
       // Other receivables carries no party, so the claim names its courier in the memo.
       const courier =
         exchangeOrder?.courier_id === null || exchangeOrder === undefined
@@ -1748,9 +2136,21 @@ export class TakebacksService implements ExchangeSwapHandler {
     for (const row of await takebacks.takebacksOfOrder(tx, orgId, order.id)) {
       // An exchange's swap took its share back as it happened (D-1056), before its receipt.
       if (row.status !== 'received' && row.swapped_at === null) continue;
-      journals.push(
-        ...(await this.ledger.liveJournalsOf(tx, orgId, { type: 'order_takeback', id: row.id })),
-      );
+      const own = await this.ledger.liveJournalsOf(tx, orgId, {
+        type: 'order_takeback',
+        id: row.id,
+      });
+      // A door's `refused` and `door` are its exchange order's (D-1072, ledger audit W1).
+      journals.push(...own.filter((journal) => !EXCHANGE_ORDER_EVENTS.has(journal.event)));
+    }
+    // The door of the exchange this order went out as: its pieces refused there and its short.
+    const asExchange = await takebacks.takebackOfExchangeOrder(tx, orgId, order.id);
+    if (asExchange !== undefined && asExchange.swapped_at !== null) {
+      const door = await this.ledger.liveJournalsOf(tx, orgId, {
+        type: 'order_takeback',
+        id: asExchange.id,
+      });
+      journals.push(...door.filter((journal) => EXCHANGE_ORDER_EVENTS.has(journal.event)));
     }
     let difference = 0n;
     for (const journal of journals) {
@@ -1817,6 +2217,7 @@ export class TakebacksService implements ExchangeSwapHandler {
       exchangeOrderNo: row.exchange_order_no,
       swapped: row.swapped_at !== null,
       lines: lines.map((line) => ({
+        orderId: line.order_id,
         skuId: line.sku_id,
         skuCode: line.sku_code,
         qty: line.qty,
@@ -1911,8 +2312,11 @@ export class TakebacksService implements ExchangeSwapHandler {
             .filter((line) => line.takeback_id === row.id)
             .map((line) => ({
               orderLineId: line.order_line_id,
+              // D-1072: a piece of the exchange parcel itself, refused at the door.
+              fromExchangeOrder: line.order_id !== row.order_id,
               skuId: line.sku_id,
               skuCode: line.sku_code,
+              productName: line.product_name,
               qty: line.qty,
               receivedQty: line.received_qty,
             })),
@@ -1945,3 +2349,18 @@ function lineStates(lines: readonly repo.OrderLineRow[]): TakebackLineState[] {
     dispatchUnitCostPoisha: poisha(BigInt(line.dispatch_unit_cost_poisha ?? '0')),
   }));
 }
+
+/**
+ * Whether an attach asks for the door (D-1072): pieces of the exchange order back, or what its
+ * rider collected. The attach then reads the parcel first and decides with what the courier owes.
+ */
+function isDoorSettlement(input: ExchangeAttachInput): boolean {
+  return (input.exchangeReturnLines?.length ?? 0) > 0 || input.collectedPoisha !== undefined;
+}
+
+/**
+ * The journals of an exchange's take-back that are its exchange order's own (D-1072): the pieces
+ * of it refused at the door and what its rider did not collect. Its collection difference counts
+ * them; the original's does not.
+ */
+const EXCHANGE_ORDER_EVENTS: ReadonlySet<string> = new Set(['refused', 'door']);

@@ -739,6 +739,113 @@ export function planExchangeAttach(input: {
   };
 }
 
+export interface ExchangeDoorPlan {
+  /** U1: the exchange order's typed discount that was the exchange's credit, now its advance. */
+  readonly creditUsedPoisha: Poisha;
+  /** P: what the buyer paid for every piece back, both orders' (the take-back's credit). */
+  readonly creditPoisha: Poisha;
+  /** U2: what the courier owes for the exchange parcel less what its rider collected. */
+  readonly uncollectedPoisha: Poisha;
+  /**
+   * What the door journal takes out of Customer advance (signed): the credit spent on what the
+   * rider did not collect, or, negative, the part of U1 that no piece back paid for, put back.
+   */
+  readonly advanceSpentPoisha: Poisha;
+  /** What neither the credit nor the rider covered: a short collection, the brand's loss. */
+  readonly shortPoisha: Poisha;
+  /** L: the buyer's once the pieces are received at the return station (D-1068). */
+  readonly leftoverPoisha: Poisha;
+}
+
+/**
+ * An exchange settled at the door (D-1072): an exchange parcel sent the old way (D-1070) whose
+ * buyer kept a mix at the door. Some of the original's pieces came back (worth P_A to the buyer),
+ * some of the exchange parcel's were refused and came back too (N_B, what the parcel's delivery
+ * booked for them once U1 is its advance), and the rider collected less than the courier owes
+ * for the parcel when its COD was cut by phone (U2).
+ *
+ * The buyer's credit is P_A + N_B. U1, the parcel's typed discount, was that credit given before
+ * (all of it unless the agent says less: with pieces coming back both ways no cap on the old
+ * pieces' value holds). The uncollected U2 was the credit too. Customer advance before the
+ * collection holds P_A + N_B − U1; U2 is spent from it, what is left is the buyer's leftover L, and
+ * what it cannot cover is a short collection (Sales discounts), as any rider's shortfall is. So
+ * Customer advance ends at L and the courier's receivable at what the rider collected.
+ */
+/**
+ * A door settlement keeps at least one of the exchange order's pieces with the buyer (D-1072): every
+ * one of them back is the exchange order's return, not an exchange.
+ */
+export function assertDoorKeepsAPiece(input: {
+  readonly orderNo: string;
+  /** The exchange order's pieces delivered to the buyer. */
+  readonly heldPieces: number;
+  /** Those of them refused at the door. */
+  readonly refusedPieces: number;
+}): void {
+  if (input.refusedPieces > 0 && input.refusedPieces >= input.heldPieces) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `Every piece of ${input.orderNo} came back, so the buyer kept none of the exchange: that is ${input.orderNo}'s return, not a door settlement.`,
+    );
+  }
+}
+
+export function planExchangeDoor(input: {
+  /** P_A: what the buyer paid for the original's pieces back (`planExchange`). */
+  readonly oldPaidPoisha: Poisha;
+  /** N_B: what the exchange parcel's delivery booked for its pieces back, once U1 is its advance. */
+  readonly refusedValuePoisha: Poisha;
+  /** T: the parcel's typed order discount (`exchangeAttachableDiscount`). */
+  readonly typedDiscountPoisha: Poisha;
+  /** What the agent says T gave of the credit; left out, all of T. */
+  readonly creditUsedPoisha?: Poisha | undefined;
+  /** What the courier owes for the parcel now (its delivery's figure and adjustments). */
+  readonly courierOwedPoisha: Poisha;
+  /** What the rider collected at the door. */
+  readonly collectedPoisha: Poisha;
+}): ExchangeDoorPlan {
+  if (
+    input.oldPaidPoisha < 0n ||
+    input.refusedValuePoisha < 0n ||
+    input.typedDiscountPoisha < 0n ||
+    input.courierOwedPoisha < 0n ||
+    input.collectedPoisha < 0n
+  ) {
+    throw new TakebackError('BUYER_CREDIT_INVALID', 'An exchange cannot carry negative amounts.');
+  }
+  const used = input.creditUsedPoisha ?? input.typedDiscountPoisha;
+  if (used < 0n) {
+    throw new TakebackError('BUYER_CREDIT_INVALID', 'The credit used cannot be negative.');
+  }
+  if (used > input.typedDiscountPoisha) {
+    throw new TakebackError(
+      'BUYER_CREDIT_INVALID',
+      'The credit used cannot be more than the discount typed on the exchange order.',
+    );
+  }
+  if (input.collectedPoisha > input.courierOwedPoisha) {
+    throw new TakebackError(
+      'BUYER_CREDIT_INVALID',
+      'The rider cannot have collected more than the courier owes for the parcel. A courier that collected more says so on its statement.',
+    );
+  }
+  const credit = add(input.oldPaidPoisha, input.refusedValuePoisha);
+  const uncollected = sub(input.courierOwedPoisha, input.collectedPoisha);
+  // Customer advance after the swaps and U1, before the collection: may be below nothing when the
+  // parcel's discount gave more than the pieces back are worth.
+  const held = sub(credit, used);
+  const after = sub(held, uncollected);
+  const leftover = after > 0n ? after : ZERO;
+  return {
+    creditUsedPoisha: used,
+    creditPoisha: credit,
+    uncollectedPoisha: uncollected,
+    advanceSpentPoisha: sub(held, leftover),
+    shortPoisha: after < 0n ? sub(ZERO, after) : ZERO,
+    leftoverPoisha: leftover,
+  };
+}
+
 // --- buyer credit (D-1055) ---------------------------------------------------------------
 
 /**

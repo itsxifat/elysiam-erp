@@ -40,6 +40,11 @@ import { assertSubtype, lineBranch, type PostingAccount } from './supply-receive
 export interface OrderExchangeSwapInput {
   /** The take-back carrying the exchange. `order_takeback:<id>:swapped`. */
   readonly takebackId: string;
+  /**
+   * `swapped` (the default): the original's old pieces. `refused` (D-1072): the exchange parcel's
+   * own pieces the buyer gave back at the door, the same reversal on the parcel's sale.
+   */
+  readonly event?: 'swapped' | 'refused' | undefined;
   readonly occurredAt: Date;
   readonly salesRevenue: PostingAccount;
   /** Needed when the credit is not the pieces' whole value. */
@@ -130,12 +135,13 @@ export function orderExchangeSwapDraft(input: OrderExchangeSwapInput): JournalDr
     line(input.goodsInTransit, input.branchId, 'debit', input.costPoisha),
     line(input.cogs, input.branchId, 'credit', input.costPoisha),
   ]);
+  const event = input.event ?? 'swapped';
   return {
     businessDate: businessDate(input.occurredAt),
     sourceType: 'order_takeback',
     sourceId: input.takebackId.toLowerCase(),
-    event: 'swapped',
-    idempotencyKey: idempotencyKey('order_takeback', input.takebackId, 'swapped'),
+    event,
+    idempotencyKey: idempotencyKey('order_takeback', input.takebackId, event),
     memo: input.memo,
     reversesJournalId: null,
     lines,
@@ -186,6 +192,109 @@ export function orderExchangeAttachedDraft(input: OrderExchangeAttachedInput): J
     sourceId: input.takebackId.toLowerCase(),
     event: 'attached',
     idempotencyKey: idempotencyKey('order_takeback', input.takebackId, 'attached'),
+    memo: input.memo,
+    reversesJournalId: null,
+    lines,
+  };
+}
+
+export interface OrderExchangeDoorInput {
+  /** The take-back carrying the exchange. `order_takeback:<id>:door`. */
+  readonly takebackId: string;
+  readonly occurredAt: Date;
+  readonly courierReceivable: PostingAccount;
+  /** The courier the exchange parcel went with: `courier_receivable` is a party subtype (§7). */
+  readonly courierId: string;
+  readonly customerAdvance: PostingAccount;
+  /** Needed when there is a short collection. */
+  readonly salesDiscounts?: PostingAccount | undefined;
+  /** U2: what the courier owes for the parcel less what its rider collected. */
+  readonly uncollectedPoisha: Poisha;
+  /** Signed: the credit spent on U2 (Dr), or U1 no piece paid for, put back (Cr). */
+  readonly advanceSpentPoisha: Poisha;
+  /** What neither covered: Dr Sales discounts. */
+  readonly shortPoisha: Poisha;
+  readonly branchId: string | null;
+  readonly memo: string | null;
+}
+
+/**
+ * An exchange settled at the door (D-1072): its parcel's COD was cut at the courier by phone, so
+ * the rider collected U2 less than the parcel's delivery booked as owed by the courier. That was the
+ * exchange's credit, spent from Customer advance, and what the credit cannot cover is a short
+ * collection, as any rider's shortfall is:
+ *
+ *     Dr Customer advance            the credit spent (signed: a credit line when the parcel's
+ *                                    discount gave more than the pieces back are worth)
+ *     Dr Sales discounts             the short collection, if any
+ *       Cr Courier receivable  U2    the courier owes what the rider collected (party: courier)
+ *
+ * The courier module lowers what it expects for the parcel by U2 in the same transaction, so its
+ * statement matches.
+ */
+export function orderExchangeDoorDraft(input: OrderExchangeDoorInput): JournalDraft {
+  assertSubtype(input.courierReceivable, 'courier_receivable', 'The courier balance');
+  assertSubtype(input.customerAdvance, 'customer_advance', 'The buyer’s credit');
+  if (input.uncollectedPoisha < 0n || input.shortPoisha < 0n) {
+    throw new LedgerError(
+      'POSTING_INPUT_INVALID',
+      'A door settlement cannot carry negative amounts.',
+    );
+  }
+  if (add(input.advanceSpentPoisha, input.shortPoisha) !== input.uncollectedPoisha) {
+    throw new LedgerError(
+      'POSTING_INPUT_INVALID',
+      'The credit spent and the short collection must add up to what the rider did not collect.',
+    );
+  }
+  if (input.uncollectedPoisha === 0n && input.advanceSpentPoisha === 0n) {
+    throw new LedgerError(
+      'POSTING_INPUT_INVALID',
+      'The rider collected what the courier owes, so the door posts nothing.',
+    );
+  }
+  if (input.shortPoisha > 0n) {
+    if (input.salesDiscounts === undefined) {
+      throw new LedgerError(
+        'POSTING_INPUT_INVALID',
+        'There is a short collection, so the door needs the Sales discounts account.',
+      );
+    }
+    assertSubtype(input.salesDiscounts, 'sales_discounts', 'The short collection');
+  }
+  const receivable: JournalLineDraft | null =
+    input.uncollectedPoisha === 0n
+      ? null
+      : {
+          accountId: input.courierReceivable.accountId,
+          debitPoisha: ZERO,
+          creditPoisha: input.uncollectedPoisha,
+          branchId: lineBranch(input.courierReceivable, input.branchId),
+          partyType: 'courier',
+          partyId: input.courierId,
+          memo: 'Not collected at the door: the exchange’s credit.',
+        };
+  const lines = present([
+    input.advanceSpentPoisha > 0n
+      ? line(input.customerAdvance, input.branchId, 'debit', input.advanceSpentPoisha)
+      : line(input.customerAdvance, input.branchId, 'credit', sub(ZERO, input.advanceSpentPoisha)),
+    input.salesDiscounts === undefined
+      ? null
+      : line(
+          input.salesDiscounts,
+          input.branchId,
+          'debit',
+          input.shortPoisha,
+          'Short collection at the exchange’s door.',
+        ),
+    receivable,
+  ]);
+  return {
+    businessDate: businessDate(input.occurredAt),
+    sourceType: 'order_takeback',
+    sourceId: input.takebackId.toLowerCase(),
+    event: 'door',
+    idempotencyKey: idempotencyKey('order_takeback', input.takebackId, 'door'),
     memo: input.memo,
     reversesJournalId: null,
     lines,

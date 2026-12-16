@@ -208,6 +208,12 @@ function TakebackItem({
           <li key={line.orderLineId} className="truncate">
             <span className="tabular-nums">{`${String(line.qty)} × `}</span>
             {line.productName} <span className="text-xs">({line.skuCode})</span>
+            {line.fromExchangeOrder === true && row.exchangeOrderNo !== null ? (
+              <span className="text-xs">
+                {' · '}
+                {t('tb.door.fromParcel').replace('{no}', row.exchangeOrderNo)}
+              </span>
+            ) : null}
           </li>
         ))}
       </ul>

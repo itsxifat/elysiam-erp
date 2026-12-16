@@ -67,6 +67,8 @@ export interface TakebackRow {
   readonly closedAt: string | null;
   readonly lines: readonly {
     readonly orderLineId: string;
+    /** D-1072: a piece of the exchange order itself, refused at its door. */
+    readonly fromExchangeOrder?: boolean;
     readonly skuId: string;
     readonly skuCode: string;
     readonly productName: string;
@@ -157,12 +159,20 @@ export interface ExchangeCandidate {
   readonly notes: string | null;
   readonly assignedTo: string | null;
   readonly lines: readonly {
+    readonly orderLineId: string;
     readonly skuId: string;
     readonly skuCode: string;
     readonly productName: string;
     readonly qty: number;
+    readonly deliveredQty: number;
+    readonly returnedQty: number;
     readonly unitPricePoisha: string;
+    readonly discountPoisha: string;
   }[];
+  /** D-1072: what the courier owes for its parcel now; null with no courier parcel. */
+  readonly courierOwedPoisha: string | null;
+  /** A courier statement has settled the parcel: what its rider collected is on it. */
+  readonly courierSettled: boolean;
   readonly refusal: string | null;
 }
 
@@ -180,6 +190,10 @@ export interface ExchangeAttachInput {
   /** How much of its discount was the credit; left out, as much as it can be. */
   readonly creditUsedPoisha?: string;
   readonly refundChoice: RefundChoice;
+  /** D-1072, settled at the door: its own pieces the buyer refused there. */
+  readonly exchangeReturnLines?: readonly { readonly orderLineId: string; readonly qty: number }[];
+  /** D-1072: what its rider collected, when the COD was cut at the courier by phone. */
+  readonly collectedPoisha?: string;
 }
 
 export function attachExchange(
