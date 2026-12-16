@@ -136,6 +136,9 @@ export {
   type RecordingSpan,
 } from './recording.js';
 
+// D-1071: a customer return is opened at the hub once every piece is back and the bag is closed.
+export { returnInspectionFinished } from './return-inspection.js';
+
 export {
   PRINTER_STATUS_FRESH_MS,
   PRINT_JOB_STATES,

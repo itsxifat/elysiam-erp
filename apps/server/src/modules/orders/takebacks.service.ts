@@ -305,17 +305,21 @@ export class TakebacksService implements ExchangeSwapHandler {
           ),
         );
       }
-      // The pieces are at the hub (W6): they are received there, never left unbooked.
-      if (
-        await this.station.hasStarted(tx, {
-          orgId: context.orgId,
-          orderId: order.id,
-          takebackId,
-        })
-      ) {
+      // D-1071: every piece back and the bag closed at the hub, the station receives them; an
+      // inspection short of that is cancelled with the return.
+      const inspection = await this.station.inspectionOf(tx, {
+        orgId: context.orgId,
+        orderId: order.id,
+        takebackId,
+        lines: (await takebacks.takebackLines(tx, context.orgId, [takebackId])).map((line) => ({
+          skuId: line.sku_id,
+          qty: line.qty,
+        })),
+      });
+      if (inspection.state === 'finished') {
         throw new OrdersError(
           'TAKEBACK_NOT_ALLOWED',
-          'The return station has already opened these pieces. Receive them there.',
+          'The return station has scanned every piece back and closed the bag. Receive them there.',
         );
       }
       if (
@@ -329,6 +333,13 @@ export class TakebacksService implements ExchangeSwapHandler {
       ) {
         throw new OrdersError('TAKEBACK_CLOSED', 'This return changed while you looked at it.');
       }
+      if (inspection.state === 'unfinished') {
+        await this.station.cancelInspection(tx, context, request, {
+          orderId: order.id,
+          takebackId,
+          piecesScanned: inspection.piecesScanned,
+        });
+      }
       await this.audit.record(tx, {
         orgId: context.orgId,
         actorUserId: context.userId,
@@ -337,7 +348,15 @@ export class TakebacksService implements ExchangeSwapHandler {
         entityType: 'order',
         entityId: order.id,
         before: { takebackId, status: 'open' },
-        after: { takebackId, status: 'cancelled', reason },
+        after: {
+          takebackId,
+          status: 'cancelled',
+          reason,
+          // The pieces the hub had scanned in stay on its table, out of stock (D-1071).
+          ...(inspection.state === 'unfinished'
+            ? { inspection: 'cancelled', piecesScanned: inspection.piecesScanned }
+            : {}),
+        },
         request,
       });
     });

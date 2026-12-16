@@ -347,7 +347,11 @@ export const packingSessions = packing.table(
       .references(() => organizations.id, { onDelete: 'restrict' }),
     orderId: uuid('order_id').notNull(),
     orderNo: text('order_no').notNull(),
-    /** `open` → `completed`, once (a trigger holds it). */
+    /**
+     * `open` → `completed`, once (a trigger holds it). D-1071: a customer return's inspection
+     * goes `open` → `cancelled` instead when its agent cancels the return before every piece is
+     * back and the bag closed; it then takes no scan and never changes again.
+     */
     status: text('status').notNull().default('open'),
     /** The brand's video setting when the session opened: whether a video is expected. */
     videoRequired: boolean('video_required').notNull(),
@@ -420,7 +424,11 @@ export const packingSessions = packing.table(
       columns: [table.orgId, table.orderId],
       foreignColumns: [orders.orgId, orders.id],
     }).onDelete('restrict'),
-    check('packing_sessions_status', sql`${table.status} in ('open', 'completed')`),
+    check('packing_sessions_status', sql`${table.status} in ('open', 'completed', 'cancelled')`),
+    check(
+      'packing_sessions_cancelled_takeback',
+      sql`${table.status} <> 'cancelled' or ${table.takebackId} is not null`,
+    ),
     check(
       'packing_sessions_completion',
       sql`(${table.status} = 'completed') = (${table.completedAt} is not null and ${table.completedBy} is not null)`,

@@ -7,11 +7,14 @@ import { sql, type SQL } from 'drizzle-orm';
  * Every statement runs inside the caller's `withOrg()`.
  */
 
+export type SessionStatus = 'open' | 'completed' | 'cancelled';
+
 export interface SessionRow extends Record<string, unknown> {
   readonly id: string;
   readonly order_id: string;
   readonly order_no: string;
-  readonly status: 'open' | 'completed';
+  /** D-1071: `cancelled` only for a customer return's inspection, cancelled with the return. */
+  readonly status: SessionStatus;
   readonly video_required: boolean;
   readonly started_by: string;
   readonly started_at: Date | string;
@@ -116,6 +119,19 @@ export async function completeSession(
     update packing.sessions
        set status = 'completed', completed_by = ${userId}, completed_at = now(), updated_at = now()
      where org_id = ${orgId} and id = ${id} and status = 'open'
+    returning id
+  `);
+  return rows.length === 1;
+}
+
+/**
+ * A customer return's unfinished inspection, cancelled with its return (D-1071): it takes no more
+ * scans or recordings, and the trigger lets it go only once the take-back is cancelled.
+ */
+export async function cancelSession(tx: Tx, orgId: string, id: string): Promise<boolean> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    update packing.sessions set status = 'cancelled', updated_at = now()
+     where org_id = ${orgId} and id = ${id} and status = 'open' and takeback_id is not null
     returning id
   `);
   return rows.length === 1;
@@ -390,7 +406,7 @@ export async function recentSessions(
   orgId: string,
   options: {
     readonly limit: number;
-    readonly status: 'open' | 'completed' | undefined;
+    readonly status: SessionStatus | undefined;
     readonly orderInScope: SQL;
     readonly kind?: SessionKind;
   },

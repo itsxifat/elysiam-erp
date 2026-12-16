@@ -255,6 +255,13 @@ const en = {
   'rs.from': 'From',
   'rs.session.open': 'Being received',
   'rs.session.completed': 'Received',
+  // D-1071: a customer return cancelled by its agent before every piece was back and the bag closed.
+  'rs.session.cancelled': 'Cancelled',
+  'rs.cancelled.title': 'Return cancelled',
+  'rs.cancelled.detail':
+    'The agent cancelled this return before every piece was back and the bag closed. Nothing was received, and its scans and video are kept.',
+  'rs.cancelled.scanned':
+    '{count} pieces were scanned in before the cancel. They are not in stock: give them back to the buyer, or receive them on the return the agent opens instead.',
   'rs.outcome.accepted': 'Back',
   'rs.label.startedBag': 'Recording bag',
   'rs.label.scanPieces': 'Scan each piece as it comes out; the label again stops it.',

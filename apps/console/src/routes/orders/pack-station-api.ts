@@ -470,7 +470,7 @@ export interface ReturnView {
     readonly id: string;
     readonly orderId: string;
     readonly orderNo: string;
-    readonly status: 'open' | 'completed';
+    readonly status: ReturnSessionStatus;
     readonly videoRequired: boolean;
     readonly startedAt: string;
     readonly startedBy: PersonRef;
@@ -583,11 +583,14 @@ export function receiveReturnInspection(
   return api.post(`/v1/packing/returns/${sessionId}/receive`, input);
 }
 
+/** D-1071: a customer return's inspection is cancelled with the return, before it finished. */
+export type ReturnSessionStatus = 'open' | 'completed' | 'cancelled';
+
 export interface ReturnSummary {
   readonly id: string;
   readonly orderId: string;
   readonly orderNo: string;
-  readonly status: 'open' | 'completed';
+  readonly status: ReturnSessionStatus;
   readonly startedAt: string;
   readonly startedBy: PersonRef;
   readonly completedAt: string | null;

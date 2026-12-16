@@ -348,7 +348,7 @@ export interface RecordingRow extends Record<string, unknown> {
   readonly id: string;
   readonly order_id: string;
   readonly order_no: string;
-  readonly status: 'open' | 'completed';
+  readonly status: 'open' | 'completed' | 'cancelled';
   readonly video_required: boolean;
   readonly camera_id: string | null;
   readonly recording_from: Date | string | null;

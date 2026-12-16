@@ -49,7 +49,7 @@ const en = {
   'tb.cancel': 'Cancel the return',
   'tb.cancel.title': 'Cancel this return',
   'tb.cancel.detail':
-    'The buyer keeps the pieces. Nothing was booked when it was opened, so the books do not change.',
+    'The buyer keeps the pieces. Nothing was booked when it was opened, so the books do not change. If the return station has opened the bag but not scanned every piece back and closed it, that inspection is cancelled too.',
   'tb.cancel.reason': 'Why',
   'tb.cancel.keep': 'Keep it open',
   'tb.failed': 'That did not work:',

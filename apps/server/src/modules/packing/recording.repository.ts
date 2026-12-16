@@ -33,11 +33,13 @@ export async function recordingsOf(
   tx: Tx,
   orgId: string,
   sessionId: string,
+  options: { readonly forUpdate?: boolean } = {},
 ): Promise<LotRecordingRow[]> {
   const rows = await tx.execute<LotRecordingRow>(sql`
     select ${COLUMNS} from packing.recordings
     where org_id = ${orgId} and session_id = ${sessionId}
     order by lot_no, take
+    ${options.forUpdate === true ? sql`for update` : sql``}
   `);
   return [...rows];
 }

@@ -194,8 +194,16 @@ export function ReturnPanel({ orderId }: { readonly orderId: string }) {
         <h2 id={id} className="text-base font-semibold tracking-tight">
           {t('rs.panel.title')}
         </h2>
-        <StatusBadge tone={view.session.status === 'completed' ? 'success' : 'warning'}>
-          {t(view.session.status === 'completed' ? 'rs.session.completed' : 'rs.session.open')}
+        <StatusBadge
+          tone={
+            view.session.status === 'completed'
+              ? 'success'
+              : view.session.status === 'cancelled'
+                ? 'neutral'
+                : 'warning'
+          }
+        >
+          {t(`rs.session.${view.session.status}`)}
         </StatusBadge>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">

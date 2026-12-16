@@ -719,8 +719,8 @@ function ReturnHeader({
           >
             {view.order.orderNumber}
           </Link>
-          <StatusBadge tone={view.session.status === 'open' ? 'warning' : 'success'}>
-            {t(view.session.status === 'open' ? 'rs.session.open' : 'rs.session.completed')}
+          <StatusBadge tone={SESSION_TONE[view.session.status]}>
+            {t(`rs.session.${view.session.status}`)}
           </StatusBadge>
           {view.takeback == null ? null : (
             <StatusBadge tone="info">
@@ -1191,6 +1191,13 @@ function ReceivePanel({
   );
 }
 
+/** A return inspection's status as a badge (D-1071: a cancelled one is neither open nor received). */
+const SESSION_TONE = {
+  open: 'warning',
+  completed: 'success',
+  cancelled: 'neutral',
+} as const satisfies Record<ReturnView['session']['status'], 'warning' | 'success' | 'neutral'>;
+
 function ReceivedPanel({
   view,
   fresh,
@@ -1205,21 +1212,39 @@ function ReceivedPanel({
   readonly cameraId: string | null | undefined;
 }) {
   const t = useT();
+  // D-1071: the agent cancelled the return before every piece was back; nothing was received.
+  const cancelled = view.session.status === 'cancelled';
   return (
     <section className="space-y-4">
       <div
         role="status"
-        data-testid="return-received"
-        className="ps-answer space-y-3 rounded-lg border-2 border-success bg-success-subtle p-5 text-success-subtle-foreground"
+        data-testid={cancelled ? 'return-cancelled' : 'return-received'}
+        className={
+          cancelled
+            ? 'ps-answer space-y-3 rounded-lg border-2 border-warning bg-warning-subtle p-5 text-warning-subtle-foreground'
+            : 'ps-answer space-y-3 rounded-lg border-2 border-success bg-success-subtle p-5 text-success-subtle-foreground'
+        }
       >
         <div className="flex items-center gap-3">
-          <PackageOpen aria-hidden className="size-7 shrink-0" />
+          {cancelled ? (
+            <PackageX aria-hidden className="size-7 shrink-0" />
+          ) : (
+            <PackageOpen aria-hidden className="size-7 shrink-0" />
+          )}
           <div>
-            <p className="text-lg font-semibold">{t('rs.done.title')}</p>
-            <p className="text-sm">
-              {fresh ? t('rs.done.detail') : t('rs.done.already')}
-              {` · ${String(view.progress.unitsBack)} ${t('ps.pieces')}`}
+            <p className="text-lg font-semibold">
+              {t(cancelled ? 'rs.cancelled.title' : 'rs.done.title')}
             </p>
+            <p className="text-sm">
+              {cancelled
+                ? t('rs.cancelled.detail')
+                : `${fresh ? t('rs.done.detail') : t('rs.done.already')} · ${String(view.progress.unitsBack)} ${t('ps.pieces')}`}
+            </p>
+            {cancelled && view.progress.unitsBack > 0 ? (
+              <p className="text-sm font-medium" data-testid="return-cancelled-scanned">
+                {t('rs.cancelled.scanned').replace('{count}', String(view.progress.unitsBack))}
+              </p>
+            ) : null}
           </div>
         </div>
         <Button size="sm" variant="outline" onClick={onNext}>
@@ -1296,8 +1321,8 @@ function RecentReturns() {
                     </StatusBadge>
                   </td>
                   <td className="px-3">
-                    <StatusBadge tone={row.status === 'open' ? 'warning' : 'success'}>
-                      {t(row.status === 'open' ? 'rs.session.open' : 'rs.session.completed')}
+                    <StatusBadge tone={SESSION_TONE[row.status]}>
+                      {t(`rs.session.${row.status}`)}
                     </StatusBadge>
                   </td>
                 </tr>

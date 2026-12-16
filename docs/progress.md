@@ -5263,3 +5263,52 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   - An attach cannot be undone except by accounts' reversal journals (owner: claude).
   - Push the office PC's M58 and M59 history to GitHub; merge this branch after it (owner: human).
 - **Not deployed:** waiting for the owner's go-ahead.
+
+## 2026-12-16 · A customer return is opened at the hub only once every piece is back and the bag closed (D-1071)
+
+- **Asked:** the owner: on Elysiam, ELY-2612-00593 shows a return. Cancel it so the exchange
+  parcel can be attached; if it says it was already opened at the return hub, cancel that too.
+  And make "opened at the hub" apply only once every item is scanned and the bag closed.
+- **Code first:** the brands run `cf81703182df` (`origin/main`, D-1070), not this machine's
+  `m59-returns-exchange`. Built on it in its own worktree, branch `fix/return-hub-open`.
+- **Found:** ELY-2612-00506 (delivered 6 Dec) was exchanged the old way by ELY-2612-00593 (its
+  pieces fully discounted, COD the delivery charge only, note "2ta shirt return asbe"). On 16 Dec a
+  customer return was opened on 00593 itself instead of 00506. The hub opened it and scanned
+  00593's label, then refused the shirt twice as the wrong size (they are 00506's). The agent's
+  cancel was refused ("already opened these pieces", M59's W6), and D-1070 refuses to attach an
+  order that has a take-back of its own, so the exchange could not be attached.
+- **Built:**
+  - **Domain:** `returnInspectionFinished`: every piece the return expects is scanned back, and a
+    bag was opened and none is open now. Unit cases and a property.
+  - **Port:** `TakebackStationRegistry.inspectionOf` (`none`, `unfinished`, `finished`, with the
+    pieces scanned in) replaces `hasStarted`, plus `cancelInspection`.
+  - **Cancel:** refused only when the inspection is finished. Otherwise, in the same transaction,
+    the open bag stops recording and the session becomes `cancelled`.
+  - **Migration 0189:** status `cancelled` (only for a take-back's session), a trigger letting a
+    session go `open` → `cancelled` only with its take-back cancelled and never change after, and
+    the insert trigger reading the take-back `for share` (ledger audit W1).
+  - **Console:** a Cancelled badge and a "Return cancelled" panel at the station, with the pieces
+    scanned in and what to do with them. The cancel dialog says an unfinished inspection is
+    cancelled too.
+- **Tests:**
+  - Domain `return-inspection.test.ts`: 10 passed (with a property).
+  - Real Postgres `takebacks.e2e.test.ts`: 11 passed. The two D-1071 cases cover the owner's case
+    (a refused piece, the recording running), every piece in with the bag open, the bag closed one
+    short, a finished one refused, the trigger's refusals, the scanned pieces in both audit rows,
+    no journal, stock unchanged, trial balance 0, and the open-against-cancel race. The race test
+    fails on the old insert trigger ("not refused") and passes on 0189's.
+  - With the exchange, exchange-attach, return-station and pack-station suites: 158 passed.
+  - `pnpm verify`: exit 0. 369 test files passed (5,233 tests; 2 files and 3 tests skipped, as
+    before), and every check passed.
+- **Auditors:** ledger-auditor: 0 critical, 2 warnings, both addressed (D-1071): W1 the
+  open-against-cancel race, W2 the pieces scanned in now recorded and shown at the hub. From its
+  notes, the cancel locks the session and its recordings, so the camera's fifteen-minute stop
+  cannot finish an inspection under it.
+- **Decisions:** D-1071 (supersedes D-1061's W6).
+- **New dependencies:** none.
+- **Follow-ups:**
+  - Warn the agent in the cancel dialog when the hub has scanned pieces in (owner: claude).
+  - Staff activity counts a cancelled inspection's refused scans as the hub person's wrong scans;
+    on Elysiam that is two for the 00593 return, caused by the wrong order (owner: claude).
+  - A cancelled inspection's video has no expiry and reads pending; a browser part can still be
+    uploaded to it (owner: claude).

@@ -1310,6 +1310,13 @@
       "when": 1796638310743,
       "tag": "0188_m59_exchange_swap",
       "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "7",
+      "when": 1797402924148,
+      "tag": "0189_return_inspection_cancel",
+      "breakpoints": true
     }
   ]
 }

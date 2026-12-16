@@ -1,20 +1,57 @@
 import { Injectable } from '@nestjs/common';
 import type { Tx } from '@elysium/db';
 
+import type { AuditableRequest } from '../../../platform/audit/audit.interceptor.js';
+import type { ActiveContext } from '../../../platform/http/context.js';
+
 /**
- * Whether the return station has started on a take-back's pieces (M59, ledger audit W6).
+ * How far the return station got with a take-back's pieces (M59, ledger audit W6; D-1071).
  *
- * A customer return the agent cancels books nothing. Once the station has opened its pieces
- * (a session exists, perhaps with scans and a camera recording) they are in the hub, and a cancel
- * would leave them there unbooked, the buyer never credited and the session open for good. The
- * sessions are the packing module's and packing reads orders through `ORDERS_API`, so it
- * registers here, as the handover guard does. Unregistered says no.
+ * - `none`: the station has not opened them.
+ * - `unfinished`: it opened the bag but has not scanned every piece back and closed it.
+ * - `finished`: every piece the return expects is scanned back and the bag is closed.
+ *
+ * A customer return the agent cancels books nothing. W6 refused the cancel as soon as the station
+ * had opened the pieces; the owner's rule (D-1071, 2026-12-16) refuses it only once the inspection
+ * is finished, when only the station's Receive may end it. An unfinished inspection is cancelled
+ * with the return, in the agent's transaction, so it never stays open for good. The sessions are
+ * the packing module's and packing reads orders through `ORDERS_API`, so it registers here, as
+ * the handover guard does. Unregistered says `none`.
  */
+export interface TakebackInspection {
+  readonly state: 'none' | 'unfinished' | 'finished';
+  /**
+   * Pieces already scanned back at the station (accepted less taken out). A cancel leaves them on
+   * the hub's table and out of stock, so the cancel and the station both record how many.
+   */
+  readonly piecesScanned: number;
+}
+
+const NONE: TakebackInspection = { state: 'none', piecesScanned: 0 };
+
 export interface TakebackStation {
-  hasStarted(
+  inspectionOf(
     tx: Tx,
-    input: { readonly orgId: string; readonly orderId: string; readonly takebackId: string },
-  ): Promise<boolean>;
+    input: {
+      readonly orgId: string;
+      readonly orderId: string;
+      readonly takebackId: string;
+      /** What the return expects back, per SKU. */
+      readonly lines: readonly { readonly skuId: string; readonly qty: number }[];
+    },
+  ): Promise<TakebackInspection>;
+
+  /** Cancel a cancelled take-back's unfinished inspection: its bag stops recording. */
+  cancelInspection(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    input: {
+      readonly orderId: string;
+      readonly takebackId: string;
+      readonly piecesScanned: number;
+    },
+  ): Promise<void>;
 }
 
 @Injectable()
@@ -25,7 +62,19 @@ export class TakebackStationRegistry {
     this.station = station;
   }
 
-  async hasStarted(tx: Tx, input: Parameters<TakebackStation['hasStarted']>[1]): Promise<boolean> {
-    return (await this.station?.hasStarted(tx, input)) ?? false;
+  async inspectionOf(
+    tx: Tx,
+    input: Parameters<TakebackStation['inspectionOf']>[1],
+  ): Promise<TakebackInspection> {
+    return (await this.station?.inspectionOf(tx, input)) ?? NONE;
+  }
+
+  async cancelInspection(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    input: Parameters<TakebackStation['cancelInspection']>[3],
+  ): Promise<void> {
+    await this.station?.cancelInspection(tx, context, request, input);
   }
 }

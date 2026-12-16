@@ -25,6 +25,7 @@ import {
   packingVideoState,
   piecesByLot,
   readOrderLabel,
+  returnInspectionFinished,
   type LabelVerdict,
   type PackScanOutcome,
 } from '@elysium/domain/packing';
@@ -40,6 +41,7 @@ import { COURIER_API, type CourierApi } from '../courier/courier.api.js';
 import { IAM_API, type IamApi } from '../iam/iam.api.js';
 import {
   TakebackStationRegistry,
+  type TakebackInspection,
   type TakebackStation,
 } from '../orders/ports/takeback-station.port.js';
 import {
@@ -133,11 +135,16 @@ export class ReturnStationService implements TakebackStation, OnModuleInit {
     this.takebackStation.register(this);
   }
 
-  /** M59 (W6): whether a take-back's pieces were opened here, so the agent may not cancel it. */
-  async hasStarted(
+  /**
+   * How far this station got with a take-back's pieces (D-1071): finished once every piece is
+   * scanned back and the bag closed, so the agent may no longer cancel it. Read in the agent's
+   * transaction, under the order lock every station route takes first, so a scan racing the
+   * cancel is either counted here or refused after it.
+   */
+  async inspectionOf(
     tx: Tx,
-    input: { readonly orgId: string; readonly orderId: string; readonly takebackId: string },
-  ): Promise<boolean> {
+    input: Parameters<TakebackStation['inspectionOf']>[1],
+  ): Promise<TakebackInspection> {
     const session = await repo.sessionByOrder(
       tx,
       input.orgId,
@@ -145,7 +152,81 @@ export class ReturnStationService implements TakebackStation, OnModuleInit {
       'return',
       input.takebackId,
     );
-    return session !== undefined;
+    if (session === undefined) return { state: 'none', piecesScanned: 0 };
+    // The session, then its recordings, locked as the station's own routes take them: the
+    // camera's fifteen-minute stop (which locks only the recording) waits or is waited for.
+    const locked = await repo.sessionById(tx, input.orgId, session.id, { forUpdate: true });
+    if (locked === undefined || locked.status === 'cancelled') {
+      return { state: 'none', piecesScanned: 0 };
+    }
+    const scans = await repo.scansOf(tx, input.orgId, locked.id);
+    const piecesScanned = [
+      ...packedCounts(
+        scans.map((row) => ({ skuId: row.sku_id, outcome: row.outcome as PackScanOutcome })),
+      ).values(),
+    ].reduce((sum, qty) => sum + qty, 0);
+    if (locked.status === 'completed') return { state: 'finished', piecesScanned };
+    const recordings = await rec.recordingsOf(tx, input.orgId, locked.id, { forUpdate: true });
+    const finished = returnInspectionFinished({
+      expected: input.lines,
+      scans: scans.map((row) => ({ skuId: row.sku_id, outcome: row.outcome })),
+      recordings: recordings.map((row) => ({ stopped: row.stopped_at !== null })),
+    });
+    return { state: finished ? 'finished' : 'unfinished', piecesScanned };
+  }
+
+  /**
+   * A take-back cancelled before its inspection finished (D-1071): the bag being opened stops
+   * recording and the inspection is cancelled, in the agent's transaction. Its scans and video
+   * stay, as the record of what the table saw.
+   */
+  async cancelInspection(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    input: Parameters<TakebackStation['cancelInspection']>[3],
+  ): Promise<void> {
+    const found = await repo.sessionByOrder(
+      tx,
+      context.orgId,
+      input.orderId,
+      'return',
+      input.takebackId,
+    );
+    if (found === undefined) return;
+    const session = await repo.sessionById(tx, context.orgId, found.id, { forUpdate: true });
+    if (session?.status !== 'open') return;
+    for (const row of await rec.recordingsOf(tx, context.orgId, session.id)) {
+      if (row.stopped_at !== null) continue;
+      await stopLotIfRunning(tx, this.audit, {
+        orgId: context.orgId,
+        userId: context.userId,
+        request,
+        session,
+        lot: row.lot_no,
+        reason: 'closed',
+      });
+    }
+    if (!(await repo.cancelSession(tx, context.orgId, session.id))) {
+      throw new Error('a return inspection locked open was not cancelled');
+    }
+    await this.audit.record(tx, {
+      orgId: context.orgId,
+      actorUserId: context.userId,
+      operation: 'update',
+      action: 'packing.takeback_inspection_cancelled',
+      entityType: 'packing_session',
+      entityId: session.id,
+      before: { status: 'open' },
+      after: {
+        status: 'cancelled',
+        orderId: session.order_id,
+        takebackId: input.takebackId,
+        // Scanned in, never received: they stay on the hub's table, out of stock (D-1071).
+        piecesScanned: input.piecesScanned,
+      },
+      request,
+    });
   }
 
   /** Open the return station on a parcel that came back, or resume its inspection. */
@@ -1196,7 +1277,9 @@ export class ReturnStationService implements TakebackStation, OnModuleInit {
     if (session.status !== 'open') {
       throw new PackingError(
         'PACKING_NOT_RETURNABLE',
-        `The return of order ${session.order_no} is already received.`,
+        session.status === 'cancelled'
+          ? `The return of order ${session.order_no} was cancelled before its pieces were all back.`
+          : `The return of order ${session.order_no} is already received.`,
       );
     }
   }

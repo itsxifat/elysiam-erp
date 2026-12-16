@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { CustomerReturnOpenInput } from '@elysium/contracts/takebacks';
 import { SEED_ORG_IDS, withGlobal, withOrg, withSystem } from '@elysium/db';
 import { poisha } from '@elysium/domain';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -76,7 +76,10 @@ import { TakebacksService } from './takebacks.service.js';
  *    discounts; the buyer is never owed what they never paid, and every piece back clears it.
  * 7. **The guards** (ledger audit W1, W2, W5, W6): credit stays with its buyer through a buyer
  *    change or a merge, the hub and marketing work no returns or credit, and pieces the station
- *    has opened are received there, never cancelled.
+ *    has scanned back whole, the bag closed, are received there, never cancelled (D-1071).
+ * 8. **Opened at the hub** (D-1071): short of every piece back and the bag closed, the agent's
+ *    cancel cancels the station's inspection too: its recording stops, it takes no more scans,
+ *    it is never received, and nothing is booked.
  *
  * Each money scenario has its own brand: the balances are Σ over a brand's journal lines.
  */
@@ -707,14 +710,34 @@ describe('the guards: credit stays with its buyer, the pieces at the hub', () =>
       /FORBIDDEN|order desk/,
     );
 
-    // W6: once the station has opened the pieces, they are received there.
+    // W6, as D-1071 has it: once every piece is scanned back and the bag closed, they are
+    // received there, never cancelled.
     const opened = await takebacks.openCustomerReturn(agent(place.orgId), request(), order.id, ask);
     const id = opened.items.find((row) => row.status === 'open')?.id ?? '';
-    await station.open(hub(place.orgId), request(), { orderId: order.id });
+    const inspection = await station.open(hub(place.orgId), request(), { orderId: order.id });
+    const sessionId = inspection.session.id;
+    await station.bag(hub(place.orgId), request(), sessionId, {
+      scanId: randomUUID(),
+      action: 'open',
+    });
+    await station.addByHand(hub(place.orgId), request(), sessionId, {
+      scanId: randomUUID(),
+      skuId: place.sku.id,
+    });
+    await station.bag(hub(place.orgId), request(), sessionId, {
+      scanId: randomUUID(),
+      action: 'close',
+    });
     expect(
       await refusal(takebacks.cancel(agent(place.orgId), request(), id, 'The buyer kept it')),
-    ).toMatch(/already opened these pieces/);
-    await receiveAtStation(place, { orderId: order.id }, 1, 0);
+    ).toMatch(/scanned every piece back and closed the bag/);
+    const received = await station.receive(hub(place.orgId), request(), sessionId, {
+      damaged: [],
+      returnReason: 'size_issue',
+      reason: 'Customer return received at the hub.',
+      damagedLocationId: place.damaged,
+    });
+    expect(received.session.status).toBe('completed');
     const held = await credit.creditOf(agent(place.orgId), request(), place.customerId);
     expect(BigInt(held.balancePoisha) >= 144_000n).toBe(true);
 
@@ -1084,5 +1107,198 @@ describe('check 4: the courier fetches it (D-1058), and M58 leaves it alone', ()
     const closed = await takebacks.forOrder(agent(orgId), request(), shipped.orderId);
     expect(closed.items[0]).toMatchObject({ status: 'cancelled' });
     expect(fake.returnRequests).toHaveLength(2);
+  });
+});
+
+describe('D-1071: opened at the hub only once every piece is back and the bag closed', () => {
+  it('cancels an unfinished inspection with its return, and refuses a finished one', async () => {
+    const place = await scene(ORG_RULES, 'm59hubopen');
+    const order = await delivered(place, 2);
+    const orderLineId = await lineOf(place.orgId, order.id);
+    const openReturn = async () => {
+      const view = await takebacks.openCustomerReturn(agent(place.orgId), request(), order.id, {
+        lines: [{ orderLineId, qty: 2 }],
+        returnReason: 'size_issue',
+        how: 'in_hand',
+        refundChoice: 'credit',
+      });
+      return view.items.find((row) => row.status === 'open')?.id ?? '';
+    };
+    const atHub = hub(place.orgId);
+    const openBag = async (sessionId: string) =>
+      station.bag(atHub, request(), sessionId, { scanId: randomUUID(), action: 'open' });
+    const closeBag = async (sessionId: string) =>
+      station.bag(atHub, request(), sessionId, { scanId: randomUUID(), action: 'close' });
+    const addPieces = async (sessionId: string, pieces: number) => {
+      for (let piece = 0; piece < pieces; piece += 1) {
+        await station.addByHand(atHub, request(), sessionId, {
+          scanId: randomUUID(),
+          skuId: place.sku.id,
+        });
+      }
+    };
+    const journalsBefore = await takebackJournals(place.orgId);
+    const stockBefore = await stockAt(place.orgId, place.sku.id, place.location);
+    const cancelAudit = async (takebackId: string) => {
+      const rows = await withSystem(
+        async (tx) =>
+          tx.execute<{ after: Record<string, unknown> }>(sql`
+            select after from audit.audit_log
+            where org_id = ${place.orgId} and action = 'order.customer_return_cancelled'
+              and after ->> 'takebackId' = ${takebackId}
+          `),
+        { orgId: place.orgId },
+      );
+      return rows[0]?.after;
+    };
+
+    // The owner's case (ELY-2612-00593): the return opened on the wrong order, its bag opened at
+    // the hub and every piece refused, the recording still running. The agent cancels it.
+    const wrongOrder = await openReturn();
+    const first = await station.open(atHub, request(), { orderId: order.id });
+    await openBag(first.session.id);
+    const refused = await station.scan(atHub, request(), first.session.id, {
+      scanId: randomUUID(),
+      code: 'NOT-A-PIECE-OF-THIS-BRAND',
+    });
+    expect(refused.accepted).toBe(false);
+    const cancelled = await takebacks.cancel(
+      agent(place.orgId),
+      request(),
+      wrongOrder,
+      'Opened on the wrong order',
+    );
+    expect(cancelled.items.find((row) => row.id === wrongOrder)).toMatchObject({
+      status: 'cancelled',
+    });
+    const after = await station.get(atHub, request(), first.session.id);
+    expect(after.session.status).toBe('cancelled');
+    expect(after.lots.recording).toBeNull();
+    expect(after.recordings.map((row) => row.stopReason)).toEqual(['closed']);
+    // A cancelled inspection takes nothing more, and is never received.
+    expect(
+      await refusal(
+        station.scan(atHub, request(), first.session.id, { scanId: randomUUID(), code: 'X' }),
+      ),
+    ).toMatch(/cancelled before its pieces were all back/);
+    expect(
+      await refusal(
+        station.receive(atHub, request(), first.session.id, {
+          damaged: [],
+          returnReason: 'size_issue',
+          reason: 'Customer return received at the hub.',
+        }),
+      ),
+    ).toMatch(/cancelled/);
+
+    // Every piece in, the bag still open: not finished, so it is cancelled too.
+    const bagOpen = await openReturn();
+    const second = await station.open(atHub, request(), { orderId: order.id });
+    expect(second.session.id).not.toBe(first.session.id);
+    await openBag(second.session.id);
+    await addPieces(second.session.id, 2);
+    await takebacks.cancel(agent(place.orgId), request(), bagOpen, 'The buyer kept them');
+    const secondAfter = await station.get(atHub, request(), second.session.id);
+    expect(secondAfter.session.status).toBe('cancelled');
+    // The two pieces scanned in stay on the hub's table, out of stock: both sides say how many.
+    expect(secondAfter.progress.unitsBack).toBe(2);
+    expect(await cancelAudit(bagOpen)).toMatchObject({ inspection: 'cancelled', piecesScanned: 2 });
+
+    // The bag closed one piece short: not finished either.
+    const short = await openReturn();
+    const third = await station.open(atHub, request(), { orderId: order.id });
+    await openBag(third.session.id);
+    await addPieces(third.session.id, 1);
+    await closeBag(third.session.id);
+    await takebacks.cancel(agent(place.orgId), request(), short, 'The buyer kept them');
+    expect((await station.get(atHub, request(), third.session.id)).session.status).toBe(
+      'cancelled',
+    );
+
+    // Every piece back and the bag closed: opened at the hub, so only the station ends it.
+    const done = await openReturn();
+    const fourth = await station.open(atHub, request(), { orderId: order.id });
+    await openBag(fourth.session.id);
+    await addPieces(fourth.session.id, 2);
+    await closeBag(fourth.session.id);
+    expect(
+      await refusal(takebacks.cancel(agent(place.orgId), request(), done, 'The buyer kept them')),
+    ).toMatch(/TAKEBACK_NOT_ALLOWED|scanned every piece back and closed the bag/);
+    expect((await station.get(atHub, request(), fourth.session.id)).session.status).toBe('open');
+
+    // The database holds the rule too: an inspection is cancelled only with its return cancelled,
+    // and a cancelled one never changes again.
+    const raw = (statement: SQL) =>
+      withOrg({ orgId: place.orgId, userId: HUB }, (tx) => tx.execute(statement));
+    expect(
+      await refusal(
+        raw(sql`update packing.sessions set status = 'cancelled'
+                 where org_id = ${place.orgId} and id = ${fourth.session.id}`),
+      ),
+    ).toMatch(/cancelled only with its return cancelled/);
+    expect(
+      await refusal(
+        raw(sql`update packing.sessions set status = 'open'
+                 where org_id = ${place.orgId} and id = ${first.session.id}`),
+      ),
+    ).toMatch(/cancelled return inspection does not change/);
+
+    // The station's list says which were cancelled; none of it booked anything.
+    const listed = await station.list(atHub, request(), { limit: 50 });
+    const statusOf = (id: string) => listed.items.find((row) => row.id === id)?.status;
+    expect([first, second, third, fourth].map((view) => statusOf(view.session.id))).toEqual([
+      'cancelled',
+      'cancelled',
+      'cancelled',
+      'open',
+    ]);
+    expect(await cancelAudit(wrongOrder)).toMatchObject({
+      inspection: 'cancelled',
+      piecesScanned: 0,
+    });
+    expect(await takebackJournals(place.orgId)).toBe(journalsBefore);
+    expect(await stockAt(place.orgId, place.sku.id, place.location)).toEqual(stockBefore);
+    expect(await trialBalanceDifference(place.orgId)).toBe(0n);
+  });
+
+  it('never opens an inspection on a return its agent is cancelling (ledger audit W1)', async () => {
+    const place = await scene(ORG_RULES, 'm59hubrace');
+    const order = await delivered(place, 1);
+    const orderLineId = await lineOf(place.orgId, order.id);
+    const view = await takebacks.openCustomerReturn(agent(place.orgId), request(), order.id, {
+      lines: [{ orderLineId, qty: 1 }],
+      returnReason: 'size_issue',
+      how: 'in_hand',
+      refundChoice: 'credit',
+    });
+    const takebackId = view.items.find((row) => row.status === 'open')?.id ?? '';
+    // The cancel holds the take-back; the station's insert, read as open a moment before, waits
+    // for it and is then refused instead of opening an inspection that would stay open for good.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cancelling = withOrg({ orgId: place.orgId, userId: AGENT }, async (tx) => {
+      await tx.execute(sql`
+        update sales.order_takebacks
+           set status = 'cancelled', closed_by = ${AGENT}, closed_at = now(), updated_at = now()
+         where org_id = ${place.orgId} and id = ${takebackId} and status = 'open'
+      `);
+      await held;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const opening = withOrg({ orgId: place.orgId, userId: HUB }, (tx) =>
+      tx.execute(sql`
+        insert into packing.sessions
+          (org_id, order_id, order_no, video_required, started_by, kind, takeback_id)
+        values
+          (${place.orgId}, ${order.id}, ${order.orderNo}, false, ${HUB}, 'return', ${takebackId})
+      `),
+    );
+    const refused = refusal(opening);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    await cancelling;
+    expect(await refused).toMatch(/inspected while it is open/);
   });
 });
