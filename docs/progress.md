@@ -5392,6 +5392,10 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   same SKU come back in one bag and the hub scanned only one, the station refuses the second as one too
   many (D-1072's existing limit).
 - **Decisions:** D-1073.
+- **Deployed** to all three brands on 2026-12-27 (`f647517c`), at the owner's word, with a dump of each
+  first (`pre-d1073-*`). 00170 was attached to ELY-2611-01318 at 13:38 UTC and the hub received both
+  old shirts a minute later: credit Tk 1,398, Tk 99 left as a discount, every journal balanced. The
+  mother was not redeployed (it reads nothing this changes).
 - **New dependencies:** none.
 - **Follow-ups:**
   - ELY-2612-00761 (an ERP exchange of ELY-2611-01158) was also called partly delivered; Start return
@@ -5403,3 +5407,5 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
     obvious choice over Start return (owner: claude).
   - `order-lifecycle.stack.ts` presses Mark packed before the label is printed, which the ERP now
     refuses, so its four tests do not run through. The test needs the label step (owner: claude).
+  - `erp.beownz.com` has no DNS record (NXDOMAIN on 1.1.1.1 and 8.8.8.8, 2026-12-27); the server itself
+    answers for it. Nobody has signed in there since October (owner: human, in Cloudflare).
