@@ -91,14 +91,24 @@ describe('the order state machine (§9, invariant 7)', () => {
     }
     expect(asserted).toHaveLength(ORDER_STATUSES.length * ORDER_STATUSES.length);
     // One row per pair, but for `shipped → return_in_transit`, which a plain return and a paid
-    // one (M58, D-1040) share with different effects.
+    // one (M58, D-1040) share with different effects, and `partially_delivered → delivered`, which
+    // a review's correction and an exchange's attach (D-1073) share.
     expect(new Set(TRANSITIONS.map((row) => `${row.from}->${row.to}`)).size).toBe(ALLOWED.length);
-    expect(TRANSITIONS).toHaveLength(ALLOWED.length + 1);
+    expect(TRANSITIONS).toHaveLength(ALLOWED.length + 2);
     expect(
       TRANSITIONS.filter((row) => row.from === 'shipped' && row.to === 'return_in_transit').map(
         (row) => row.trigger,
       ),
     ).toEqual(['start_return', 'start_paid_return']);
+    // The review's reverses and books again; the attach's books nothing (D-1073).
+    expect(
+      TRANSITIONS.filter((row) => row.from === 'partially_delivered' && row.to === 'delivered').map(
+        (row) => [row.trigger, row.effects],
+      ),
+    ).toEqual([
+      ['review_deliver', ['correct_delivery']],
+      ['exchange_delivered', []],
+    ]);
   });
 
   it('never lets a shipped order be cancelled — §9 says it becomes a return', () => {

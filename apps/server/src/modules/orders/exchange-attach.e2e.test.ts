@@ -54,6 +54,10 @@ import { TakebacksService } from './takebacks.service.js';
  * - **B on its way**, with part of its discount kept as a discount: attaching posts nothing; the
  *   courier's delivered webhook swaps it as any exchange order's, and the leftover is the buyer's
  *   credit once the station receives the old pieces.
+ * - **Partly delivered by the courier's word** (D-1073, ELY-2611-01318 and -2612-00170): the word a
+ *   courier gives when it hands an exchange over, booked before outcome reviews with every piece
+ *   kept. Attaching makes B delivered, posts nothing for it, and swaps at once. A real partial
+ *   delivery is refused.
  * - **Refused**: another buyer's order, a cancelled one, an order placed before, more credit than
  *   the discount, and attaching twice.
  *
@@ -63,6 +67,8 @@ import { TakebacksService } from './takebacks.service.js';
 const ORG_DELIVERED = SEED_ORG_IDS['elysium-lifestyle-bd'] ?? '';
 const ORG_ON_ITS_WAY = SEED_ORG_IDS.orvo ?? '';
 const ORG_RULES = SEED_ORG_IDS.beownz ?? '';
+const ORG_PARTLY = SEED_ORG_IDS['oura-lifestyle'] ?? '';
+const ORG_REAL_PARTIAL = SEED_ORG_IDS['wear-x-clothing'] ?? '';
 
 const AGENT = `usr_d1070_agent_${randomUUID().slice(0, 6)}`;
 const HUB = `usr_d1070_hub_${randomUUID().slice(0, 6)}`;
@@ -238,8 +244,13 @@ async function scene(orgId: string, slug: string): Promise<Scene> {
   return place;
 }
 
-async function courierSays(place: Scene, consignmentNo: string, rawStatus: string) {
-  fake.advance(consignmentNo, rawStatus);
+async function courierSays(
+  place: Scene,
+  consignmentNo: string,
+  rawStatus: string,
+  options: { readonly collectedPoisha?: string } = {},
+) {
+  fake.advance(consignmentNo, rawStatus, options);
   const accepted = await sync.acceptWebhook({
     orgId: place.orgId,
     providerCode: 'fake',
@@ -640,6 +651,356 @@ describe('D-1070: an exchange order still on its way', () => {
     await receiveBag(place, { orderId: a.id }, 1);
     expect(await creditOwed(place.orgId, place.customerId)).toBe(9_900n);
     expect(balance(await balancesBySubtype(place.orgId), 'customer_advance')).toBe(-9_900n);
+    expect(await trialBalanceDifference(place.orgId)).toBe(0n);
+  }, 300_000);
+});
+
+describe('D-1073: an exchange order its courier called partly delivered', () => {
+  /** Before outcome reviews (M58) a courier's partial was booked on its word, every piece kept. */
+  async function reviewsOff(orgId: string) {
+    const actor = { orgId, userId: AGENT };
+    await withOrg(actor, (tx) =>
+      tx.execute(sql`
+        insert into sales.workflow_settings (org_id, reviews_enabled, updated_by)
+        values (${orgId}, false, ${AGENT})
+        on conflict (org_id) do update set reviews_enabled = false
+      `),
+    );
+  }
+
+  /** One brand for the two cases below, which compare against what was there before. */
+  let shared: Promise<Scene> | undefined;
+  const sharedPlace = () =>
+    (shared ??= (async () => {
+      const place = await scene(ORG_REAL_PARTIAL, 'd1073real');
+      await reviewsOff(place.orgId);
+      return place;
+    })());
+
+  async function orderEvents(orgId: string, orderId: string) {
+    return withSystem(
+      (tx) =>
+        tx.execute<{ trigger: string; to_status: string }>(sql`
+          select trigger, to_status::text as to_status from sales.order_events
+          where org_id = ${orgId} and order_id = ${orderId} order by created_at, occurred_at
+        `),
+      { orgId },
+    );
+  }
+
+  async function deliveredAt(orgId: string, orderId: string): Promise<string> {
+    const rows = await withSystem(
+      (tx) =>
+        tx.execute<{ at: string }>(sql`
+          select delivered_at::text as at from sales.orders
+          where org_id = ${orgId} and id = ${orderId}
+        `),
+      { orgId },
+    );
+    return rows[0]?.at ?? '';
+  }
+
+  async function orderJournals(orgId: string, orderId: string): Promise<string[]> {
+    const rows = await withSystem(
+      (tx) =>
+        tx.execute<{ key: string }>(sql`
+          select idempotency_key as key from ledger.journals
+          where org_id = ${orgId} and source_type = 'order' and source_id = ${orderId}
+          order by idempotency_key
+        `),
+      { orgId },
+    );
+    return rows.map((row) => row.key);
+  }
+
+  async function buyerStats(orgId: string, customerId: string) {
+    const rows = await withSystem(
+      (tx) =>
+        tx.execute<{ delivered: number; ltv: string }>(sql`
+          select delivered_count as delivered, ltv_poisha::text as ltv from sales.customers
+          where org_id = ${orgId} and id = ${customerId}
+        `),
+      { orgId },
+    );
+    return rows[0];
+  }
+
+  /*
+   * ELY-2611-01318 and ELY-2612-00170, in poisha:
+   *
+   *   A   2 × old @ 49,900, delivery 10,000, delivered: Sales 99,800, COGS 60,000
+   *   B   3 × new @ 49,900, order discount 149,700, delivery 10,000 → COD 10,000. The courier says
+   *       partly delivered and collected 10,000: Sales 0, COGS 93,000, all 3 counted as kept
+   *   attach (P = 99,800, U = 99,800): B delivered with nothing posted, then
+   *       swap      Dr Sales 99,800 / Cr Customer advance 99,800; Dr GIT 60,000 / Cr COGS 60,000
+   *       attached  Dr Customer advance 99,800 / Cr Sales 99,800
+   *       B         discount 49,900 (what the third shirt was given), advance 99,800, COD 10,000
+   */
+  it('is delivered by the attach, swaps at once, and its bag is received', async () => {
+    const place = await scene(ORG_PARTLY, 'd1073part');
+    await reviewsOff(place.orgId);
+    const a = await sent(place, { sku: place.old, qty: 2 });
+    await courierSays(place, a.consignmentNo, 'handed_to_customer');
+    const b = await sent(place, { sku: place.fresh, qty: 3, discount: 3n * PRICE });
+    await courierSays(place, b.consignmentNo, 'part_handed');
+    expect((await orderRow(place.orgId, b.id)).status).toBe('partially_delivered');
+    expect(await linesOf(place.orgId, b.id)).toEqual({ delivered: 3, returned: 0 });
+
+    // The hub opened the rider's bag as B's own return, and could not take A's shirt into it.
+    const early = await station.open(hub(place.orgId), request(), { orderId: b.id });
+    await station.bag(hub(place.orgId), request(), early.session.id, {
+      scanId: randomUUID(),
+      action: 'open',
+    });
+    expect(
+      await refusal(
+        station.addByHand(hub(place.orgId), request(), early.session.id, {
+          scanId: randomUUID(),
+          skuId: place.old.id,
+        }),
+      ),
+    ).not.toBe('not refused');
+    await station.bag(hub(place.orgId), request(), early.session.id, {
+      scanId: randomUUID(),
+      action: 'close',
+    });
+
+    const admin = await harness.asRole('org_admin', place.orgId);
+    const candidates = await call(admin, 'GET', `/v1/orders/${a.id}/exchange-candidates`);
+    expect(candidates.body.items, candidates.text).toMatchObject([
+      { id: b.id, status: 'partially_delivered', refusal: null, courierOwedPoisha: '10000' },
+    ]);
+
+    const before = await balancesBySubtype(place.orgId);
+    const journalsBefore = await orderJournals(place.orgId, b.id);
+    const deliveredBefore = await deliveredAt(place.orgId, b.id);
+    const statsBefore = await buyerStats(place.orgId, place.customerId);
+    const stockBefore = await stockAt(place.orgId, place.old.id, place.location);
+    const attached = await call(admin, 'POST', `/v1/orders/${a.id}/exchange-attach`, {
+      exchangeOrderId: b.id,
+      returnLines: [{ orderLineId: await lineOf(place.orgId, a.id), qty: 2 }],
+      returnReason: 'size_issue',
+      refundChoice: 'credit',
+    });
+    expect(attached.status, attached.text).toBe(201);
+
+    // B is delivered on the day it was, with no journal of its own added; A is an exchange.
+    expect(await orderRow(place.orgId, b.id)).toMatchObject({
+      status: 'delivered',
+      discount_poisha: '49900',
+      advance_paid_poisha: '99800',
+      cod_amount_poisha: '10000',
+      exchange_of_order_id: a.id,
+    });
+    expect(await deliveredAt(place.orgId, b.id)).toBe(deliveredBefore);
+    expect(await orderJournals(place.orgId, b.id)).toEqual(journalsBefore);
+    expect((await orderEvents(place.orgId, b.id)).at(-1)).toEqual({
+      trigger: 'exchange_delivered',
+      to_status: 'delivered',
+    });
+    expect((await orderRow(place.orgId, a.id)).status).toBe('exchange');
+    const [takeback] = await takebackOf(place.orgId, a.id);
+    expect(takeback).toMatchObject({
+      status: 'open',
+      exchange_order_id: b.id,
+      credit_poisha: '99800',
+      leftover_poisha: '0',
+    });
+    const takebackId = takeback?.id ?? '';
+    expect(await journalKeys(place.orgId, takebackId)).toEqual([
+      `order_takeback:${takebackId}:attached`,
+      `order_takeback:${takebackId}:swapped`,
+    ]);
+    const after = await balancesBySubtype(place.orgId);
+    expect(balance(after, 'sales_revenue')).toBe(balance(before, 'sales_revenue'));
+    expect(balance(after, 'courier_receivable')).toBe(balance(before, 'courier_receivable'));
+    expect(balance(after, 'customer_advance')).toBe(0n);
+    expect(balance(after, 'goods_in_transit') - balance(before, 'goods_in_transit')).toBe(60_000n);
+    expect(await trialBalanceDifference(place.orgId)).toBe(0n);
+    // The buyer took two deliveries, before and after; what they are worth did not move.
+    expect(await buyerStats(place.orgId, place.customerId)).toEqual(statsBefore);
+
+    // The courier saying it again changes nothing.
+    await courierSays(place, b.consignmentNo, 'part_handed');
+    expect((await orderRow(place.orgId, b.id)).status).toBe('delivered');
+    expect(await balancesBySubtype(place.orgId)).toEqual(after);
+
+    // The label on the bag now opens the exchange's inspection, not the one opened too early.
+    const received = await receiveBag(place, { code: b.consignmentNo }, 2);
+    expect(received.session.id).not.toBe(early.session.id);
+    expect(received.session.status).toBe('completed');
+    expect((await stockAt(place.orgId, place.old.id, place.location)).onHand).toBe(
+      stockBefore.onHand + 2,
+    );
+    expect((await takebackOf(place.orgId, a.id))[0]?.status).toBe('received');
+    expect(await creditOwed(place.orgId, place.customerId)).toBe(0n);
+    const end = await balancesBySubtype(place.orgId);
+    expect(balance(end, 'goods_in_transit')).toBe(balance(before, 'goods_in_transit'));
+    expect(await trialBalanceDifference(place.orgId)).toBe(0n);
+  }, 300_000);
+
+  it('refuses one a person recorded as a real partial delivery, leaving it as it was', async () => {
+    const place = await sharedPlace();
+    const a = await sent(place, { sku: place.old, qty: 1 });
+    await courierSays(place, a.consignmentNo, 'handed_to_customer');
+    const b = await sent(place, { sku: place.fresh, qty: 2, discount: PRICE });
+    const actor = { orgId: place.orgId, userId: AGENT };
+    await withOrg(actor, (tx) =>
+      ordersApi.applyTrigger(tx, agent(place.orgId), undefined, {
+        orderId: b.id,
+        trigger: 'deliver_partially',
+        occurredAt: new Date(),
+        collectedPoisha: poisha(PRICE + DELIVERY),
+        deliveredLines: [{ skuId: place.fresh.id, deliveredQty: 1 }],
+      }),
+    );
+    expect((await orderRow(place.orgId, b.id)).status).toBe('partially_delivered');
+    const before = await balancesBySubtype(place.orgId);
+    const admin = await harness.asRole('org_admin', place.orgId);
+    const attached = await call(admin, 'POST', `/v1/orders/${a.id}/exchange-attach`, {
+      exchangeOrderId: b.id,
+      returnLines: [{ orderLineId: await lineOf(place.orgId, a.id), qty: 1 }],
+      returnReason: 'size_issue',
+      refundChoice: 'credit',
+    });
+    expect(attached.status).toBeGreaterThanOrEqual(400);
+    expect(attached.text).toMatch(/1 of its 2 pieces kept/);
+    expect((await orderRow(place.orgId, b.id)).status).toBe('partially_delivered');
+    expect(await takebackOf(place.orgId, a.id)).toEqual([]);
+    expect(await balancesBySubtype(place.orgId)).toEqual(before);
+
+    // Ledger audit W1: every piece counted as kept, but the rider collected Tk 100 of Tk 599, so
+    // the buyer may have refused one. The list says why not, and the attach refuses it.
+    const short = await sent(place, { sku: place.fresh, qty: 2, discount: PRICE });
+    await courierSays(place, short.consignmentNo, 'part_handed', { collectedPoisha: '10000' });
+    expect(await linesOf(place.orgId, short.id)).toEqual({ delivered: 2, returned: 0 });
+    const listed = await call(admin, 'GET', `/v1/orders/${a.id}/exchange-candidates`);
+    const items = listed.body.items as { id: string; refusal: string | null }[];
+    expect(items.find((item) => item.id === short.id)?.refusal).toMatch(/did not collect its COD/);
+    const refused = await call(admin, 'POST', `/v1/orders/${a.id}/exchange-attach`, {
+      exchangeOrderId: short.id,
+      returnLines: [{ orderLineId: await lineOf(place.orgId, a.id), qty: 1 }],
+      returnReason: 'size_issue',
+      refundChoice: 'credit',
+    });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.text).toMatch(/did not collect its COD exactly/);
+    expect((await orderRow(place.orgId, short.id)).status).toBe('partially_delivered');
+  }, 300_000);
+
+  // Ledger audit C1: the hub scanned one of B's own pieces into B's return and did not receive it.
+  it('wants a piece of it already on the hub’s table counted, then receives it', async () => {
+    const place = await sharedPlace();
+    const a = await sent(place, { sku: place.old, qty: 1 });
+    await courierSays(place, a.consignmentNo, 'handed_to_customer');
+    const b = await sent(place, { sku: place.fresh, qty: 3, discount: 3n * PRICE });
+    await courierSays(place, b.consignmentNo, 'part_handed');
+    const table = await station.open(hub(place.orgId), request(), { orderId: b.id });
+    await station.bag(hub(place.orgId), request(), table.session.id, {
+      scanId: randomUUID(),
+      action: 'open',
+    });
+    await station.addByHand(hub(place.orgId), request(), table.session.id, {
+      scanId: randomUUID(),
+      skuId: place.fresh.id,
+    });
+    await station.bag(hub(place.orgId), request(), table.session.id, {
+      scanId: randomUUID(),
+      action: 'close',
+    });
+
+    const admin = await harness.asRole('org_admin', place.orgId);
+    const oldBefore = await stockAt(place.orgId, place.old.id, place.location);
+    const freshBefore = await stockAt(place.orgId, place.fresh.id, place.location);
+    const before = await balancesBySubtype(place.orgId);
+    const input = {
+      exchangeOrderId: b.id,
+      returnLines: [{ orderLineId: await lineOf(place.orgId, a.id), qty: 1 }],
+      returnReason: 'size_issue',
+      refundChoice: 'credit',
+    };
+    const plain = await call(admin, 'POST', `/v1/orders/${a.id}/exchange-attach`, input);
+    expect(plain.status).toBeGreaterThanOrEqual(400);
+    expect(plain.text).toMatch(/already scanned 1 piece/);
+    expect((await orderRow(place.orgId, b.id)).status).toBe('partially_delivered');
+    expect(await takebackOf(place.orgId, a.id)).toEqual([]);
+    expect(await balancesBySubtype(place.orgId)).toEqual(before);
+
+    // Counted as back at the door, it comes home in the exchange's own inspection.
+    const counted = await call(admin, 'POST', `/v1/orders/${a.id}/exchange-attach`, {
+      ...input,
+      exchangeReturnLines: [{ orderLineId: await lineOf(place.orgId, b.id), qty: 1 }],
+    });
+    expect(counted.status, counted.text).toBe(201);
+    expect((await orderRow(place.orgId, b.id)).status).toBe('delivered');
+    expect(await linesOf(place.orgId, b.id)).toEqual({ delivered: 2, returned: 1 });
+    const opened = await station.open(hub(place.orgId), request(), { code: b.consignmentNo });
+    if (opened.lots.recording === null) {
+      await station.bag(hub(place.orgId), request(), opened.session.id, {
+        scanId: randomUUID(),
+        action: 'open',
+      });
+    }
+    for (const sku of [place.old, place.fresh]) {
+      await station.addByHand(hub(place.orgId), request(), opened.session.id, {
+        scanId: randomUUID(),
+        skuId: sku.id,
+      });
+    }
+    const received = await station.receive(hub(place.orgId), request(), opened.session.id, {
+      damaged: [],
+      returnReason: 'size_issue',
+      reason: 'The exchange rider’s bag.',
+      damagedLocationId: place.damaged,
+    });
+    expect(received.session.status).toBe('completed');
+    expect((await stockAt(place.orgId, place.old.id, place.location)).onHand).toBe(
+      oldBefore.onHand + 1,
+    );
+    expect((await stockAt(place.orgId, place.fresh.id, place.location)).onHand).toBe(
+      freshBefore.onHand + 1,
+    );
+    // Transit as it was: the exchange put both pieces there and the receipt took both out.
+    expect(balance(await balancesBySubtype(place.orgId), 'goods_in_transit')).toBe(
+      balance(before, 'goods_in_transit'),
+    );
+    expect(await trialBalanceDifference(place.orgId)).toBe(0n);
+  }, 300_000);
+
+  // Ledger audit W2: a defective shirt replaced by the same item. B's return took the old one for B's.
+  it('takes an old piece of the same item, already on the hub’s table, as the original’s', async () => {
+    const place = await sharedPlace();
+    const a = await sent(place, { sku: place.old, qty: 1 });
+    await courierSays(place, a.consignmentNo, 'handed_to_customer');
+    const b = await sent(place, { sku: place.old, qty: 1, discount: PRICE });
+    await courierSays(place, b.consignmentNo, 'part_handed');
+    const table = await station.open(hub(place.orgId), request(), { orderId: b.id });
+    await station.bag(hub(place.orgId), request(), table.session.id, {
+      scanId: randomUUID(),
+      action: 'open',
+    });
+    await station.addByHand(hub(place.orgId), request(), table.session.id, {
+      scanId: randomUUID(),
+      skuId: place.old.id,
+    });
+    await station.bag(hub(place.orgId), request(), table.session.id, {
+      scanId: randomUUID(),
+      action: 'close',
+    });
+    const stockBefore = await stockAt(place.orgId, place.old.id, place.location);
+    const admin = await harness.asRole('org_admin', place.orgId);
+    const attached = await call(admin, 'POST', `/v1/orders/${a.id}/exchange-attach`, {
+      exchangeOrderId: b.id,
+      returnLines: [{ orderLineId: await lineOf(place.orgId, a.id), qty: 1 }],
+      returnReason: 'size_issue',
+      refundChoice: 'credit',
+    });
+    expect(attached.status, attached.text).toBe(201);
+    expect(await linesOf(place.orgId, b.id)).toEqual({ delivered: 1, returned: 0 });
+    await receiveBag(place, { code: b.consignmentNo }, 1);
+    expect((await stockAt(place.orgId, place.old.id, place.location)).onHand).toBe(
+      stockBefore.onHand + 1,
+    );
     expect(await trialBalanceDifference(place.orgId)).toBe(0n);
   }, 300_000);
 });

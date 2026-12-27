@@ -556,8 +556,8 @@ export function exchangeCollection(input: {
 /**
  * The statuses an existing order may be attached in as a delivered order's exchange order. Before
  * delivery it swaps at its delivery like any exchange order; delivered, it swaps when attached.
- * Never partly delivered (the courier's word is not settled, D-1068), never on its way back, ended
- * or an exchange itself.
+ * Partly delivered is a delivered exchange when every piece of it is booked as kept (D-1073). Never
+ * on its way back, ended or an exchange itself.
  */
 export const EXCHANGE_ATTACHABLE_STATUSES: readonly OrderStatus[] = [
   'pending',
@@ -565,6 +565,7 @@ export const EXCHANGE_ATTACHABLE_STATUSES: readonly OrderStatus[] = [
   'on_hold',
   'packed',
   'shipped',
+  'partially_delivered',
   'delivered',
 ];
 
@@ -590,6 +591,15 @@ export interface ExchangeAttachFacts {
     readonly liveTakeback: boolean;
     /** An outcome review (M58) may still change what its delivery booked. */
     readonly reviewOpen: boolean;
+    /** Its pieces: sent, booked as kept by the buyer, and back at the return station. */
+    readonly orderedPieces: number;
+    readonly deliveredPieces: number;
+    readonly returnedPieces: number;
+    /**
+     * What its collection left in Sales discounts: above 0 its rider collected short, below 0 over.
+     * Read for a partly delivered order only (D-1073).
+     */
+    readonly collectionDifferencePoisha: Poisha;
   };
 }
 
@@ -619,12 +629,6 @@ export function assertExchangeAttachable(facts: ExchangeAttachFacts): void {
   if (candidate.exchangeOfOrderId !== null) {
     throw new TakebackError('TAKEBACK_NOT_ALLOWED', `${no} is already an exchange order.`);
   }
-  if (candidate.status === 'partially_delivered') {
-    throw new TakebackError(
-      'TAKEBACK_NOT_ALLOWED',
-      `${no} is partly delivered by the courier’s word. Settle that first (its outcome review, or its return), then attach it.`,
-    );
-  }
   if (!EXCHANGE_ATTACHABLE_STATUSES.includes(candidate.status)) {
     throw new TakebackError(
       'TAKEBACK_NOT_ALLOWED',
@@ -649,6 +653,70 @@ export function assertExchangeAttachable(facts: ExchangeAttachFacts): void {
       `${no}’s courier outcome is being reviewed. Finish the review first.`,
     );
   }
+  assertPartlyDeliveredExchange(candidate);
+}
+
+/**
+ * D-1073: a courier calls an exchange parcel partly delivered when it hands it over, because its
+ * rider brings the old pieces back. Booked on that word with every piece kept and its whole COD
+ * collected, B's books are a full delivery's, so the attach makes it delivered. Anything else may be
+ * a real partial delivery: some of its pieces came back to the station or were never counted as the
+ * buyer's, or its rider collected another amount (the courier's word names no pieces, so a refused
+ * one shows only there).
+ */
+function assertPartlyDeliveredExchange(candidate: ExchangeAttachFacts['candidate']): void {
+  if (candidate.status !== 'partially_delivered') return;
+  const no = candidate.orderNo;
+  if (candidate.returnedPieces > 0) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${pieces(candidate.returnedPieces)} of ${no} already came back to the return station, so it was not handed over whole. Ask accounts to look at it.`,
+    );
+  }
+  if (candidate.orderedPieces === 0 || candidate.deliveredPieces !== candidate.orderedPieces) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no} is recorded with ${String(candidate.deliveredPieces)} of its ${pieces(candidate.orderedPieces)} kept by the buyer, so it is a real partial delivery. If the buyer kept every piece, ask an admin to review its courier outcome first.`,
+    );
+  }
+  if (candidate.collectionDifferencePoisha !== 0n) {
+    throw new TakebackError(
+      'TAKEBACK_NOT_ALLOWED',
+      `${no}’s rider did not collect its COD exactly, so the buyer may not have kept every piece. Ask an admin to review its courier outcome first, then attach it.`,
+    );
+  }
+}
+
+function pieces(count: number): string {
+  return count === 1 ? '1 piece' : `${String(count)} pieces`;
+}
+
+/**
+ * D-1073 (ledger audit C1): pieces of the exchange order the hub already scanned back, in the return
+ * it opened on it, and has not received. Attached, that return can never be received, so the agent
+ * must count them as back at the door: the exchange's own inspection then takes them in. Otherwise
+ * they would stay booked as the buyer's while they lie on the hub's table. An old piece of the same
+ * item is counted already: that return took it for the exchange order's.
+ */
+export function assertScannedPiecesCounted(input: {
+  readonly orderNo: string;
+  readonly scanned: readonly { readonly skuId: string; readonly qty: number }[];
+  /** What the attach takes back: the original's old pieces and the exchange order's refused ones. */
+  readonly takenBack: readonly { readonly skuId: string; readonly qty: number }[];
+}): void {
+  const counted = new Map<string, number>();
+  for (const { skuId, qty } of input.takenBack) {
+    counted.set(skuId, (counted.get(skuId) ?? 0) + qty);
+  }
+  const missing = input.scanned.reduce(
+    (sum, { skuId, qty }) => sum + Math.max(0, qty - (counted.get(skuId) ?? 0)),
+    0,
+  );
+  if (missing === 0) return;
+  throw new TakebackError(
+    'TAKEBACK_NOT_ALLOWED',
+    `The return station already scanned ${pieces(missing)} of ${input.orderNo} back in. Count what came back under “Pieces of ${input.orderNo} that came back at the door”, then attach it.`,
+  );
 }
 
 /**

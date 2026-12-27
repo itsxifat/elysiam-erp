@@ -232,6 +232,9 @@ function AttachForm({
   const collectedShown =
     collectedText ??
     (chosen?.courierOwedPoisha == null ? '' : poishaToTaka(chosen.courierOwedPoisha));
+  // D-1073: a courier calls an exchange parcel partly delivered when it hands it over.
+  const calledPartly = chosen?.status === 'partially_delivered';
+  const reachedBuyer = chosen?.status === 'delivered' || calledPartly;
   const newHeld = chosen?.lines.filter((line) => line.deliveredQty > 0) ?? [];
 
   const attach = useMutation({
@@ -460,7 +463,7 @@ function AttachForm({
             </ul>
           </section>
 
-          {chosen?.status !== 'delivered' ? null : (
+          {!reachedBuyer || chosen === null ? null : (
             <section
               aria-labelledby={`${id}-door`}
               className="space-y-3 rounded-lg border border-border bg-card p-4"
@@ -651,12 +654,14 @@ function AttachForm({
               {leftoverBarred ? t('tb.at.leftoverBarred') : t('tb.at.leftoverCheck')}
             </p>
           ) : null}
+          {!calledPartly ? null : (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t('tb.at.partly').replaceAll('{no}', chosenNo)}
+            </p>
+          )}
           {chosen === null || atDoor ? null : (
             <p className="text-xs text-muted-foreground">
-              {(chosen.status === 'delivered' ? t('tb.at.now') : t('tb.at.later')).replace(
-                '{no}',
-                chosen.orderNo,
-              )}{' '}
+              {(reachedBuyer ? t('tb.at.now') : t('tb.at.later')).replace('{no}', chosen.orderNo)}{' '}
               {t('tb.at.codSame')}
             </p>
           )}

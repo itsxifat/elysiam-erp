@@ -5363,3 +5363,43 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   - ELY-2612-00377's open customer return must be cancelled before the door can be settled; the
     hub's scans (0295, 0221) differ from the owner's account (0160, 0224): the station will refuse
     pieces that do not match what is recorded (owner: human).
+
+## 2026-12-27 · Attaching an exchange its courier called partly delivered (D-1073)
+
+- **Asked:** the owner: an exchange parcel shows Partly delivered after it is given to the customer;
+  ELY-2612-00170 is the exchange of the customer's previous order and cannot be attached to it.
+- **Found:** 00170 (three new shirts, COD Tk 130) was booked partly delivered on the courier's word on
+  5 Dec with every piece kept. The attach refused the status and pointed at an outcome review the
+  order never had. The hub had opened its bag as 00170's own return on 19 Dec and refused the shirt in
+  it, which is ELY-2611-01318's.
+- **Built:** the attach takes a partly delivered exchange order whose pieces are all booked as kept,
+  makes it delivered (`exchange_delivered`, nothing posted) and swaps at once; the door section
+  (D-1072) works on it too; the page says what attaching records. No migration, no API change.
+- **Tests:** domain orders and posting; on real Postgres the owner's case and a real partial refused
+  (`exchange-attach.e2e.test.ts`, 7 passed), with the exchange, door, take-backs, outcome review and
+  orders suites. The attach page in a browser against a stubbed API (`e2e/attach-exchange.spec.ts`,
+  pictures in `docs/review/D-1073/`). Every part of `pnpm verify` passed, run as parts
+  and the suite in three shards: 365 test files passed at once, and the 7 that failed (no Valkey or
+  Gotenberg on this machine, and one database container slow to start) passed alone with both up.
+  `pnpm e2e`: 26 passed. Real stack: `returns-exchange` and `outcome-review` passed;
+  `order-lifecycle.stack.ts` fails, and fails the same on `5e8b1369` (see the follow-ups).
+- **Fixed on the way:** D-1072's property test failed on a random case (a parcel given away whole,
+  delivered free and costing nothing, has no delivery journal); the test now allows it.
+- **Auditors:** the ledger-auditor, three rounds. First: 1 critical (a new piece already scanned at the
+  hub but not received would have been stranded by the attach) and 1 warning (a parcel that collected
+  short was accepted). Second: 1 warning (the new guard refused a same-item exchange). All fixed with
+  tests. Last: 0 critical, 0 warnings. Its note N9 stands: when an old and a refused new piece of the
+  same SKU come back in one bag and the hub scanned only one, the station refuses the second as one too
+  many (D-1072's existing limit).
+- **Decisions:** D-1073.
+- **New dependencies:** none.
+- **Follow-ups:**
+  - ELY-2612-00761 (an ERP exchange of ELY-2611-01158) was also called partly delivered; Start return
+    was pressed on it on 16 Dec, which called the exchange off. If the buyer took the new shirt it needs
+    a repair (owner: human to say, then claude).
+  - ELY-2612-00900 and ELY-2612-01347 have an open outcome review each: finish it, then attach them
+    (owner: human).
+  - The order page of an ERP exchange whose courier said partly delivered should make Mark delivered the
+    obvious choice over Start return (owner: claude).
+  - `order-lifecycle.stack.ts` presses Mark packed before the label is printed, which the ERP now
+    refuses, so its four tests do not run through. The test needs the label step (owner: claude).

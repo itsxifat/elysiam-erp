@@ -141,8 +141,11 @@ const en = {
   'tb.at.given': 'Already given as discount',
   'tb.at.discountLeft': 'Stays a discount on {no}',
   'tb.at.codSame': 'Its COD does not change: the rider collected what was agreed.',
+  // D-1073: the courier's word for an exchange parcel it handed over.
+  'tb.at.partly':
+    'The courier called {no} partly delivered, as it does when its rider takes old pieces back. Attaching it records {no} as delivered: the buyer took every new piece, apart from any you count as back at the door.',
   'tb.at.now':
-    '{no} is delivered, so the exchange is made now: this order becomes Exchange and the return station takes the old pieces.',
+    '{no} reached the buyer, so the exchange is made now: this order becomes Exchange and the return station takes the old pieces.',
   'tb.at.later': 'The exchange is made when {no} is delivered.',
   'tb.at.submit': 'Attach as the exchange',
   'tb.at.choose': 'Choose the order that was sent as the exchange.',

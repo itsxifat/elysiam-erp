@@ -318,13 +318,18 @@ describe('orderExchangeDoorDraft (D-1072)', () => {
               collected: aGross + deliveryA,
               cost: costOf(aLines),
             }),
-            delivered(ORDER_B, {
-              net: bGross - typed,
-              delivery: deliveryB,
-              collected: owed,
-              cost: costOf(bLines),
-            }),
           ];
+          // A parcel given away whole, delivered free and costing nothing has no delivery journal.
+          if (owed > 0n || costOf(bLines) > 0n) {
+            books.push(
+              delivered(ORDER_B, {
+                net: bGross - typed,
+                delivery: deliveryB,
+                collected: owed,
+                cost: costOf(bLines),
+              }),
+            );
+          }
           if (aSwap.valuePoisha > 0n || aSwap.costPoisha > 0n) {
             books.push(swap('swapped', aSwap.valuePoisha, aSwap.creditPoisha, aSwap.costPoisha));
           }

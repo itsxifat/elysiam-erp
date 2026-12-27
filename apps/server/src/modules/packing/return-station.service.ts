@@ -176,6 +176,26 @@ export class ReturnStationService implements TakebackStation, OnModuleInit {
   }
 
   /**
+   * What the table scanned back of an order's own courier return and has not received (D-1073).
+   * Read under the caller's order lock, which every scan takes first.
+   */
+  async unreceivedPieces(
+    tx: Tx,
+    input: Parameters<TakebackStation['unreceivedPieces']>[1],
+  ): Promise<{ skuId: string; qty: number }[]> {
+    const session = await repo.sessionByOrder(tx, input.orgId, input.orderId, 'return');
+    if (session?.status !== 'open') return [];
+    const scans = await repo.scansOf(tx, input.orgId, session.id);
+    return [
+      ...packedCounts(
+        scans.map((row) => ({ skuId: row.sku_id, outcome: row.outcome as PackScanOutcome })),
+      ),
+    ]
+      .map(([skuId, qty]) => ({ skuId, qty }))
+      .filter((entry) => entry.qty > 0);
+  }
+
+  /**
    * A take-back cancelled before its inspection finished (D-1071): the bag being opened stops
    * recording and the inspection is cancelled, in the agent's transaction. Its scans and video
    * stay, as the record of what the table saw.

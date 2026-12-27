@@ -87,6 +87,12 @@ export const ORDER_TRIGGERS = [
    * take-back's receipt at the return station, never by an order route.
    */
   'customer_return',
+  /**
+   * D-1073: a partly delivered order attached as an exchange order was handed over whole: the
+   * courier says "partly delivered" for an exchange because its rider brings the old pieces back.
+   * Applied by the attach, never by an order route.
+   */
+  'exchange_delivered',
 ] as const;
 
 /** M58: the triggers only an outcome review applies; no order route and no order page offers them. */
@@ -97,8 +103,14 @@ export const REVIEW_ONLY_TRIGGERS: readonly OrderTrigger[] = [
   'review_return',
 ];
 
-/** M59: the triggers only a take-back's receipt applies; no order route and no order page offers them. */
-export const TAKEBACK_ONLY_TRIGGERS: readonly OrderTrigger[] = ['customer_return'];
+/**
+ * M59: the triggers only a take-back applies (its receipt, or an exchange's attach, D-1073); no
+ * order route and no order page offers them.
+ */
+export const TAKEBACK_ONLY_TRIGGERS: readonly OrderTrigger[] = [
+  'customer_return',
+  'exchange_delivered',
+];
 
 export type OrderTrigger = (typeof ORDER_TRIGGERS)[number];
 
@@ -408,6 +420,16 @@ export const TRANSITIONS: readonly OrderTransition[] = [
     effects: ['receive_customer_return'],
     requiresReason: false,
   },
+  // D-1073: an exchange parcel the courier called partly delivered, attached to the order it
+  // exchanged. Every piece of it is booked as kept already (`assertExchangeAttachable`), so its
+  // books are a full delivery's and only the status was wrong: no effect.
+  {
+    from: 'partially_delivered',
+    to: 'delivered',
+    trigger: 'exchange_delivered',
+    effects: [],
+    requiresReason: false,
+  },
 ];
 
 /**
@@ -623,6 +645,8 @@ function describeTrigger(trigger: OrderTrigger): string {
       return 'corrected to coming back';
     case 'customer_return':
       return 'taken back from the buyer';
+    case 'exchange_delivered':
+      return 'settled as a delivered exchange';
   }
 }
 

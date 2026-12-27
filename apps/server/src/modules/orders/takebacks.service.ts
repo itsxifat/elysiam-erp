@@ -9,6 +9,7 @@ import {
   add,
   assertDoorKeepsAPiece,
   assertExchangeAttachable,
+  assertScannedPiecesCounted,
   assertTakebackOpenable,
   businessDate,
   customerReturnMovesOrder,
@@ -590,6 +591,7 @@ export class TakebacksService implements ExchangeSwapHandler {
         );
         const items = [];
         for (const row of rows) {
+          const lines = await repo.orderLines(tx, orgId, row.id);
           let refusal: string | null = null;
           try {
             assertExchangeAttachable({
@@ -604,13 +606,13 @@ export class TakebacksService implements ExchangeSwapHandler {
                 advancePaidPoisha: poisha(BigInt(row.advance_paid_poisha)),
                 liveTakeback: await takebacks.hasLiveTakeback(tx, orgId, row.id),
                 reviewOpen: await this.reviewOpen(tx, orgId, row.id),
+                ...(await this.handedOverFacts(tx, orgId, row, lines)),
               },
             });
           } catch (error) {
             if (!(error instanceof TakebackError)) throw error;
             refusal = error.message;
           }
-          const lines = await repo.orderLines(tx, orgId, row.id);
           // D-1072: what the courier owes for its parcel, the door's default for what was collected.
           const parcel = await this.collections.collectionOf(tx, {
             orgId,
@@ -673,7 +675,8 @@ export class TakebacksService implements ExchangeSwapHandler {
    *    (`planExchangeAttach`, all it can be unless the agent says less).
    * 2. **B becomes the exchange order**: `exchange_of_order_id`, its discount less U and its advance
    *    U, its COD unchanged; the exchange's take-back opens on A, as a new exchange's does.
-   * 3. **Delivered already**, B swaps now, as its delivery would have (`beforeDelivery`): A becomes
+   * 3. **Delivered already** (or called partly delivered by its courier with every piece kept,
+   *    which `handedOver` makes delivered first, D-1073), B swaps now, as its delivery would have (`beforeDelivery`): A becomes
    *    `exchange`, the old pieces' sale reversed into P and their cost to Goods in transit. B's
    *    delivery journal booked its sale net of U and applied no advance, so
    *    `orderExchangeAttachedDraft` books the difference (Dr Customer advance U / Cr Sales revenue
@@ -705,6 +708,12 @@ export class TakebacksService implements ExchangeSwapHandler {
               advancePaidPoisha: poisha(BigInt(exchange.advance_paid_poisha)),
               liveTakeback: await takebacks.hasLiveTakeback(tx, orgId, exchange.id),
               reviewOpen: await this.reviewOpen(tx, orgId, exchange.id),
+              ...(await this.handedOverFacts(
+                tx,
+                orgId,
+                exchange,
+                await repo.orderLines(tx, orgId, exchange.id),
+              )),
             },
           });
         // Refused on what is read before any lock (ledger audit): two requests naming the same
@@ -722,15 +731,17 @@ export class TakebacksService implements ExchangeSwapHandler {
         const parcel = askedDoor
           ? await this.collections.collectionOf(tx, { orgId, orderId: input.exchangeOrderId })
           : null;
-        const candidate = await repo.lockOrderInScope(tx, orgId, input.exchangeOrderId, scope);
-        if (candidate === undefined) {
+        const locked = await repo.lockOrderInScope(tx, orgId, input.exchangeOrderId, scope);
+        if (locked === undefined) {
           throw new OrdersError('ORDER_NOT_FOUND', 'No such exchange order.');
         }
         const order = await repo.lockOrderInScope(tx, orgId, orderId, scope);
         if (order === undefined) throw new OrdersError('ORDER_NOT_FOUND', 'No such order.');
         await this.gate.check(tx, context, request, order, 'exchange');
-        await this.gate.check(tx, context, request, candidate, 'exchange');
-        await attachable(order, candidate);
+        await this.gate.check(tx, context, request, locked, 'exchange');
+        await attachable(order, locked);
+        await this.assertHubPiecesCounted(tx, orgId, order, locked, input);
+        const candidate = await this.handedOver(tx, context, request, order, locked);
         const plan = await this.planExchangeIn(tx, context, order, input);
         // Nothing but what the courier owes collected and no piece of B back: D-1070's attach.
         const atDoor =
@@ -865,6 +876,81 @@ export class TakebacksService implements ExchangeSwapHandler {
         return this.orderView(tx, orgId, fresh ?? order);
       }),
     );
+  }
+
+  /** An order's pieces and collection for the attach's check (D-1073). */
+  private async handedOverFacts(
+    tx: Tx,
+    orgId: string,
+    order: { readonly id: string; readonly status: string },
+    lines: readonly repo.OrderLineRow[],
+  ) {
+    return {
+      orderedPieces: lines.reduce((sum, line) => sum + line.qty, 0),
+      deliveredPieces: lines.reduce((sum, line) => sum + line.delivered_qty, 0),
+      returnedPieces: lines.reduce((sum, line) => sum + line.returned_qty, 0),
+      collectionDifferencePoisha:
+        order.status === 'partially_delivered'
+          ? await this.collectionDifference(tx, orgId, order)
+          : ZERO,
+    };
+  }
+
+  /**
+   * Every piece the hub scanned into the exchange order's own return is one this attach takes back
+   * (D-1073, ledger audit C1): one of its pieces refused at the door, or the original's old piece of
+   * the same item, which that return took for its own (W2). The exchange's inspection expects both.
+   */
+  private async assertHubPiecesCounted(
+    tx: Tx,
+    orgId: string,
+    order: repo.OrderRow,
+    exchangeOrder: repo.OrderRow,
+    input: ExchangeAttachInput,
+  ): Promise<void> {
+    const scanned = await this.station.unreceivedPieces(tx, { orgId, orderId: exchangeOrder.id });
+    if (scanned.length === 0) return;
+    const lines = [
+      ...(await repo.orderLines(tx, orgId, order.id)),
+      ...(await repo.orderLines(tx, orgId, exchangeOrder.id)),
+    ];
+    const skuOf = new Map(lines.map((line) => [line.id, line.sku_id]));
+    assertScannedPiecesCounted({
+      orderNo: exchangeOrder.order_no,
+      scanned,
+      takenBack: [...input.returnLines, ...(input.exchangeReturnLines ?? [])].flatMap((entry) => {
+        const skuId = skuOf.get(entry.orderLineId);
+        return skuId === undefined ? [] : [{ skuId, qty: entry.qty }];
+      }),
+    });
+  }
+
+  /**
+   * The exchange order as the attach takes it (D-1073). A courier calls an exchange parcel partly
+   * delivered when it hands it over (its rider brings the old pieces back), and before outcome
+   * reviews that word was booked, with every piece kept. `assertExchangeAttachable` checked just
+   * that, and that its whole COD was collected, so its books are a full delivery's already: it becomes `delivered` here, posting nothing
+   * and keeping its delivery date, and the attach goes on as with any delivered exchange order.
+   */
+  private async handedOver(
+    tx: Tx,
+    context: ActiveContext,
+    request: AuditableRequest,
+    original: repo.OrderRow,
+    exchangeOrder: repo.OrderRow,
+  ): Promise<repo.OrderRow> {
+    if (exchangeOrder.status !== 'partially_delivered') return exchangeOrder;
+    const moved = await this.transitions.move(
+      tx,
+      context,
+      request,
+      exchangeOrder,
+      'exchange_delivered',
+      {
+        reason: `Handed over as the exchange of ${original.order_no}; the courier called it partly delivered.`,
+      },
+    );
+    return moved.order;
   }
 
   /**
@@ -2129,7 +2215,11 @@ export class TakebacksService implements ExchangeSwapHandler {
    * delivery, a partial return or a review booked it. Read through the ledger's API, never its
    * tables (invariant 12). Only these journals touch Sales discounts on an order.
    */
-  private async collectionDifference(tx: Tx, orgId: string, order: repo.OrderRow): Promise<Poisha> {
+  private async collectionDifference(
+    tx: Tx,
+    orgId: string,
+    order: { readonly id: string },
+  ): Promise<Poisha> {
     const journals = [
       ...(await this.ledger.liveJournalsOf(tx, orgId, { type: 'order', id: order.id })),
     ];

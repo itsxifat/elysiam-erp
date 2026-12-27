@@ -41,6 +41,16 @@ export interface TakebackStation {
     },
   ): Promise<TakebackInspection>;
 
+  /**
+   * An order's own pieces scanned back into its courier return's inspection and not received yet,
+   * per SKU (accepted less taken out; D-1073). They are on the hub's table and still booked as the
+   * buyer's, and once the order is no return any more nothing can receive them.
+   */
+  unreceivedPieces(
+    tx: Tx,
+    input: { readonly orgId: string; readonly orderId: string },
+  ): Promise<readonly { readonly skuId: string; readonly qty: number }[]>;
+
   /** Cancel a cancelled take-back's unfinished inspection: its bag stops recording. */
   cancelInspection(
     tx: Tx,
@@ -67,6 +77,13 @@ export class TakebackStationRegistry {
     input: Parameters<TakebackStation['inspectionOf']>[1],
   ): Promise<TakebackInspection> {
     return (await this.station?.inspectionOf(tx, input)) ?? NONE;
+  }
+
+  async unreceivedPieces(
+    tx: Tx,
+    input: Parameters<TakebackStation['unreceivedPieces']>[1],
+  ): Promise<readonly { readonly skuId: string; readonly qty: number }[]> {
+    return (await this.station?.unreceivedPieces(tx, input)) ?? [];
   }
 
   async cancelInspection(

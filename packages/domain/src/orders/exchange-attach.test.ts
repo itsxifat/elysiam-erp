@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { poisha } from '../money/index.js';
 import {
   assertExchangeAttachable,
+  assertScannedPiecesCounted,
   exchangeAttachableDiscount,
   mayLeaveAttachLeftover,
   planExchangeAttach,
@@ -34,6 +35,10 @@ const candidate = (
   advancePaidPoisha: poisha(0n),
   liveTakeback: false,
   reviewOpen: false,
+  orderedPieces: 3,
+  deliveredPieces: 3,
+  returnedPieces: 0,
+  collectionDifferencePoisha: poisha(0n),
   ...overrides,
 });
 
@@ -64,12 +69,52 @@ describe('assertExchangeAttachable (D-1070)', () => {
     expect(attachable({ createdAt: new Date('2026-12-01T00:00:00Z') })).toThrow(/placed before/);
   });
 
-  it('refuses an exchange order already, and one partly delivered, ended or coming back', () => {
+  it('refuses an exchange order already, and one ended or coming back', () => {
     expect(attachable({ exchangeOfOrderId: original.id })).toThrow(/already an exchange/);
-    expect(attachable({ status: 'partially_delivered' })).toThrow(/partly delivered/);
     for (const status of ['cancelled', 'returned', 'return_in_transit', 'exchange'] as const) {
       expect(attachable({ status })).toThrow(/not an exchange that reached/);
     }
+  });
+
+  // D-1073: ELY-2612-00170, an exchange parcel its courier called partly delivered on handing it over.
+  it('takes one the courier called partly delivered when every piece of it was kept', () => {
+    expect(attachable({ status: 'partially_delivered' })).not.toThrow();
+    expect(
+      attachable({ status: 'partially_delivered', deliveredPieces: 2, returnedPieces: 1 }),
+    ).toThrow(/1 piece of ELY-2612-00367 already came back/);
+    expect(attachable({ status: 'partially_delivered', deliveredPieces: 2 })).toThrow(
+      /2 of its 3 pieces kept/,
+    );
+    // A rider who collected another amount may have taken a refused piece back (ledger audit W1).
+    for (const difference of [49_900n, -100n]) {
+      expect(
+        attachable({
+          status: 'partially_delivered',
+          collectionDifferencePoisha: poisha(difference),
+        }),
+      ).toThrow(/did not collect its COD exactly/);
+    }
+    // Its counts say nothing before a delivery: a parcel on its way has none kept yet.
+    expect(attachable({ status: 'shipped', deliveredPieces: 0 })).not.toThrow();
+    // An open review still goes first: a person is asking the buyer what they kept.
+    expect(attachable({ status: 'partially_delivered', reviewOpen: true })).toThrow(
+      /being reviewed/,
+    );
+  });
+
+  it('wants the pieces the hub already scanned back counted as back at the door', () => {
+    const check = (
+      scanned: { skuId: string; qty: number }[],
+      takenBack: { skuId: string; qty: number }[],
+    ) => {
+      return () => assertScannedPiecesCounted({ orderNo: 'ELY-2612-00367', scanned, takenBack });
+    };
+    expect(check([], [])).not.toThrow();
+    expect(check([{ skuId: 'x', qty: 1 }], [])).toThrow(/already scanned 1 piece of ELY/);
+    expect(check([{ skuId: 'x', qty: 2 }], [{ skuId: 'x', qty: 1 }])).toThrow(/1 piece/);
+    // Another item does not stand in for it; more than was scanned is the agent's own count.
+    expect(check([{ skuId: 'x', qty: 1 }], [{ skuId: 'y', qty: 3 }])).toThrow(/1 piece/);
+    expect(check([{ skuId: 'x', qty: 1 }], [{ skuId: 'x', qty: 2 }])).not.toThrow();
   });
 
   it('refuses an order holding money of its own, a take-back of its own or an open review', () => {
