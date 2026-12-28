@@ -5436,6 +5436,11 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   once and one failed (`camera.e2e.test.ts`, which times a twenty-second stop on a crowded machine), and
   its file passed alone. `pnpm e2e`: 36 passed. `catalog-stock.stack.ts`: 8 passed.
 - **Decisions:** D-1074, D-1075, D-1076.
+- **Deployed** to all three brands on 2026-12-28 (`96121029`), at the owner's word, with a dump of each
+  first (`pre-d1076-*`). No migration. Checked after, read only, on each brand's own data: every
+  grouping of the stock view holds the same pieces and value as the stock levels (Elysiam 7,427 pieces,
+  Orvo 449, Beownz 1,061), each answered in under 0.1 s; no error in the logs. The mother was not
+  redeployed (it reads nothing this changes).
   - **Auditors:** the ledger-auditor: 0 critical, 4 warnings, 5 notes. Fixed with tests: a damaged or
     in-transit row called everything "out"; "days left" took a piece that came back damaged for one to
     sell again; a reseller (no such account exists yet) could have read the brand's selling price and
