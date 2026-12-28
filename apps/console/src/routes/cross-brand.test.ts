@@ -1,7 +1,8 @@
 import { createRootRoute } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
 
-import { NAVIGATION, PALETTE_ACTIONS, PALETTE_PAGES } from '../shell/navigation.js';
+import { NAVIGATION, PALETTE_ACTIONS } from '../shell/navigation.js';
+import { PALETTE_PAGES } from '../shell/palette-pages.js';
 import { accountsRoutes } from './accounts/routes.js';
 import { analyticsRoutes } from './analytics/routes.js';
 

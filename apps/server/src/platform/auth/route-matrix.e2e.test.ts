@@ -336,6 +336,7 @@ const FIXTURES: Readonly<Record<string, () => Promise<Call> | Call>> = {
 const READS_SENT_AS_POSTS: ReadonlySet<string> = new Set([
   // M47 (D-843, D-845): the screen pop and the call log's search.
   'POST /v1/telephony/lookup',
+  'POST /v1/telephony/suggest',
   'POST /v1/telephony/caller-panel',
   'POST /v1/telephony/calls/search',
   // M50 (D-921): the order editor's offers quote, a POST for its basket, repeated as a person types.

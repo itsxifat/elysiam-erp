@@ -6,6 +6,8 @@ import type {
   CallerPanelOrder,
   CallerPanelPinnedNote,
   CustomerPinnedNoteAnswer,
+  PhoneSuggestAnswer,
+  PhoneSuggestion,
 } from '@elysium/contracts/telephony';
 
 import { api, request, ApiError, NetworkError } from '../../api.js';
@@ -120,6 +122,15 @@ export const placeCall = (target: CallTarget, acknowledge = false) =>
     target,
     acknowledge ? { [OWNER_ACK_HEADER]: '1' } : undefined,
   );
+
+export type { PhoneSuggestion };
+
+/**
+ * The dial pad's customers for part of a number or a name (D-1075): only those the viewer may
+ * open. A POST, so what was typed stays out of URLs and access logs.
+ */
+export const suggestCustomers = (q: string) =>
+  api.post<PhoneSuggestAnswer>('/v1/telephony/suggest', { q });
 
 export interface WrapUpInput {
   readonly result: CallResult;

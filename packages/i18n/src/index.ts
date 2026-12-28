@@ -50,6 +50,7 @@ import { en as courierEn, type CourierKey } from './locales/sections/courier.en.
 import { en as orderEditEn, type OrderEditKey } from './locales/sections/order-edit.en.js';
 import { en as staffEn, type StaffKey } from './locales/sections/staff.en.js';
 import { en as reviewsEn, type ReviewsKey } from './locales/sections/reviews.en.js';
+import { en as stockExploreEn, type StockExploreKey } from './locales/sections/stock-explore.en.js';
 import { en as takebacksEn, type TakebacksKey } from './locales/sections/takebacks.en.js';
 import {
   en as analyticsInsightsEn,
@@ -106,6 +107,7 @@ export type MessageKey =
   | StaffKey
   | ReviewsKey
   | TakebacksKey
+  | StockExploreKey
   | AnalyticsInsightsKey;
 export type {
   AccountKey,
@@ -114,6 +116,7 @@ export type {
   StaffKey,
   ReviewsKey,
   TakebacksKey,
+  StockExploreKey,
   AnalyticsInsightsKey,
   AliveKey,
   InboxKey,
@@ -170,6 +173,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     ...staffEn,
     ...reviewsEn,
     ...takebacksEn,
+    ...stockExploreEn,
     ...analyticsInsightsEn,
   },
 };

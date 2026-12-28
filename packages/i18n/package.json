@@ -89,6 +89,10 @@
       "types": "./dist/locales/sections/reviews.en.d.ts",
       "default": "./dist/locales/sections/reviews.en.js"
     },
+    "./locales/sections/stock-explore.en": {
+      "types": "./dist/locales/sections/stock-explore.en.d.ts",
+      "default": "./dist/locales/sections/stock-explore.en.js"
+    },
     "./locales/sections/takebacks.en": {
       "types": "./dist/locales/sections/takebacks.en.d.ts",
       "default": "./dist/locales/sections/takebacks.en.js"

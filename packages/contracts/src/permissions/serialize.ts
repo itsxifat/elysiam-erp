@@ -43,10 +43,14 @@ const PARTNER_ROLES: ReadonlySet<MembershipRole> = new Set<MembershipRole>([
   'investor',
 ]);
 
+/** Here as a partner alone: no staff role beside it (D-450). */
+export function isPartnerOnly(context: SerializeContext): boolean {
+  return !context.isSuperAdmin && context.roles.every((role) => PARTNER_ROLES.has(role));
+}
+
 /** A reseller with no staff role: the caller the allow-list is for. */
 function actsAsReseller(context: SerializeContext): boolean {
-  if (context.isSuperAdmin || !context.roles.includes('reseller')) return false;
-  return context.roles.every((role) => PARTNER_ROLES.has(role));
+  return context.roles.includes('reseller') && isPartnerOnly(context);
 }
 
 /**

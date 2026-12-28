@@ -32,6 +32,49 @@ export function nationalDigits(phone: string): string {
   return digits;
 }
 
+/** `০১৭১২` and full-width digits as `01712`: a number pasted out of a chat. */
+export function asciiDigits(text: string): string {
+  return text.replace(/[\u09E6-\u09EF\uFF10-\uFF19]/g, (digit) => {
+    const code = digit.charCodeAt(0);
+    return String(code - (code >= 0xff10 ? 0xff10 : 0x09e6));
+  });
+}
+
+/**
+ * What was typed into the dial pad as a number that can be called, or null while it is not a
+ * whole Bangladeshi mobile number (D-1075). Only for when Call may be pressed: the server's
+ * `normalizeBdPhone` decides what is dialled.
+ */
+export function dialableNumber(typed: string): string | null {
+  const text = asciiDigits(typed).trim();
+  if (!/^\+?[\d\s().-]+$/.test(text)) return null;
+  const national = nationalDigits(text.replace(/^00(?=[\s().-]*880)/, ''));
+  return /^01[13-9]\d{8}$/.test(national) ? national : null;
+}
+
+/**
+ * A number split around the part that was typed, so a suggestion can show why it is there. The
+ * whole number comes back as `before` when the typed text is not part of it (a name).
+ */
+export function matchedDigits(
+  national: string,
+  typed: string,
+): { readonly before: string; readonly match: string; readonly after: string } {
+  let digits = asciiDigits(typed)
+    .replace(/\D/g, '')
+    .replace(/^00(?=880)/, '');
+  // The country code, unless these are digits of the number itself (one ending in 8805).
+  if (digits.startsWith('880') && !national.includes(digits)) digits = `0${digits.slice(3)}`;
+  const at = digits === '' ? -1 : national.indexOf(digits);
+  return at === -1
+    ? { before: national, match: '', after: '' }
+    : {
+        before: national.slice(0, at),
+        match: digits,
+        after: national.slice(at + digits.length),
+      };
+}
+
 export function expectRingBack(phone: string, label: string): void {
   expected = { national: nationalDigits(phone), label, at: Date.now() };
   for (const listener of listeners) listener();

@@ -11,6 +11,8 @@ import { LookupService } from './lookup.service.js';
 import { MovementsService } from './movements.service.js';
 import { ReconcileService } from './reconcile.service.js';
 import { ProductStockController } from './product-stock.controller.js';
+import { StockExploreController } from './stock-explore.controller.js';
+import { StockExploreService } from './stock-explore.service.js';
 import { SkuStatusController } from './sku-status.controller.js';
 import { SkuStatusService } from './sku-status.service.js';
 import { LookupController, StockInHandController } from './stock-in-hand.controller.js';
@@ -44,6 +46,7 @@ import { LocationReferences } from './ports/location-references.port.js';
   // M38a: stock in hand and its window (D-602), and what a scanned code is (D-605).
   // M39a: deleting, archiving and restoring a location (D-629).
   // M39b: archive or restore many variants, with the stock-held guard (D-639).
+  // D-1076: the detailed stock view.
   controllers: [
     InventoryController,
     StockInHandController,
@@ -51,6 +54,7 @@ import { LocationReferences } from './ports/location-references.port.js';
     LocationDeletesController,
     SkuStatusController,
     ProductStockController,
+    StockExploreController,
   ],
   providers: [
     // M39a: what inventory holds about a SKU (D-621), and who else names a location (D-629).
@@ -62,6 +66,7 @@ import { LocationReferences } from './ports/location-references.port.js';
     LookupService,
     MovementsService,
     StockService,
+    StockExploreService,
     AdjustmentsService,
     TransfersService,
     CountsService,

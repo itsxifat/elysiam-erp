@@ -6,12 +6,14 @@ import type {
   PhoneCallPlaceInput,
   PhoneCallResult,
   PhoneCallWrapUpInput,
+  PhoneSuggestAnswer,
 } from '@elysium/contracts/telephony';
 import { withOrg, type Tx } from '@elysium/db';
 import { isNormalizableBdPhone, maskPhone, normalizeBdPhone } from '@elysium/domain';
 import {
   attemptNoteOf,
   customerPhoneFrom,
+  dialSearch,
   envoDialNumber,
   recordingIdFrom,
   storedNumber,
@@ -62,6 +64,9 @@ function ownerAcknowledged(request: AuditableRequest): boolean {
   const value = headers?.[OWNER_ACK_HEADER];
   return value === '1' || value === 'true';
 }
+
+/** The dial pad offers this many customers at most (D-1075). */
+const DIAL_SUGGESTIONS = 8;
 
 /** An inbound call answered in the browser is the newest from that number in these minutes. */
 const ANSWERED_WINDOW_MS = 3 * 60_000;
@@ -905,6 +910,36 @@ export class TelephonyCallsService {
         return callView(moved, await this.names(tx, context.orgId));
       });
     });
+  }
+
+  /**
+   * Customers for the dial pad while a person types (D-1075): part of a number or of a name, at
+   * most eight, and only buyers the person may open (D-740). Anything too short to search with,
+   * and a number of a buyer who is somebody else's, is answered with nothing: like `lookup`, the
+   * route tells nobody whose a number is.
+   */
+  async suggest(
+    context: ActiveContext,
+    request: object,
+    typed: string,
+  ): Promise<PhoneSuggestAnswer> {
+    scopeHasNoRowDimension(request, 'customers to call: the orders module scopes them (D-740)');
+    const search = dialSearch(typed);
+    if (search === null) return { items: [] };
+    return mapTelephonyErrors(() =>
+      withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => ({
+        items: (
+          await this.orders.dialSuggestions(tx, context.orgId, search, context, DIAL_SUGGESTIONS)
+        ).map((row) => ({
+          customerId: row.customerId,
+          name: row.name,
+          phone: row.phoneE164,
+          relation: row.relation,
+          orders: row.orders,
+          lastOrderAt: row.lastOrderAt?.toISOString() ?? null,
+        })),
+      })),
+    );
   }
 
   /**

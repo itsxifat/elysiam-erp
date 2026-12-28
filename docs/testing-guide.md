@@ -151,6 +151,10 @@ Sign in as **Org admin** for products, **Warehouse** for stock.
 4. **Stock** shows how many of each item are at each location; filter by location, category
    or low stock, and click a product to act on it. Quick buttons: Receive stock, Transfer,
    Adjust, Count stock.
+   - **Stock → Detailed view** shows how much each category holds. Press a category to see its
+     products, and a product to see its sizes. **Group by** and **Split by** turn the same stock
+     round (by location, size or colour); **Out of stock**, **Running out** and **Not selling**
+     narrow it.
 5. **Stock → Transfers**: one transfer sent the showroom its opening stock. Sign in as
    **Branch manager** and **Receive** a transfer at the showroom.
 6. **Stock → Adjustments**: one write-off (a torn T-shirt) is waiting for the org admin.

@@ -48,6 +48,7 @@ import {
   phoneCallPlaceSchema,
   phoneCallWrapUpSchema,
   phoneLookupQuerySchema,
+  phoneSuggestQuerySchema,
   telephonyAssignSchema,
   telephonyConnectionCreateSchema,
   telephonyConnectionUpdateSchema,
@@ -699,6 +700,12 @@ export const OPERATION_CATALOG: Readonly<Record<string, OperationSpec>> = {
     summary:
       "Who is calling: the buyer a number names (only one the caller may open, or whose call is on the caller's phone now) and their open orders.",
     body: named('PhoneLookup', phoneLookupQuerySchema),
+  },
+  'POST /v1/telephony/suggest': {
+    operationId: 'suggestPhoneCustomers',
+    summary:
+      'The dial pad: at most eight customers by part of a number or a name, only those the caller may open.',
+    body: named('PhoneSuggest', phoneSuggestQuerySchema),
   },
   'POST /v1/telephony/caller-panel': {
     operationId: 'phoneCallerPanel',

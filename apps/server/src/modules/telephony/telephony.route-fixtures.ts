@@ -138,6 +138,10 @@ export const TELEPHONY_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Cal
     url: '/v1/telephony/lookup',
     body: { phone: '01712345678' },
   }),
+  'POST /v1/telephony/suggest': () => ({
+    url: '/v1/telephony/suggest',
+    body: { q: '01712' },
+  }),
   'POST /v1/telephony/caller-panel': () => ({
     url: '/v1/telephony/caller-panel',
     body: { phone: '01712345678' },

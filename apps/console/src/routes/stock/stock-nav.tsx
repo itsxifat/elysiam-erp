@@ -10,12 +10,13 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { useT } from '../../i18n/locale.js';
+import '../../i18n/stock-explore.js';
 import '../../i18n/stock-tools.js';
 import { DEFAULT_PAGE_SIZE } from '../../lib/table-search.js';
 import { useStockT } from './messages.js';
 
 /**
- * The four stock screens, as tabs.
+ * The stock screens, as tabs.
  *
  * They live in the page rather than in the sidebar because `NAVIGATION` is M05's file
  * and is edited concurrently by other milestones in this working tree — M07's
@@ -46,6 +47,9 @@ export function StockNav() {
         activeOptions={{ exact: true }}
       >
         {st('stock.levels')}
+      </Link>
+      <Link to="/stock/explore" className={tab} activeProps={active}>
+        {t('sx.tab')}
       </Link>
       <Link to="/stock/adjustments" className={tab} activeProps={active}>
         {st('stock.adjustments')}

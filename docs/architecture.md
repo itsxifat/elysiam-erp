@@ -685,6 +685,23 @@ where org_id = $org and sku_id = $sku and location_id = $loc and on_hand - reser
 - **Stock already in hand** (M38a, D-602): while the brand's **opening stock window** is open (a new brand starts open), stock it already holds is entered per location at a cost per piece (> 0): `opening_balance` movements at that cost, blended into WAC exactly as a receipt, and one journal per entry, Dr Inventory / Cr Opening balance equity. Warehouse saves quantity-only drafts; `read:cost` prices and posts (D-005's split). An org admin closes the window once everything is counted in (audited); from then on it is refused (`OPENING_STOCK_CLOSED`, by the service, by `InventoryApi` for stock in hand and M14a's opening, and by triggers), and reopening is an `opening_stock_reopen` approval, for that close, a second admin decides (D-608). A brand that had already opened its books or moved stock when M38a arrived starts closed (migration 0114). Posting a draft repeats the pieces and location its poster read (`STOCK_IN_HAND_CHANGED` otherwise). A posted entry made by mistake is reversed while the window is open by an approved `stock_in_hand_reversal`: the same pieces out at the entry's cost (`adjustment_loss`) and the ledger's reversal of its journal, refused once a SKU averages to another cost, when an exact reversal is no longer possible; the window does not close while a reversal waits (D-602).
 - **A new product's first stock** is either stock in hand (while the window is open) or a supply receipt (supplier, cost per piece), from the new-product form or the product page (D-421, D-601). After the window closes, stock arrives only from suppliers, transfers, returns and approved adjustments.
 - **Low stock:** each SKU has a reorder level per location. Crossing it emits `stock.low`.
+- **The detailed stock view** (D-1076, Stock → Detailed view, `/stock/explore`,
+  `GET /v1/inventory/stock/explore`, `read Stock`): the same stock counted any way round by the pure
+  `exploreStock` (`@elysium/domain/inventory`).
+  - **Grouped by** category (a tree; a category holds everything below it), product, variant, location
+    or any attribute the brand uses (size, colour); **split across** the locations or an attribute's
+    values; **narrowed by** category, location, attribute value, words, and how it stands (in stock,
+    low, out, running out within 14 days, not selling).
+  - **On hand** counts every location, so the total agrees with the valuation and account 1300;
+    **available** is warehouses and showrooms less what orders hold. An archived or draft variant
+    counts only while pieces of it are held. Sold is dispatches and till sales, came back is customer
+    and till returns, over 7, 30 or 90 days; **days left** is what is available at the pace it went,
+    less what came back to a place it can be sold from (a piece back damaged is gone). A damaged or
+    in-transit location is never "out".
+  - It is read-only and stores nothing. Catalog facts come through `CATALOG_API`. The value at cost
+    goes through `serializeFor()`; a role without `read:cost` gets neither the figure nor an order
+    sorted by it. A caller who is only a partner (`isPartnerOnly`: a reseller) is refused: the view
+    carries the brand's own price and pace (§13).
 - **Worked WAC example (use it in tests):**
   - Starting position: on-hand 10 @ ৳500.00 (50,000 poisha).
   - Receive 30 @ ৳540.00.
@@ -2170,7 +2187,16 @@ inside a transaction (invariant 6).
 - **Recordings stay with Envo** (D-858): a call keeps Envo's `recording_url` only on the
   connection's own host; `calls/:id/recording` streams Envo's `/api/v1/recordings/<id>` with the
   key, outside any transaction, Range passed through, nothing stored. Envo's 404 is
-  `TELEPHONY_RECORDING_UNAVAILABLE`.
+  `TELEPHONY_RECORDING_UNAVAILABLE`. The console shows a **Play** button that opens the player at a
+  fixed width and starts it; starting one pauses the other (D-1074).
+- **The dial pad** (D-1075): in the top bar for a person with an extension, and on the Calls page
+  for everyone who may call. It takes a Bangladeshi mobile number, typed or tapped, and calls through
+  `POST calls` like every Call. While a number or a name is typed, `POST suggest` (`create
+PhoneCall`; the text only in the body, `no-store`, not audited) offers at most eight buyers with
+  those digits in any of their numbers (the numbers that begin so first) or those letters in their
+  name (`dialSearch` in the domain: three digits or two letters at least), only those the person may
+  open (`buyerReachScopeFor`, D-740).
+  Choosing one fills the number; Call or Enter dials.
 - **Wrap-ups** (D-859): after a call its person picks one of M41's five results (the domain's
   `suggestWrapUp` preselected), a note and a call-back time; set once on the call, and M41's
   attempt is recorded through `ORDERS_API` when the call's order is still callable.

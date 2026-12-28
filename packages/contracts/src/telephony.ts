@@ -182,6 +182,12 @@ export const phoneLookupQuerySchema = z
   .strict();
 
 /**
+ * What was typed into the dial pad (D-1075): part of a number or part of a name. Sent as a POST,
+ * so the number stays out of URLs and access logs (invariant 10).
+ */
+export const phoneSuggestQuerySchema = z.object({ q: z.string().trim().min(1).max(60) }).strict();
+
+/**
  * Whose caller panel (D-860): a phone (an incoming call's number), a customer, or a call. Sent as
  * a POST so the number stays out of URLs and access logs (invariant 10). `ordersCursor` asks for
  * the next page of the buyer's orders (the previous answer's `orders.nextCursor`).
@@ -300,6 +306,23 @@ export interface PhoneCallWrapUpAnswer {
  */
 export interface PhoneCallWrapUpsAnswer {
   readonly items: readonly PhoneCallView[];
+}
+
+/** One customer's number the dial pad offers (D-1075): only a buyer the viewer may open. */
+export interface PhoneSuggestion {
+  readonly customerId: string;
+  readonly name: string;
+  /** The number to dial, E.164. */
+  readonly phone: string;
+  /** Whose number it is to this customer (M48): their own, or a relative's and so on. */
+  readonly relation: string;
+  readonly orders: number;
+  readonly lastOrderAt: string | null;
+}
+
+/** `POST /v1/telephony/suggest`: at most eight, the numbers that begin so first. */
+export interface PhoneSuggestAnswer {
+  readonly items: readonly PhoneSuggestion[];
 }
 
 /** One of the buyer's orders in the caller panel: what the order screens show. */

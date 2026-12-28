@@ -6,12 +6,8 @@ import { useState, type ReactNode } from 'react';
 
 import { useAbility } from '../auth/session.js';
 import { useT } from '../i18n/locale.js';
-import {
-  navigableItems,
-  visiblePaletteActions,
-  visiblePalettePages,
-  type NavItem,
-} from './navigation.js';
+import { navigableItems, visiblePaletteActions, type NavItem } from './navigation.js';
+import { visiblePalettePages } from './palette-pages.js';
 import { applyTheme, isDark } from '../theme.js';
 
 /**

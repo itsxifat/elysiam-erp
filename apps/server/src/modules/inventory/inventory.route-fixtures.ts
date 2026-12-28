@@ -185,6 +185,7 @@ export const INVENTORY_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Cal
   'GET /v1/inventory/stock/products': () => ({
     url: `/v1/inventory/stock/products?productIds=${randomUUID()}`,
   }),
+  'GET /v1/inventory/stock/explore': () => ({ url: '/v1/inventory/stock/explore' }),
   'GET /v1/inventory/valuation': () => ({ url: '/v1/inventory/valuation' }),
   'GET /v1/inventory/movements': () => ({ url: '/v1/inventory/movements' }),
   'PUT /v1/inventory/reorder-levels': () => ({

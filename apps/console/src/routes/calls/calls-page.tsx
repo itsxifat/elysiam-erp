@@ -41,6 +41,7 @@ import {
 } from './api.js';
 import { CallState, DirectionMark, partyNumber, talkText, WrapUpCell } from './call-parts.js';
 import { openCallerPanel } from './caller-panel-store.js';
+import { DialPadButton } from './dial-pad.js';
 import { useTelT, type TelephonyKey, type TelT } from './messages.js';
 import { RecordingPlayer } from './recording-player.js';
 
@@ -99,7 +100,11 @@ function Calls() {
   const tab: Tab = tabs.includes(search.tab) ? search.tab : 'history';
   return (
     <div className="space-y-5">
-      <PageHeader title={t('tel.page.title')} description={t('tel.page.subtitle')} />
+      <PageHeader
+        title={t('tel.page.title')}
+        description={t('tel.page.subtitle')}
+        actions={<DialPadButton place="page" />}
+      />
       {tabs.length > 1 ? (
         <TabList label={t('tel.page.title')}>
           {tabs.map((value) => (

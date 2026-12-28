@@ -115,6 +115,8 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'GET /v1/inventory/stock',
   // M39b (D-642): the product list's stock column.
   'GET /v1/inventory/stock/products',
+  // D-1076: the detailed stock view.
+  'GET /v1/inventory/stock/explore',
   'GET /v1/inventory/valuation',
   'GET /v1/inventory/movements',
   'PUT /v1/inventory/reorder-levels',
@@ -723,6 +725,8 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'GET /v1/telephony/me',
   'GET /v1/telephony/phone/token',
   'POST /v1/telephony/lookup',
+  // D-1075: the dial pad's customers while a person types.
+  'POST /v1/telephony/suggest',
   'POST /v1/telephony/caller-panel',
   'POST /v1/telephony/calls',
   'POST /v1/telephony/calls/answered',

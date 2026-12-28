@@ -5409,3 +5409,44 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
     refuses, so its four tests do not run through. The test needs the label step (owner: claude).
   - `erp.beownz.com` has no DNS record (NXDOMAIN on 1.1.1.1 and 8.8.8.8, 2026-12-27); the server itself
     answers for it. Nobody has signed in there since October (owner: human, in Cloudflare).
+
+## 2026-12-28 · Recordings that can be heard, a dial pad, and the detailed stock view (D-1074 to D-1076)
+
+- **Asked:** the owner: why Envo's recordings cannot be heard in the ERP; a dial pad that suggests
+  customers' numbers while typing; a detailed stock view by category "and more ways to inspect".
+- **Found (recordings):** the server, the key and Envo all work (six of six fetched live on Elysiam,
+  read only; one is silent as Envo saved it). The player on the Calls page was 0 px wide, so there was
+  no Play to press. Now a Play button and a player of a fixed width.
+- **Built:** the dial pad (top bar and Calls page, `POST /v1/telephony/suggest`); Stock → Detailed view
+  (`GET /v1/inventory/stock/explore`, the pure `exploreStock`): category tree, product, variant,
+  location or any attribute, split across locations or an attribute, narrowed by place, size, words
+  and state, with days left. No migration.
+- **The first download** was at its 250.0 KB budget: the Ctrl K palette's page list moved into the
+  palette's own chunk (249.4 KB).
+- **Tests:** domain (`explore.test.ts` with property tests that every grouping adds up to the same
+  total, `dial.test.ts`); real Postgres (`stock-explore.e2e.test.ts`: agrees with the valuation, no
+  cost without `read:cost`, nothing of another brand; `telephony.e2e.test.ts`: who is suggested whom,
+  nothing audited); a browser on a stubbed API (`calls.spec.ts` plays a real sound at three widths,
+  `stock-explore.spec.ts`); the real stack (`catalog-stock.stack.ts`, its last step). Pictures in
+  `docs/review/calls-stock/`.
+- **Fixed on the way:** the inbox's auto-offer test (D-748) failed on the live code too: the minute
+  sweep handed its two agents conversations left waiting by earlier tests. The test now puts those away
+  first; the inbox itself was right.
+- **Verified:** every part of `pnpm verify`, run as parts and the suite in three shards: 5,304 passed at
+  once and one failed (`camera.e2e.test.ts`, which times a twenty-second stop on a crowded machine), and
+  its file passed alone. `pnpm e2e`: 36 passed. `catalog-stock.stack.ts`: 8 passed.
+- **Decisions:** D-1074, D-1075, D-1076.
+  - **Auditors:** the ledger-auditor: 0 critical, 4 warnings, 5 notes. Fixed with tests: a damaged or
+    in-transit row called everything "out"; "days left" took a piece that came back damaged for one to
+    sell again; a reseller (no such account exists yet) could have read the brand's selling price and
+    pace, and is now refused; no test booked a return or a till sale. From the notes: an ending like 0045
+    is searched as it is, and a bare `+880 1` asks nothing. Left as it is: a sales agent's suggestions
+    include the buyers of orders nobody has taken yet, as D-740 has it everywhere. Its re-check: 0
+    critical, 0 warnings, 3 notes, fixed.
+- **Speed**, read only on Elysiam's own data (1,232 costed variants, 7,900 movements, 2,899 buyers): the
+  stock query 4 ms, the widest dial search 15 ms.
+- **New dependencies:** none.
+- **Follow-ups:**
+  - Exporting the detailed stock view as a spreadsheet (owner: claude, if wanted).
+  - A silent recording is saved silent by Envo: worth a look on Envo's side if it happens often
+    (owner: human).

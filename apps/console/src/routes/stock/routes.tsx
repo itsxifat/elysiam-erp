@@ -68,5 +68,13 @@ export function stockRoutes<TRoot extends AnyRoute>(rootRoute: TRoot) {
     component: lazyRouteComponent(() => import('./stock-in-hand.js'), 'StockInHandPage'),
   });
 
-  return [levels, adjustments, transfers, counts, inHand] as const;
+  // D-1076: the detailed view. It reads its filters from the URL itself, with its own schema, so
+  // they travel in its chunk: the first download has no room left for them (M05 check 5).
+  const explore = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/stock/explore',
+    component: lazyRouteComponent(() => import('./stock-explore.js'), 'StockExplorePage'),
+  });
+
+  return [levels, adjustments, transfers, counts, inHand, explore] as const;
 }

@@ -51,6 +51,7 @@ export {
 export {
   assertNoCostFields,
   findCostFields,
+  isPartnerOnly,
   serializeFor,
   serializeForStorefront,
   withoutCostFields,

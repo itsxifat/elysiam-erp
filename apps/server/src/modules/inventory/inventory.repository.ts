@@ -1543,3 +1543,74 @@ export async function productStockTotals(
   `);
   return [...rows];
 }
+
+// --- the detailed stock view (D-1076) -------------------------------------------------------
+
+export interface StockPlaceRow extends Record<string, unknown> {
+  readonly sku_id: string;
+  readonly location_id: string;
+  readonly sellable: boolean;
+  readonly on_hand: number;
+  readonly reserved: number;
+  readonly reorder_level: number;
+  readonly wac_poisha: string;
+  readonly sold: number;
+  readonly returned: number;
+  readonly last_sold_on: string | null;
+}
+
+/**
+ * What each location in the caller's scope holds of each SKU, with what was sold and came back
+ * there since `soldSince` and when it last sold since `lookBackTo`. Sold is what left to a
+ * customer (`dispatch`, `pos_sale`), returned what they sent or brought back; transfers, counts
+ * and write-offs are neither.
+ */
+export async function stockPlaces(
+  tx: Tx,
+  orgId: string,
+  filters: {
+    readonly scope: SQL;
+    readonly locationId?: string | undefined;
+    /** Only these SKUs; every SKU when absent. */
+    readonly skuIds?: readonly string[] | undefined;
+    readonly soldSince: string;
+    readonly lookBackTo: string;
+  },
+): Promise<StockPlaceRow[]> {
+  const only = (column: SQL) =>
+    filters.skuIds === undefined
+      ? sql`true`
+      : sql`${column} = any (${sql.param([...filters.skuIds])}::uuid[])`;
+  const rows = await tx.execute<StockPlaceRow>(sql`
+    select sl.sku_id, sl.location_id, l.kind in ('warehouse', 'showroom') as sellable,
+           sl.on_hand, sl.reserved, sl.reorder_level,
+           coalesce(c.wac_poisha, 0)::text as wac_poisha,
+           coalesce(m.sold, 0)::int as sold, coalesce(m.returned, 0)::int as returned,
+           m.last_sold_on
+    from inventory.stock_levels sl
+    join org.locations l on l.org_id = sl.org_id and l.id = sl.location_id
+    left join inventory.sku_costs c on c.org_id = sl.org_id and c.sku_id = sl.sku_id
+    left join (
+      select sm.sku_id, sm.location_id,
+             -sum(sm.qty_delta) filter (
+               where sm.kind in ('dispatch', 'pos_sale')
+                 and sm.business_date >= ${filters.soldSince}::date) as sold,
+             sum(sm.qty_delta) filter (
+               where sm.kind in ('customer_return', 'pos_return')
+                 and sm.business_date >= ${filters.soldSince}::date) as returned,
+             (max(sm.business_date) filter (
+               where sm.kind in ('dispatch', 'pos_sale')))::text as last_sold_on
+      from inventory.stock_movements sm
+      where sm.org_id = ${orgId}
+        and sm.business_date >= ${filters.lookBackTo}::date
+        and sm.kind in ('dispatch', 'pos_sale', 'customer_return', 'pos_return')
+        and ${only(sql`sm.sku_id`)}
+      group by sm.sku_id, sm.location_id
+    ) m on m.sku_id = sl.sku_id and m.location_id = sl.location_id
+    where sl.org_id = ${orgId}
+      and ${filters.scope}
+      and ${filters.locationId === undefined ? sql`true` : sql`sl.location_id = ${filters.locationId}::uuid`}
+      and ${only(sql`sl.sku_id`)}
+  `);
+  return [...rows];
+}

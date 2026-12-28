@@ -1197,6 +1197,105 @@ export async function variantParts(
   );
 }
 
+export interface StockVariantRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly code: string;
+  readonly product_id: string;
+  readonly product_name: string;
+  readonly category_id: string | null;
+  readonly on_sale: boolean;
+  readonly price_poisha: string;
+  /** `M / Red`, as `variantLabels` writes it; empty for a plain SKU. */
+  readonly label: string;
+  /** Attribute id to value id. */
+  readonly attribute_values: Readonly<Record<string, string>>;
+}
+
+/** The brand's variants for the detailed stock view (D-1076), narrowed as it is filtered. */
+export async function stockVariants(
+  tx: Tx,
+  orgId: string,
+  filters: {
+    /** Part of a SKU code, a barcode or a product's name. */
+    readonly q?: string | undefined;
+    readonly categoryIds?: readonly string[] | undefined;
+    readonly productId?: string | undefined;
+    readonly valueId?: string | undefined;
+  },
+): Promise<StockVariantRow[]> {
+  const like = filters.q === undefined ? undefined : `%${escapeLike(filters.q)}%`;
+  const rows = await tx.execute<StockVariantRow>(sql`
+    select s.id, s.code, p.id as product_id, p.name as product_name, p.category_id,
+           s.status = 'active' and p.status = 'active' as on_sale,
+           s.price_poisha::text as price_poisha,
+           coalesce(v.label, '') as label,
+           coalesce(v.attribute_values, '{}'::jsonb) as attribute_values
+    from catalog.skus s
+    join catalog.products p on p.org_id = s.org_id and p.id = s.product_id
+    left join (
+      select sv.org_id, sv.sku_id,
+             jsonb_object_agg(sv.attribute_id, sv.value_id) as attribute_values,
+             string_agg(
+               av.label, ' / '
+               order by case a.kind::text when 'size' then 0 when 'colour' then 1 else 2 end,
+                        a.position, a.code
+             ) as label
+      from catalog.sku_values sv
+      join catalog.attributes a on a.org_id = sv.org_id and a.id = sv.attribute_id
+      join catalog.attribute_values av on av.org_id = sv.org_id and av.id = sv.value_id
+      where sv.org_id = ${orgId}
+      group by sv.org_id, sv.sku_id
+    ) v on v.org_id = s.org_id and v.sku_id = s.id
+    where s.org_id = ${orgId}
+      and ${
+        like === undefined
+          ? sql`true`
+          : sql`(s.code ilike ${like} or s.barcode ilike ${like} or p.name ilike ${like})`
+      }
+      and ${
+        filters.categoryIds === undefined
+          ? sql`true`
+          : sql`p.category_id = any (${sql.param([...filters.categoryIds])}::uuid[])`
+      }
+      and ${filters.productId === undefined ? sql`true` : sql`p.id = ${filters.productId}::uuid`}
+      and ${
+        filters.valueId === undefined
+          ? sql`true`
+          : sql`exists (select 1 from catalog.sku_values one
+              where one.org_id = s.org_id and one.sku_id = s.id
+                and one.value_id = ${filters.valueId}::uuid)`
+      }
+    order by p.name, s.code
+  `);
+  return [...rows];
+}
+
+/** The attributes at least one variant has a value of, and only the values in use (D-1076). */
+export async function attributesInUse(
+  tx: Tx,
+  orgId: string,
+): Promise<
+  { attribute_id: string; attribute_name: string; value_id: string; value_label: string }[]
+> {
+  const rows = await tx.execute<{
+    attribute_id: string;
+    attribute_name: string;
+    value_id: string;
+    value_label: string;
+  }>(sql`
+    select a.id as attribute_id, a.name as attribute_name, av.id as value_id,
+           av.label as value_label
+    from catalog.attributes a
+    join catalog.attribute_values av on av.org_id = a.org_id and av.attribute_id = a.id
+    where a.org_id = ${orgId}
+      and exists (select 1 from catalog.sku_values sv
+                  where sv.org_id = av.org_id and sv.value_id = av.id)
+    order by case a.kind::text when 'size' then 0 when 'colour' then 1 else 2 end,
+             a.position, a.code, av.position, av.code
+  `);
+  return [...rows];
+}
+
 /** A category and every category below it, through the maintained path (D-427). */
 export async function categorySubtree(
   tx: Tx,

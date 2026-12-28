@@ -7,3 +7,4 @@
 export * from './calls.js';
 export * from './envo.js';
 export * from './wrap-up.js';
+export * from './dial.js';

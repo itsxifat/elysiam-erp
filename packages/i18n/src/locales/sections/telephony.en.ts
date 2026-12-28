@@ -18,6 +18,26 @@ const en = {
   'tel.callAria': 'Call {phone}',
   'tel.ringingYou': 'Your phone is ringing. Pick up and the customer is dialled.',
 
+  // The dial pad (D-1075).
+  'tel.dial.open': 'Dial pad',
+  'tel.dial.title': 'Call a number',
+  'tel.dial.input': 'Number or customer’s name',
+  'tel.dial.placeholder': '01…, or a name',
+  'tel.dial.keys': 'Number keys',
+  'tel.dial.backspace': 'Delete the last digit',
+  'tel.dial.clear': 'Clear',
+  'tel.dial.suggestions': 'Customers',
+  'tel.dial.searching': 'Looking for customers…',
+  'tel.dial.none': 'No customer of yours matches. You can still call the number.',
+  'tel.dial.noneName': 'No customer of yours matches.',
+  'tel.dial.orders': '{count} orders',
+  'tel.dial.oneOrder': '1 order',
+  'tel.dial.noOrders': 'No orders yet',
+  'tel.dial.call': 'Call {name}',
+  'tel.dial.incomplete': 'Type a full mobile number, 01 and nine more digits, or pick a customer.',
+  'tel.dial.noExtension':
+    'You have no phone extension yet, so nothing would ring. A supervisor gives you one in Settings → Calls.',
+
   'tel.phone.title': 'Phone',
   'tel.phone.ext': 'Ext {extension}',
   'tel.phone.move':
@@ -170,6 +190,7 @@ const en = {
   'tel.notConnected': 'Not connected',
 
   'tel.rec.play': 'Play the recording',
+  'tel.rec.listen': 'Play',
   'tel.rec.none': 'No recording',
   'tel.rec.gone': 'Not on Envo any more',
 

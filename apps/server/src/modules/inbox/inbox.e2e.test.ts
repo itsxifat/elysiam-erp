@@ -1364,6 +1364,17 @@ describe('D-748: a new conversation offered like an order, to people who take me
     await deskOf(messages1, ['messages']);
     await deskOf(messages2, ['messages']);
     await deskOf(ordersOnly, ['orders']);
+    // The earlier tests' conversations still wait. The sweep, every minute, would offer them to
+    // these two, and a person holds one offer at a time: the conversations below would then wait
+    // their turn. Put away, so what is offered here is what this test sends.
+    await withSystem(
+      (tx) =>
+        tx.execute(sql`
+          update inbox.conversations set status = 'closed'
+          where org_id = ${ORG_A} and status = 'open' and assigned_to is null
+        `),
+      { orgId: ORG_A },
+    );
     await setWorkflow(true);
     try {
       // A new conversation is offered by the job the webhook queued, never to "orders only".

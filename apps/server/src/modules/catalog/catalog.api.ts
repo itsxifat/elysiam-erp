@@ -1,5 +1,5 @@
 import type { RequestContext, Tx } from '@elysium/db';
-import { poisha, variantKey } from '@elysium/domain';
+import { poisha, variantKey, type StockVariant } from '@elysium/domain';
 import { importSlug, type ImportProduct, type SkusRefs } from '@elysium/domain/migration';
 
 import { assertNotInternal, nextInternalBarcodes } from './barcodes.js';
@@ -48,6 +48,24 @@ export interface VariantParts {
   readonly size: string | null;
   readonly colour: string | null;
   readonly other: string | null;
+}
+
+/** What `stockCatalog` reads for the detailed stock view (D-1076). */
+export interface StockCatalog {
+  readonly categories: readonly {
+    readonly id: string;
+    readonly parentId: string | null;
+    readonly name: string;
+    readonly depth: number;
+  }[];
+  /** The chosen category and those below it, or null when none was chosen. */
+  readonly branch: readonly string[] | null;
+  readonly attributes: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly values: readonly { readonly id: string; readonly label: string }[];
+  }[];
+  readonly variants: readonly StockVariant[];
 }
 
 export interface CatalogApi {
@@ -139,6 +157,22 @@ export interface CatalogApi {
     orgId: string,
     skuIds: readonly string[],
   ): Promise<Map<string, VariantParts>>;
+
+  /**
+   * The catalog as the detailed stock view needs it (D-1076): every category in reading order,
+   * the attributes in use with their values, and the variants the filters leave. Any status: the
+   * view itself decides that an archived variant counts only while pieces of it are held.
+   */
+  stockCatalog(
+    tx: Tx,
+    orgId: string,
+    filters: {
+      readonly q?: string | undefined;
+      readonly categoryId?: string | undefined;
+      readonly productId?: string | undefined;
+      readonly valueId?: string | undefined;
+    },
+  ): Promise<StockCatalog>;
 
   /** A category's id and every id below it; empty when the brand has no such category. */
   categorySubtree(tx: Tx, orgId: string, categoryId: string): Promise<string[]>;
@@ -697,6 +731,64 @@ export class CatalogApiService implements CatalogApi {
     skuIds: readonly string[],
   ): Promise<Map<string, VariantParts>> {
     return repo.variantParts(tx, orgId, skuIds);
+  }
+
+  async stockCatalog(
+    tx: Tx,
+    orgId: string,
+    filters: {
+      readonly q?: string | undefined;
+      readonly categoryId?: string | undefined;
+      readonly productId?: string | undefined;
+      readonly valueId?: string | undefined;
+    },
+  ): Promise<StockCatalog> {
+    const categoryIds =
+      filters.categoryId === undefined
+        ? undefined
+        : await repo.categorySubtree(tx, orgId, filters.categoryId);
+    const categories = await repo.listCategories(tx, orgId);
+    const inUse = await repo.attributesInUse(tx, orgId);
+    const variants = await repo.stockVariants(tx, orgId, {
+      q: filters.q,
+      categoryIds,
+      productId: filters.productId,
+      valueId: filters.valueId,
+    });
+    const attributes = new Map<
+      string,
+      { id: string; name: string; values: { id: string; label: string }[] }
+    >();
+    for (const row of inUse) {
+      const attribute = attributes.get(row.attribute_id) ?? {
+        id: row.attribute_id,
+        name: row.attribute_name,
+        values: [],
+      };
+      attribute.values.push({ id: row.value_id, label: row.value_label });
+      attributes.set(row.attribute_id, attribute);
+    }
+    return {
+      categories: categories.map((row) => ({
+        id: row.id,
+        parentId: row.parent_id,
+        name: row.name,
+        depth: row.depth,
+      })),
+      branch: categoryIds ?? null,
+      attributes: [...attributes.values()],
+      variants: variants.map((row) => ({
+        skuId: row.id,
+        code: row.code,
+        label: row.label,
+        productId: row.product_id,
+        productName: row.product_name,
+        categoryId: row.category_id,
+        onSale: row.on_sale,
+        pricePoisha: BigInt(row.price_poisha),
+        values: new Map(Object.entries(row.attribute_values)),
+      })),
+    };
   }
 
   async categorySubtree(tx: Tx, orgId: string, categoryId: string): Promise<string[]> {

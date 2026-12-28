@@ -1091,6 +1091,36 @@ describe('the review: scope, reach, claims and retention', () => {
     expect(ringBack).toMatchObject({ customer: null, ringBack: { callId: click.id } });
   });
 
+  it('offers the dial pad customers by part of a number or a name, only those the agent may open', async () => {
+    interface Item {
+      customerId: string;
+      name: string;
+      phone: string;
+      orders: number;
+    }
+    const suggest = async (viewer: RoleClient, q: string) => {
+      const answer = await viewer.client.request('POST', '/v1/telephony/suggest', { body: { q } });
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(answer.headers['cache-control']).toBe('no-store');
+      return json<{ items: Item[] }>(answer).items;
+    };
+    const phones = (items: readonly Item[]) => items.map((item) => item.phone);
+    // The beginning, the international spelling, the end and the name all find the same buyer.
+    for (const typed of ['01912345', '+880 1912-345', '45670', 'Calle']) {
+      expect(phones(await suggest(salesB, typed)), typed).toContain('+8801912345670');
+      expect(phones(await suggest(manager, typed)), typed).toContain('+8801912345670');
+      // Sales C may not open them (their only order is sales B's): not offered, by any spelling.
+      expect(phones(await suggest(salesC, typed)), typed).not.toContain('+8801912345670');
+    }
+    const [first] = await suggest(salesB, '01912345670');
+    expect(first).toMatchObject({ name: 'Caller', phone: '+8801912345670' });
+    // Too little to search with asks nothing; a wildcard is a letter like any other.
+    expect(await suggest(manager, '01')).toEqual([]);
+    expect(await suggest(manager, '%%')).toEqual([]);
+    // Another brand's admin finds nobody of this brand.
+    expect(phones(await suggest(adminB, '01912345'))).not.toContain('+8801912345670');
+  });
+
   it('names the caller Envo shows on the agent’s own phone before call.started is applied', async () => {
     const lookup = (viewer: RoleClient) =>
       viewer.client
@@ -1156,6 +1186,7 @@ describe('the review: scope, reach, claims and retention', () => {
           select count(*)::int as n from audit.audit_log
           where org_id = ${ORG_A}
             and (action like 'http:POST /v1/telephony/lookup%'
+                 or action like 'http:POST /v1/telephony/suggest%'
                  or action like 'http:POST /v1/telephony/calls/search%')
         `),
       { orgId: ORG_A },

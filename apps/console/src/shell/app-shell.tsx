@@ -19,18 +19,18 @@ import { SidebarContent } from './sidebar.js';
 import { applyTheme, isDark } from '../theme.js';
 
 /*
- * The inbox is its own chunk, loaded as soon as the shell has rendered. It brings
- * the realtime socket client and the popover's positioning, about 29 KB gzipped
- * that the first page otherwise carried. Until it arrives the header shows the same
- * bell, inert, so nothing moves when it does.
+ * The inbox is its own chunk, with the dial pad beside it (D-1075), loaded as soon as the
+ * shell has rendered. It brings the realtime socket client and the popover's positioning,
+ * about 29 KB gzipped that the first page otherwise carried. Until it arrives the header
+ * shows the same bell, inert, so nothing moves when it does.
  *
  * The palette, the account menu and the phone's drawer follow the same rule (D-451):
  * each is a chunk the first screen does not wait for. The palette and the menu are
  * fetched as soon as the shell has painted, so the shortcut is live a moment later;
  * the drawer only when a phone opens it.
  */
-const NotificationInbox = lazy(() =>
-  import('./notifications.js').then((module) => ({ default: module.NotificationInbox })),
+const TopbarTools = lazy(() =>
+  import('./topbar-tools.js').then((module) => ({ default: module.TopbarTools })),
 );
 const loadPalette = () =>
   import('./command-palette.js').then((module) => ({ default: module.CommandPalette }));
@@ -289,7 +289,7 @@ function Topbar({
             </Button>
           }
         >
-          <NotificationInbox />
+          <TopbarTools />
         </Suspense>
 
         <Hint label={dark ? t('theme.toLight') : t('theme.toDark')}>

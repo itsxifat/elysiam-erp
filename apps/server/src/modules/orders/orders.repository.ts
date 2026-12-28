@@ -1,6 +1,8 @@
 import type { CourierBookingPolicy, ExchangeBookingPolicy } from '@elysium/contracts';
 import type { Tx } from '@elysium/db';
 import { scannedOrderParts } from '@elysium/domain/packing';
+import { escapeLike } from '@elysium/domain/storefront';
+import type { DialSearch } from '@elysium/domain/telephony';
 import { sql, type SQL } from 'drizzle-orm';
 
 /**
@@ -2400,6 +2402,56 @@ export async function customerReachableIn(
     where c.org_id = ${orgId} and c.id = ${customerId}
   `);
   return rows[0]?.reachable === true;
+}
+
+export interface DialSuggestionRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly name: string;
+  readonly phone_e164: string;
+  readonly relation: string;
+  readonly orders_total: number;
+  readonly last_order_at: string | null;
+}
+
+/**
+ * Customers for the dial pad (D-1075), by part of a number in use or part of a name: only those
+ * the viewer may open, by `customerReachableIn`'s rule, so an agent is offered no buyer the
+ * order desk would refuse them. A number search answers the numbers that match, a name search each
+ * person's first number. Numbers that begin so come first, then whoever ordered last.
+ */
+export async function dialSuggestions(
+  tx: Tx,
+  orgId: string,
+  search: DialSearch,
+  scope: SQL,
+  limit: number,
+): Promise<DialSuggestionRow[]> {
+  const matches =
+    search.kind === 'digits'
+      ? sql`p.phone_e164 like ${`%${search.digits}%`}`
+      : sql`c.name ilike ${`%${escapeLike(search.text)}%`} and not exists (
+          select 1 from sales.customer_phones better
+          where better.org_id = p.org_id and better.customer_id = p.customer_id
+            and better.retired_at is null and better.rank < p.rank)`;
+  const first =
+    search.kind === 'digits'
+      ? sql`p.phone_e164 like ${`${search.prefix}%`}`
+      : sql`c.name ilike ${`${escapeLike(search.text)}%`}`;
+  const rows = await tx.execute<DialSuggestionRow>(sql`
+    select c.id, c.name, p.phone_e164, p.relation, c.orders_total, c.last_order_at
+    from sales.customer_phones p
+    join sales.customers c on c.org_id = p.org_id and c.id = p.customer_id
+    where p.org_id = ${orgId} and p.retired_at is null and c.merged_into_customer_id is null
+      and ${matches}
+      and (
+        exists (select 1 from sales.orders o
+                where o.org_id = c.org_id and o.customer_id = c.id and ${scope})
+        or not exists (select 1 from sales.orders o
+                       where o.org_id = c.org_id and o.customer_id = c.id))
+    order by ${first} desc, c.last_order_at desc nulls last, p.rank, c.id
+    limit ${limit}
+  `);
+  return [...rows];
 }
 
 // --- M47: the caller panel (D-860) --------------------------------------------------------------

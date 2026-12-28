@@ -790,6 +790,11 @@ export const OPERATIONS = {
     ability: 'read:StockAdjustment',
   },
   getV1InventoryStock: { method: 'GET', path: '/v1/inventory/stock', ability: 'read:Stock' },
+  getV1InventoryStockExplore: {
+    method: 'GET',
+    path: '/v1/inventory/stock/explore',
+    ability: 'read:Stock',
+  },
   getV1InventoryStockInHand: {
     method: 'GET',
     path: '/v1/inventory/stock-in-hand',
@@ -2804,6 +2809,11 @@ export const OPERATIONS = {
     ability: 'authenticated',
   },
   stepDownSuperAdmin: { method: 'POST', path: '/v1/users/me/step-down', ability: 'update:User' },
+  suggestPhoneCustomers: {
+    method: 'POST',
+    path: '/v1/telephony/suggest',
+    ability: 'create:PhoneCall',
+  },
   switchOrg: { method: 'POST', path: '/v1/me/active-org', ability: 'authenticated' },
   takeInboxConversation: {
     method: 'POST',
@@ -3726,6 +3736,9 @@ export function createApiClient(runtime: ApiRuntime) {
     /** GET /v1/inventory/stock */
     getV1InventoryStock: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1InventoryStock, undefined, options),
+    /** GET /v1/inventory/stock/explore */
+    getV1InventoryStockExplore: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1InventoryStockExplore, undefined, options),
     /** GET /v1/inventory/stock-in-hand */
     getV1InventoryStockInHand: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1InventoryStockInHand, undefined, options),
@@ -6022,6 +6035,11 @@ export function createApiClient(runtime: ApiRuntime) {
     /** Give up your own super admin power at once; never the last super admin. */
     stepDownSuperAdmin: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.stepDownSuperAdmin, undefined, options),
+    /** The dial pad: at most eight customers by part of a number or a name, only those the caller may open. */
+    suggestPhoneCustomers: (
+      input: { readonly body: unknown },
+      options?: RequestOptions,
+    ): Promise<unknown> => request(runtime, OPERATIONS.suggestPhoneCustomers, input, options),
     /** Enter an organization for the rest of this session. */
     switchOrg: (input: { readonly body: SwitchOrg }, options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.switchOrg, input, options),

@@ -480,3 +480,83 @@ export function requestStockInHandReversal(
 ): Promise<{ approvalId: string; status: string }> {
   return api.post(`/v1/inventory/stock-in-hand/${id}/reverse`, { reason });
 }
+
+// --- the detailed view (D-1076) ---------------------------------------------------------------
+
+export type StockState = 'in' | 'low' | 'out' | 'soon' | 'idle';
+
+export interface StockFigures {
+  readonly products: number;
+  readonly variants: number;
+  readonly inStock: number;
+  readonly low: number;
+  readonly out: number;
+  readonly onHand: number;
+  readonly reserved: number;
+  /** Damaged or in transit, and promised to nobody. */
+  readonly unsellable: number;
+  readonly available: number;
+  readonly sold: number;
+  readonly returned: number;
+  readonly daysLeft: number | null;
+  readonly lastSoldOn: string | null;
+  /** Cost roles only (invariant 5). */
+  readonly stockValuePoisha?: string | undefined;
+  readonly retailValuePoisha: string;
+}
+
+export interface StockCell {
+  readonly onHand: number;
+  readonly available: number;
+  readonly sold: number;
+}
+
+export interface StockGroupRow {
+  readonly key: string;
+  readonly id: string | null;
+  readonly label: string | null;
+  readonly detail: string | null;
+  readonly depth: number;
+  readonly parentKey: string | null;
+  readonly hasChildren: boolean;
+  readonly own: boolean;
+  readonly skuId: string | null;
+  readonly productId: string | null;
+  readonly figures: StockFigures;
+  readonly shareBps: number;
+  readonly cells: Readonly<Record<string, StockCell>>;
+}
+
+export interface StockExplore {
+  readonly total: StockFigures;
+  readonly totalCells: Readonly<Record<string, StockCell>>;
+  /** The split's columns; `sellable` is false for a location nothing is sold from. */
+  readonly columns: readonly {
+    readonly key: string;
+    readonly label: string | null;
+    readonly sellable: boolean;
+  }[];
+  readonly rows: readonly StockGroupRow[];
+  readonly rowsTotal: number;
+  readonly days: number;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly filters: {
+    readonly categories: readonly {
+      readonly id: string;
+      readonly parentId: string | null;
+      readonly name: string;
+      readonly depth: number;
+    }[];
+    readonly attributes: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly values: readonly { readonly id: string; readonly label: string }[];
+    }[];
+    readonly locations: readonly StockLocation[];
+    readonly productName: string | null;
+  };
+}
+
+export const exploreStock = (params: Record<string, string | number | undefined>) =>
+  api.get<StockExplore>(`/v1/inventory/stock/explore${query(params)}`);

@@ -1,0 +1,100 @@
+/**
+ * The detailed stock view (D-1076; D-607's pattern): the English section, shipped with that page.
+ * No string names a brand: the console is white-label (M31).
+ */
+const en = {
+  'sx.tab': 'Detailed view',
+  'sx.title': 'Detailed stock view',
+  'sx.help':
+    'How much stock each category, product, size or place holds. Press a name to look inside it.',
+  'sx.caption': 'Stock by group',
+
+  'sx.by': 'Group by',
+  'sx.by.category': 'Category',
+  'sx.by.product': 'Product',
+  'sx.by.variant': 'Variant',
+  'sx.by.location': 'Location',
+  'sx.across': 'Split by',
+  'sx.across.none': 'Not split',
+  'sx.show': 'Show in the split',
+  'sx.show.available': 'Available',
+  'sx.show.onHand': 'On hand',
+  'sx.show.sold': 'Sold',
+
+  'sx.search': 'Product, SKU or barcode',
+  'sx.searchChip': 'Search',
+  'sx.anyCategory': 'All categories',
+  'sx.anyLocation': 'All locations',
+  'sx.anyValue': 'Any size or colour',
+  'sx.product': 'Product',
+  'sx.value': 'Size or colour',
+  'sx.days': 'Sales of the last',
+  'sx.days.7': '7 days',
+  'sx.days.30': '30 days',
+  'sx.days.90': '90 days',
+
+  'sx.state': 'Which stock',
+  'sx.state.all': 'Everything',
+  'sx.state.in': 'In stock',
+  'sx.state.low': 'Low',
+  'sx.state.out': 'Out of stock',
+  'sx.state.soon': 'Running out',
+  'sx.state.idle': 'Not selling',
+  'sx.state.in.help': 'Variants with at least one piece to sell.',
+  'sx.state.low.help': 'At or below the reorder level you set.',
+  'sx.state.out.help': 'On sale with nothing to sell.',
+  'sx.state.soon.help': 'At the pace of the days chosen, gone within 14 days.',
+  'sx.state.idle.help': 'In stock, and not one sold in the days chosen.',
+
+  'sx.trail': 'Category',
+  'sx.total': 'All of it',
+  'sx.none.category': 'No category',
+  'sx.none.value': 'Not set',
+  'sx.own': 'Directly in {name}',
+  'sx.expand': 'Show what is under {name}',
+  'sx.collapse': 'Hide what is under {name}',
+  'sx.expandAll': 'Open all',
+  'sx.collapseAll': 'Close all',
+  'sx.look': 'Look inside {name}',
+
+  'sx.fig.onHand': 'On hand',
+  'sx.fig.onHandHint': 'Products: {products}, variants: {variants}',
+  'sx.fig.available': 'Available to sell',
+  'sx.fig.availableHint': '{reserved} reserved for orders',
+  'sx.fig.availableAway': '{reserved} reserved, {away} damaged or in transit',
+  'sx.fig.out': 'Out of stock',
+  'sx.fig.outHint': '{low} more are low',
+  'sx.fig.sold': 'Sold in {days} days',
+  'sx.fig.soldHint': '{returned} came back',
+  'sx.fig.value': 'Stock value at cost',
+  'sx.fig.retail': 'Worth at selling price',
+
+  'sx.col.share': 'Share',
+  'sx.col.onHand': 'On hand',
+  'sx.col.reserved': 'Reserved',
+  'sx.col.away': 'Damaged or in transit',
+  'sx.col.available': 'Available',
+  'sx.col.products': 'Products',
+  'sx.col.variants': 'Variants',
+  'sx.col.low': 'Low',
+  'sx.col.out': 'Out',
+  'sx.col.status': 'Status',
+  'sx.col.sold': 'Sold',
+  'sx.col.returned': 'Came back',
+  'sx.col.daysLeft': 'Days left',
+  'sx.col.lastSold': 'Last sold',
+  'sx.col.value': 'Value at cost',
+  'sx.col.retail': 'Selling value',
+  'sx.notInYear': 'Not in a year',
+
+  'sx.emptyTitle': 'Nothing here',
+  'sx.emptyDetail': 'No stock matches these filters.',
+  'sx.errorTitle': 'The stock could not be loaded.',
+  'sx.errorDetail': 'Nothing was changed. Try again.',
+  'sx.pageStatus': 'Page {page} of {pages}',
+} as const;
+
+/** The keys of this section. */
+export type StockExploreKey = keyof typeof en;
+
+export { en };

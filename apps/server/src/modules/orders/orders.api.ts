@@ -43,6 +43,7 @@ import {
   type StaffPeriod,
   type TimelineItem,
 } from '@elysium/domain/staff-activity';
+import type { DialSearch } from '@elysium/domain/telephony';
 
 import type { AuditableRequest } from '../../platform/audit/audit.interceptor.js';
 import { AuditService } from '../../platform/audit/audit.service.js';
@@ -1116,6 +1117,18 @@ export interface OrdersApi {
     viewer: RequestContext,
   ): Promise<boolean>;
 
+  /**
+   * Customers for the dial pad (D-1075), by part of a number or of a name: at most `limit`, and
+   * only those the viewer may open (`customerReachable`'s rule).
+   */
+  dialSuggestions(
+    tx: Tx,
+    orgId: string,
+    search: DialSearch,
+    viewer: RequestContext,
+    limit: number,
+  ): Promise<readonly DialSuggestionFact[]>;
+
   /** The buyer an order is for, and the inbox conversation it was taken from (D-742). */
   inboxOrigin(tx: Tx, orgId: string, orderId: string): Promise<InboxOrderOrigin | undefined>;
 
@@ -1535,6 +1548,16 @@ export interface CustomerPanelFacts {
 }
 
 /** M42 (D-742): where an order came from, as far as the inbox cares. */
+/** One customer's number the dial pad offers (D-1075). */
+export interface DialSuggestionFact {
+  readonly customerId: string;
+  readonly name: string;
+  readonly phoneE164: string;
+  readonly relation: string;
+  readonly orders: number;
+  readonly lastOrderAt: Date | null;
+}
+
 export interface InboxOrderOrigin {
   readonly customerId: string;
   readonly customerPhoneE164: string;
@@ -3170,6 +3193,24 @@ export class OrdersApiService implements OrdersApi {
   ): Promise<boolean> {
     // A buyer the agent may open (D-740), not every buyer of an order they may read (D-725).
     return repo.customerReachableIn(tx, orgId, customerId, buyerReachScopeFor(viewer));
+  }
+
+  async dialSuggestions(
+    tx: Tx,
+    orgId: string,
+    search: DialSearch,
+    viewer: RequestContext,
+    limit: number,
+  ): Promise<readonly DialSuggestionFact[]> {
+    const rows = await repo.dialSuggestions(tx, orgId, search, buyerReachScopeFor(viewer), limit);
+    return rows.map((row) => ({
+      customerId: row.id,
+      name: row.name,
+      phoneE164: row.phone_e164,
+      relation: row.relation,
+      orders: Number(row.orders_total),
+      lastOrderAt: instant(row.last_order_at),
+    }));
   }
 
   async inboxOrigin(tx: Tx, orgId: string, orderId: string): Promise<InboxOrderOrigin | undefined> {

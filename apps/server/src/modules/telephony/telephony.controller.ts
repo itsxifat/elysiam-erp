@@ -20,6 +20,7 @@ import {
   phoneCallPlaceSchema,
   phoneCallWrapUpSchema,
   phoneLookupQuerySchema,
+  phoneSuggestQuerySchema,
   telephonyAssignSchema,
   telephonyConnectionCreateSchema,
   telephonyConnectionUpdateSchema,
@@ -231,6 +232,30 @@ export class TelephonyController {
       requireContext(request),
       request,
       parse(phoneLookupQuerySchema, body).phone,
+    );
+  }
+
+  /**
+   * The dial pad's customers while a person types (D-1075): a POST so what they typed stays out of
+   * URLs (invariant 10); a read, so no audit row. `no-store`: it answers names and phones.
+   */
+  @RequireAbility('create', 'PhoneCall')
+  @Post('suggest')
+  @HttpCode(200)
+  async suggest(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Body() body: unknown,
+  ) {
+    auditNothingChanged(
+      auditable(request),
+      'the dial pad reads customers; a POST only to keep the number out of URLs',
+    );
+    void reply.header('cache-control', 'no-store');
+    return this.calls.suggest(
+      requireContext(request),
+      request,
+      parse(phoneSuggestQuerySchema, body).q,
     );
   }
 

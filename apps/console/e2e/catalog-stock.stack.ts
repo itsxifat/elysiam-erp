@@ -295,3 +295,26 @@ test('the Stock page: by category, linked to the product, with quick actions', a
   await noBlockingViolations('import');
   await shot('10-import');
 });
+
+test('the detailed view: the category, its product, its variants, split by location (D-1076)', async () => {
+  page.setDefaultTimeout(15_000);
+  await page.goto('/stock');
+  await page.getByRole('link', { name: 'Detailed view' }).click();
+  await expect(page.getByRole('heading', { name: 'Detailed stock view', level: 1 })).toBeVisible();
+  const table = page.getByRole('table');
+  await table.getByRole('button', { name: CATEGORY, exact: true }).click();
+  await expect(page).toHaveURL(/category=/);
+
+  // The category's products, then the product's variants: what the product page showed.
+  await table.getByRole('button', { name: PRODUCT, exact: true }).click();
+  await expect(table.getByRole('row', { name: /M \/ Red/ })).toContainText('10');
+
+  // The same stock by place: 7 in the warehouse, 3 in the showroom.
+  await choose(page.getByLabel('Split by'), 'Location');
+  await expect(table.getByRole('columnheader', { name: SHOWROOM })).toBeVisible();
+  const mRed = table.getByRole('row', { name: /M \/ Red/ });
+  await expect(mRed).toContainText('7');
+  await expect(mRed).toContainText('3');
+  await noBlockingViolations('stock-explore');
+  await shot('11-detailed-view');
+});

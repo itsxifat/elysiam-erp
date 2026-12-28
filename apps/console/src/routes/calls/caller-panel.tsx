@@ -503,7 +503,7 @@ function Listen({ callId }: { readonly callId: string }) {
       </Button>
     );
   }
-  if (call.data !== undefined) return <RecordingPlayer call={call.data} />;
+  if (call.data !== undefined) return <RecordingPlayer call={call.data} startOpen />;
   if (call.isError) {
     return (
       <p role="alert" className="text-xs text-destructive">
