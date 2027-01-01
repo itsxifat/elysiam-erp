@@ -5484,7 +5484,8 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   - 16 parcels on their way were booked with a guessed thana, four of them in the wrong district
     (ELY-2612-01917, 01946, 02000, 02002): correct them in Steadfast's panel (owner: human).
   - ncom's form takes a phone that is no Bangladeshi mobile number, and the ERP refuses the order:
-    four since 2026-12-24 (ncom #1003, #1105, #1141, #1150) (owner: claude, if wanted).
+    four since 2026-12-24 (ncom #1003, #1105, #1141, #1150). Done 2027-01-01 in ncom (a157f7e, live):
+    its form and its order route refuse such a number, and a good one is saved as 01XXXXXXXXX.
   - An ncom order has no delivery zone, though ncom sends the one picked (`shippingMethodTitle`)
     (owner: claude, if wanted).
   - `erp.beownz.com` has no DNS record; the ERP behind it answers (owner: human).
