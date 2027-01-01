@@ -452,85 +452,62 @@ export function ncomDeliveryOutcome(status: number | null, attempt: number): Nco
 
 // --- addresses ------------------------------------------------------------------------------
 
-/** Old and new spellings of districts that ncom's free-text "city" may use. */
-const DISTRICT_ALIASES: Readonly<Record<string, string>> = {
-  chittagong: 'chattogram',
-  ctg: 'chattogram',
-  comilla: 'cumilla',
-  barisal: 'barishal',
-  bogra: 'bogura',
-  jessore: 'jashore',
-  chapainawabganj: 'chapai nawabganj',
-  'chapai nababganj': 'chapai nawabganj',
-  'cox s bazar': "cox's bazar",
-  coxsbazar: "cox's bazar",
-  netrokona: 'netrakona',
-  jhalakathi: 'jhalokati',
-  maulvibazar: 'moulvibazar',
-};
+/** The longest address line an order takes (`addressSchema`). */
+export const NCOM_ADDRESS_MAX = 500;
 
-const fold = (text: string): string =>
-  text
-    .toLowerCase()
-    .normalize('NFKC')
-    .replace(/[^\p{L}\p{N}' ]+/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-export interface NamedPlace {
-  readonly id: number;
-  readonly nameEn: string;
-  readonly nameBn: string;
+/** The parts of ncom's shipping address, in the order a person writes them. */
+export interface NcomAddress {
+  readonly address1?: unknown;
+  readonly address2?: unknown;
+  readonly area?: unknown;
+  readonly thana?: unknown;
+  readonly city?: unknown;
+  readonly district?: unknown;
+  readonly province?: unknown;
+  readonly postalCode?: unknown;
 }
+
+/** Letters, marks and digits only, lower case: marks are kept, they are Bangla's vowels. */
+const words = (text: string): string =>
+  ` ${text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim()} `;
 
 /**
- * The district a free-text address names (D-556): ncom sends a city and a province, never the
- * courier's district and thana ids the ERP's orders need. Exact names first (English or
- * Bangla, a few old spellings), then a district named anywhere in the text; null when none.
+ * The one written line an ncom order is delivered to (D-953, D-1078): what the shopper typed,
+ * the city after the street, and nothing the ERP worked out for itself. A part the line already
+ * says ("…, Dhanmondi, Dhaka" with the city "Dhaka") is not said twice. The street gives way
+ * first when the whole is too long, so the city is never the part that is cut.
+ *
+ * Empty when ncom sent no address at all: the caller says what to do about it.
  */
-export function matchDistrict(
-  texts: readonly (string | null | undefined)[],
-  districts: readonly NamedPlace[],
-): NamedPlace | null {
-  const folded = texts.map((text) => fold(text ?? '')).filter((text) => text !== '');
-  const canonical = (name: string): string => DISTRICT_ALIASES[name] ?? name;
-  for (const text of folded) {
-    const wanted = canonical(text);
-    const exact = districts.find(
-      (district) => fold(district.nameEn) === wanted || fold(district.nameBn) === wanted,
-    );
-    if (exact !== undefined) return exact;
+export function ncomAddressLine(address: NcomAddress): string {
+  const parts = [
+    address.address1,
+    address.address2,
+    address.area,
+    address.thana,
+    address.city,
+    address.district,
+    address.province,
+    address.postalCode,
+  ]
+    .map((part) => (typeof part === 'string' || typeof part === 'number' ? String(part) : ''))
+    .map((part) => part.trim().slice(0, NCOM_ADDRESS_MAX))
+    .map((part) => part.replace(/^[\s,]+|[\s,]+$/gu, ''))
+    .filter((part) => words(part).trim() !== '');
+  const [street = '', ...rest] = parts;
+  let said = words(street);
+  const added: string[] = [];
+  for (const part of rest) {
+    const wanted = words(part);
+    if (said.includes(wanted)) continue;
+    added.push(part);
+    said += wanted;
   }
-  const words = folded.join(' ');
-  const expanded = ` ${words
-    .split(' ')
-    .map((word) => canonical(word))
-    .join(' ')} `;
-  // Longest names first, so "Chapai Nawabganj" wins over a shorter name inside it.
-  const byLength = [...districts].sort((a, b) => b.nameEn.length - a.nameEn.length);
-  return (
-    byLength.find((district) => {
-      const en = fold(district.nameEn);
-      const bn = fold(district.nameBn);
-      return (
-        (en !== '' && expanded.includes(` ${en} `)) || (bn !== '' && expanded.includes(` ${bn} `))
-      );
-    }) ?? null
-  );
-}
-
-/** The thana of a district the address text names, longest name first; null when none does. */
-export function matchThana(
-  texts: readonly (string | null | undefined)[],
-  thanas: readonly NamedPlace[],
-): NamedPlace | null {
-  const words = ` ${texts.map((text) => fold(text ?? '')).join(' ')} `;
-  const byLength = [...thanas].sort((a, b) => b.nameEn.length - a.nameEn.length);
-  return (
-    byLength.find((thana) => {
-      const en = fold(thana.nameEn);
-      const bn = fold(thana.nameBn);
-      return (en !== '' && words.includes(` ${en} `)) || (bn !== '' && words.includes(` ${bn} `));
-    }) ?? null
-  );
+  const tail = added.map((part) => `, ${part}`).join('');
+  const room = Math.max(0, NCOM_ADDRESS_MAX - tail.length);
+  return `${street.slice(0, room).trimEnd()}${tail}`.slice(0, NCOM_ADDRESS_MAX);
 }

@@ -16,8 +16,7 @@ import {
 } from '@elysium/domain';
 import {
   availableForWeb,
-  matchDistrict,
-  matchThana,
+  ncomAddressLine,
   ncomCents,
   ncomCentsOf,
   ncomDeliveryOutcome,
@@ -48,7 +47,8 @@ import { NcomTransport } from './ncom.transport.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SAFE_ID = /^[!-~]{1,128}$/;
 const MAX_LINES = 100;
-const DHAKA_DISTRICT_NAME = 'Dhaka';
+/** The shortest address line the order desk takes (`addressSchema`). */
+const MIN_ADDRESS = 3;
 
 /** Who acts for ncom: on the order, in the audit log and on the outbox event it causes. */
 export const NCOM_ORDER_ACTOR = 'marketplace:ncom';
@@ -310,7 +310,7 @@ export class NcomOrdersService {
           : null;
       const forSomeoneElse = shipPhone !== null && shipPhone !== phone;
       const warnings = [...rebuilt.warnings];
-      const place = await this.placeOf(tx, address, warnings);
+      const addressLine = writtenAddress(address, warnings);
       const money = priced;
       if (money.foreignPoisha > 0n) {
         warnings.push(
@@ -346,10 +346,7 @@ export class NcomOrdersService {
         shipTo: {
           name: str(address.name, 200) || name,
           ...(forSomeoneElse && shipPhone !== null ? { phone: shipPhone } : {}),
-          districtId: place.districtId,
-          thanaId: place.thanaId,
-          ...(place.area === '' ? {} : { area: place.area }),
-          addressLine: place.addressLine,
+          addressLine,
         },
         lines: priced.ours.map((line) => ({
           skuId: line.skuId,
@@ -533,8 +530,8 @@ export class NcomOrdersService {
       if (priced.ours.length === 0) {
         return refuseEdit('it leaves no line this shop sells; cancel or edit it by hand.');
       }
-      const hasAddress = str(address.address1, 300) !== '' || str(address.city, 120) !== '';
-      const place = hasAddress ? await this.placeOf(tx, address, editWarnings) : null;
+      const addressLine =
+        ncomAddressLine(address) === '' ? null : writtenAddress(address, editWarnings);
       try {
         await tx.transaction(async (savepoint) => {
           await this.orders.editOrder(savepoint, actor, existing.order_id, {
@@ -545,15 +542,12 @@ export class NcomOrdersService {
             })),
             deliveryChargePoisha: priced.deliveryPoisha.toString(),
             discountPoisha: priced.discountPoisha.toString(),
-            ...(place === null
+            ...(addressLine === null
               ? {}
               : {
                   shipTo: {
                     ...(str(address.name, 200) === '' ? {} : { name: str(address.name, 200) }),
-                    districtId: place.districtId,
-                    thanaId: place.thanaId,
-                    ...(place.area === '' ? {} : { area: place.area }),
-                    addressLine: place.addressLine,
+                    addressLine,
                   },
                 }),
             ...(incoming.note === undefined ? {} : { notes: str(incoming.note, 2000) }),
@@ -1076,67 +1070,6 @@ export class NcomOrdersService {
     };
   }
 
-  /** The courier's district and thana for ncom's free-text address (D-556). */
-  private async placeOf(
-    tx: Tx,
-    address: Record<string, unknown>,
-    warnings: string[],
-  ): Promise<{
-    districtId: number;
-    thanaId: number;
-    districtName: string;
-    area: string;
-    addressLine: string;
-  }> {
-    const texts = [
-      str(address.district, 120),
-      str(address.city, 120),
-      str(address.province, 120),
-      str(address.address1, 300),
-      str(address.address2, 300),
-    ];
-    const districts = (await repo.districts(tx)).map((row) => ({
-      id: row.id,
-      nameEn: row.name_en,
-      nameBn: row.name_bn,
-    }));
-    let district = matchDistrict(texts, districts);
-    if (district === null) {
-      district =
-        districts.find((row) => row.nameEn === DHAKA_DISTRICT_NAME) ?? districts[0] ?? null;
-      warnings.push(
-        'The district could not be read from ncom’s address: check it before booking the courier.',
-      );
-    }
-    if (district === null) throw new Error('the geography is not seeded');
-    const thanas = (await repo.thanasOf(tx, district.id)).map((row) => ({
-      id: row.id,
-      nameEn: row.name_en,
-      nameBn: row.name_bn,
-    }));
-    let thana = matchThana([str(address.thana, 120), str(address.area, 120), ...texts], thanas);
-    if (thana === null) {
-      thana = thanas[0] ?? null;
-      warnings.push(
-        'The thana could not be read from ncom’s address: check it before booking the courier.',
-      );
-    }
-    if (thana === null) throw new Error('the district has no thanas');
-    const lineText = [str(address.address1, 300), str(address.address2, 300)]
-      .filter((part) => part !== '')
-      .join(', ');
-    return {
-      districtId: district.id,
-      thanaId: thana.id,
-      districtName: district.nameEn,
-      area: str(address.area, 160),
-      addressLine: (lineText.length >= 3
-        ? lineText
-        : `${lineText} ${district.nameEn}`.trim()
-      ).slice(0, 500),
-    };
-  }
-
   /** The first web location that holds every line, or null. */
   private async holdLocation(
     tx: Tx,
@@ -1196,6 +1129,18 @@ function matchVariant(
     if (byCode !== undefined) return byCode.id;
   }
   return candidates.length === 1 ? (candidates[0]?.id ?? null) : null;
+}
+
+/**
+ * The order's one written address line (D-953, D-1078): the shopper's own words with their city,
+ * and no district or thana. ncom sends neither, and a guessed one went out on the parcel: every
+ * Dhaka city address read "Savar", the first of the district's thanas.
+ */
+function writtenAddress(address: Record<string, unknown>, warnings: string[]): string {
+  const line = ncomAddressLine(address);
+  if (line.length >= MIN_ADDRESS) return line;
+  warnings.push('ncom sent no delivery address: ask the buyer for it before booking the courier.');
+  return ['No address given', line].filter((part) => part !== '').join(': ');
 }
 
 /** Where ncom listens for these: derived from its REST base, as the old site did. */

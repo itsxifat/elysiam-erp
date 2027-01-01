@@ -259,8 +259,11 @@ while "Take ncom's orders" is on (otherwise `503`).
   brand collects its own goods less their share plus the delivery. Lines from other shops are
   kept beside the order as "foreign items" with their value less their share, never sold or
   collected here.
-- **Address.** ncom's free text is matched to a district and thana (`matchDistrict`,
-  `matchThana`); what cannot be matched is kept as text with a warning on the order.
+- **Address.** The order keeps one written line (D-953, D-1078): `address1`, `address2`, `area`,
+  `thana`, `city`, `district`, `province` and `postalCode`, in that order, each only when the line
+  does not already say it (`ncomAddressLine`). No district or thana is worked out from it: what the
+  shopper typed is what the label and the courier get. An order with no address at all is filed as
+  "No address given" with a warning on it.
 - **Stock.** A matching hold becomes the order's stock; with none, the order is filed and its
   stock is taken when it is confirmed, like any order.
 - `order.updated` and `order.cancelled` carry `baseRevision` (the revision ncom last saw) and

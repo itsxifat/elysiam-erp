@@ -164,6 +164,21 @@ async function orderRow(orderId: string) {
   );
 }
 
+async function warningsOf(ncomId: string): Promise<string> {
+  return withSystem(
+    async (tx) =>
+      (
+        (
+          await tx.execute<{ warnings: string[] }>(sql`
+            select warnings from marketplace.ncom_orders
+            where org_id = ${ORG_A} and ncom_order_id = ${ncomId}
+          `)
+        )[0]?.warnings ?? []
+      ).join(' '),
+    { orgId: ORG_A },
+  );
+}
+
 beforeAll(async () => {
   harness = await startHttpHarness('marketplace');
   await applyOrderMigrations();
@@ -651,6 +666,94 @@ describe('orders ncom hands over', () => {
     expect(queued).toBe(0);
   });
 
+  it('files the address as the shopper typed it, with their city and no guessed thana (D-1078)', async () => {
+    const shipTo = async (orderId: string) =>
+      withSystem(
+        async (tx) =>
+          (
+            await tx.execute<{
+              ship_address_line: string;
+              ship_area: string | null;
+              ship_district_id: number | null;
+              ship_thana_id: number | null;
+            }>(sql`
+              select ship_address_line, ship_area, ship_district_id, ship_thana_id
+              from sales.orders where org_id = ${ORG_A} and id = ${orderId}
+            `)
+          )[0],
+        { orgId: ORG_A },
+      );
+    const money = { subtotal: 150_000, discount: 0, shipping: 6_000, total: 156_000 };
+    const send = async (id: string, shippingAddress: Record<string, unknown>) =>
+      handover(
+        {
+          topic: 'order.placed',
+          order: { ...order(id, [line(skuA, 1, 150_000)], money), shippingAddress },
+        },
+        id,
+      );
+
+    // Dhanmondi is none of the five Dhaka thanas in `ref`: this order used to read "Savar".
+    const id = randomUUID();
+    const placed = await send(id, {
+      name: 'Rahima Akter',
+      phone: '01712345678',
+      address1: 'House 5, Road 3, Dhanmondi',
+      address2: null,
+      city: 'Dhaka',
+      province: null,
+    });
+    expect(placed.status).toBe(201);
+    const orderId = placed.body.orderId as string;
+    expect(await shipTo(orderId)).toEqual({
+      ship_address_line: 'House 5, Road 3, Dhanmondi, Dhaka',
+      ship_area: null,
+      ship_district_id: null,
+      ship_thana_id: null,
+    });
+    expect(await warningsOf(id)).not.toMatch(/thana|district/);
+    // What the courier is given to write on the parcel.
+    const booking = await withOrg({ orgId: ORG_A, userId: admin.userId }, (tx) =>
+      harness.app.get<OrdersApi>(ORDERS_API).bookingSnapshot(tx, ORG_A, orderId),
+    );
+    expect(booking).toMatchObject({
+      addressLine: 'House 5, Road 3, Dhanmondi, Dhaka',
+      area: null,
+      thana: '',
+      district: '',
+    });
+
+    // A change of address on ncom replaces the line the same way.
+    const moved = await handover(
+      {
+        topic: 'order.updated',
+        baseRevision: 0,
+        revision: 1,
+        order: {
+          ...order(id, [line(skuA, 1, 150_000)], money),
+          shippingAddress: { address1: 'চকরিয়া পৌরসভা', city: 'কক্সবাজার' },
+        },
+      },
+      `${id}:u1`,
+    );
+    expect(moved).toEqual({ status: 200, body: { ok: true, revision: 1 } });
+    expect(await shipTo(orderId)).toMatchObject({
+      ship_address_line: 'চকরিয়া পৌরসভা, কক্সবাজার',
+      ship_district_id: null,
+      ship_thana_id: null,
+    });
+
+    // Nothing to deliver to: filed, and said so, never a place the shopper did not name.
+    const bare = randomUUID();
+    const filed = await send(bare, { name: 'Rahima Akter', phone: '01712345678' });
+    expect(filed.status).toBe(201);
+    expect(await shipTo(filed.body.orderId as string)).toMatchObject({
+      ship_address_line: 'No address given',
+      ship_district_id: null,
+    });
+    expect(await warningsOf(bare)).toMatch(/no delivery address/);
+  });
+
   it('records a gift ncom stores itself, and collects only the brand’s goods when ncom’s total carries others', async () => {
     const id = randomUUID();
     const placed = await handover(
@@ -772,21 +875,6 @@ describe('order intake, held to its money (the ledger audit)', () => {
             where org_id = ${ORG_A} and ncom_order_id = ${ncomId}
           `)
         )[0]?.n ?? 0,
-      { orgId: ORG_A },
-    );
-  }
-
-  async function warningsOf(ncomId: string): Promise<string> {
-    return withSystem(
-      async (tx) =>
-        (
-          (
-            await tx.execute<{ warnings: string[] }>(sql`
-              select warnings from marketplace.ncom_orders
-              where org_id = ${ORG_A} and ncom_order_id = ${ncomId}
-            `)
-          )[0]?.warnings ?? []
-        ).join(' '),
       { orgId: ORG_A },
     );
   }

@@ -8,9 +8,8 @@ import { ORDER_STATUSES } from '../orders/state.js';
 import {
   decodeNcomCursor,
   encodeNcomCursor,
-  matchDistrict,
-  matchThana,
   mergeNcomLines,
+  ncomAddressLine,
   ncomDeliveryOutcome,
   ncomHexEquals,
   ncomIdsFrom,
@@ -21,6 +20,7 @@ import {
   ncomSign,
   ncomSignatureHeader,
   ncomStatusFor,
+  NCOM_ADDRESS_MAX,
   NCOM_OUTBOX_MAX_ATTEMPTS,
   parseNcomSignatureHeader,
   verifyNcomSignature,
@@ -301,31 +301,69 @@ describe('the outbox’s answer to an attempt', () => {
   });
 });
 
-describe('a free-text address', () => {
-  const districts = [
-    { id: 47, nameEn: 'Dhaka', nameBn: 'ঢাকা' },
-    { id: 12, nameEn: 'Chattogram', nameBn: 'চট্টগ্রাম' },
-    { id: 70, nameEn: 'Chapai Nawabganj', nameBn: 'চাঁপাইনবাবগঞ্জ' },
-  ];
-
-  it('finds the district by name, by an old spelling, or inside the text', () => {
-    expect(matchDistrict(['Dhaka'], districts)?.id).toBe(47);
-    expect(matchDistrict(['chittagong'], districts)?.id).toBe(12);
-    expect(matchDistrict(['ঢাকা'], districts)?.id).toBe(47);
-    expect(matchDistrict([null, 'House 4, Road 2, Chapai Nawabganj Sadar'], districts)?.id).toBe(
-      70,
+describe('the one written address line (D-1078)', () => {
+  it('is what the shopper typed, with the city after the street', () => {
+    expect(ncomAddressLine({ address1: 'House 53, Road 15/A, Dhanmondi', city: 'Dhaka' })).toBe(
+      'House 53, Road 15/A, Dhanmondi, Dhaka',
     );
-    expect(matchDistrict(['Atlantis'], districts)).toBeNull();
+    expect(ncomAddressLine({ address1: 'বাকলিয়া, রাহাত্তার পুল', city: 'চট্টগ্রাম' })).toBe(
+      'বাকলিয়া, রাহাত্তার পুল, চট্টগ্রাম',
+    );
+    expect(
+      ncomAddressLine({
+        address1: ' Kazi Bari Road, ',
+        address2: '-',
+        area: 'Ward 4',
+        city: 'Feni',
+        province: 'Feni',
+        postalCode: 3900,
+      }),
+    ).toBe('Kazi Bari Road, Ward 4, Feni, 3900');
   });
 
-  it('finds the thana the address names, longest first', () => {
-    const thanas = [
-      { id: 1, nameEn: 'Mirpur', nameBn: 'মিরপুর' },
-      { id: 2, nameEn: 'Mirpur Model', nameBn: 'মিরপুর মডেল' },
-      { id: 3, nameEn: 'Dhanmondi', nameBn: 'ধানমন্ডি' },
-    ];
-    expect(matchThana(['House 5, Mirpur Model, Dhaka'], thanas)?.id).toBe(2);
-    expect(matchThana(['Road 27, dhanmondi'], thanas)?.id).toBe(3);
-    expect(matchThana(['Somewhere'], thanas)).toBeNull();
+  it('does not say a city twice, whatever its case and punctuation', () => {
+    for (const address1 of ['Gulshan 2, DHAKA', 'Gulshan 2, Dhaka-1212.', 'dhaka gulshan 2']) {
+      expect(ncomAddressLine({ address1, city: 'Dhaka' }).match(/dhaka/gi)).toHaveLength(1);
+    }
+    // A whole word only: "Dhakaiya" is not Dhaka.
+    expect(ncomAddressLine({ address1: 'Dhakaiya Para', city: 'Dhaka' })).toBe(
+      'Dhakaiya Para, Dhaka',
+    );
+  });
+
+  it('tells Bangla words apart by their vowels', () => {
+    // The old matcher dropped the vowel signs: "সেন্টার" (centre) read as "নাটোর" (Natore) and
+    // "ফোন" (phone) as "ফেনী" (Feni), and the order went to the wrong district.
+    expect(ncomAddressLine({ address1: 'গ্রেট ওয়াল শপিং সেন্টার', city: 'নাটোর' })).toBe(
+      'গ্রেট ওয়াল শপিং সেন্টার, নাটোর',
+    );
+    expect(ncomAddressLine({ address1: 'ফোন করে আসবেন', city: 'ফেনী' })).toBe(
+      'ফোন করে আসবেন, ফেনী',
+    );
+  });
+
+  it('is empty when ncom sent nothing to write', () => {
+    expect(ncomAddressLine({})).toBe('');
+    expect(ncomAddressLine({ address1: null, address2: ' - ', city: {} })).toBe('');
+  });
+
+  it('keeps the city when the street is too long, never goes past the limit, and adds no word', () => {
+    fc.assert(
+      fc.property(
+        fc.string({ unit: 'grapheme', maxLength: 700 }),
+        fc.string({ unit: 'grapheme', maxLength: 60 }),
+        (address1, city) => {
+          const line = ncomAddressLine({ address1, city });
+          expect(line.length).toBeLessThanOrEqual(NCOM_ADDRESS_MAX);
+          const typed = `${address1}, ${city}`;
+          if (line !== '' && typed.length <= NCOM_ADDRESS_MAX) {
+            for (const piece of line.split(', ')) expect(typed).toContain(piece);
+          }
+        },
+      ),
+    );
+    const long = ncomAddressLine({ address1: 'x'.repeat(900), city: 'Rangpur' });
+    expect(long).toHaveLength(NCOM_ADDRESS_MAX);
+    expect(long.endsWith(', Rangpur')).toBe(true);
   });
 });

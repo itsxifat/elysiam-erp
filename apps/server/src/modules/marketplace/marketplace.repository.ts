@@ -586,24 +586,3 @@ export async function claimEvent(
   `);
   return rows.length === 1;
 }
-
-// --- geography (ref, shared) ----------------------------------------------------------------
-
-export async function districts(
-  tx: Tx,
-): Promise<{ id: number; name_en: string; name_bn: string }[]> {
-  const rows = await tx.execute<{ id: number; name_en: string; name_bn: string }>(sql`
-    select id, name_en, name_bn from ref.districts order by id
-  `);
-  return [...rows];
-}
-
-export async function thanasOf(
-  tx: Tx,
-  districtId: number,
-): Promise<{ id: number; name_en: string; name_bn: string }[]> {
-  const rows = await tx.execute<{ id: number; name_en: string; name_bn: string }>(sql`
-    select id, name_en, name_bn from ref.thanas where district_id = ${districtId} order by id
-  `);
-  return [...rows];
-}
