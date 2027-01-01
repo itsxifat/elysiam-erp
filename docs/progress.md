@@ -5455,3 +5455,36 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   - Exporting the detailed stock view as a spreadsheet (owner: claude, if wanted).
   - A silent recording is saved silent by Envo: worth a look on Envo's side if it happens often
     (owner: human).
+
+## 2027-01-01 · An ncom order carries the address the shopper typed (D-1078)
+
+- **The owner:** "every order coming from ncom in elysiam erp geting a default address savar dhaka …
+  which side problem is it ncom or erp solve both and correct all previous data".
+- **Cause, in the ERP:** the connector still guessed a district and thana after D-953 took both off
+  every other channel. A thana it could not read became the district's first, and Dhaka's first of
+  five is Savar. 128 of Elysiam's 165 ncom orders had a guessed thana, 19 of them a guessed district
+  too; the guess went on the label and to Steadfast, and the shopper's city was dropped.
+- **ncom needed no change:** its copy of all 169 handovers is what the shoppers typed, and it reads
+  no address from the ERP's updates.
+- **Delivered:** `ncomAddressLine` writes one line (the address, then the city when the line does not
+  already say it); no district, thana or area; `matchDistrict` and `matchThana` removed.
+- **Repaired** on Elysiam's live data, through the app's tenancy and audit code: 165 orders, the city
+  added to 72, 128 orders' "could not be read" warnings removed, 165 `order.address_corrected` audit
+  rows; a second run changed nothing. Orvo and Beownz have no ncom orders. No staff edit had touched
+  an address. Nothing was sent to ncom or Steadfast.
+- **Verified:** every part of `pnpm verify`, run as parts, the suite in three shards: 5,309 passed,
+  3 skipped. New: the line's unit and property tests, and the handover over HTTP against real
+  Postgres, down to what the courier is given.
+- **Auditors:** not run: no money, stock, tenancy or permission rule changed.
+- **Decisions:** D-1078. **New dependencies:** none.
+- **Deployed** to all three brands on 2027-01-01 (`2fb18af4`), with a dump of each first
+  (`pre-d1078-*`). No migration. The mother was not redeployed (it reads nothing this changes), nor
+  the demo.
+- **Follow-ups:**
+  - 16 parcels on their way were booked with a guessed thana, four of them in the wrong district
+    (ELY-2612-01917, 01946, 02000, 02002): correct them in Steadfast's panel (owner: human).
+  - ncom's form takes a phone that is no Bangladeshi mobile number, and the ERP refuses the order:
+    four since 2026-12-24 (ncom #1003, #1105, #1141, #1150) (owner: claude, if wanted).
+  - An ncom order has no delivery zone, though ncom sends the one picked (`shippingMethodTitle`)
+    (owner: claude, if wanted).
+  - `erp.beownz.com` has no DNS record; the ERP behind it answers (owner: human).
