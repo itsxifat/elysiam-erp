@@ -795,6 +795,46 @@ export async function skuFacets(
   return [...rows];
 }
 
+/** The sizes some SKU carries, one row per code, in the brand's own order (D-1079). */
+export async function sizesInUse(
+  tx: Tx,
+  orgId: string,
+): Promise<{ code: string; label: string }[]> {
+  const rows = await tx.execute<{ code: string; label: string }>(sql`
+    select code, label from (
+      select distinct on (v.code)
+             v.code, v.label, a.position as list_position, a.code as list_code, v.position
+      from catalog.attribute_values v
+      join catalog.attributes a on a.org_id = v.org_id and a.id = v.attribute_id
+      where v.org_id = ${orgId} and a.kind = 'size'
+        and exists (
+          select 1 from catalog.sku_values sv where sv.org_id = v.org_id and sv.value_id = v.id
+        )
+      order by v.code, a.position, a.code
+    ) sizes
+    order by list_position, list_code, position, label
+  `);
+  return rows.map((row) => ({ code: row.code, label: row.label }));
+}
+
+/** The SKUs whose size is one of `codes`, whatever their status (D-1079). */
+export async function skuIdsBySizes(
+  tx: Tx,
+  orgId: string,
+  codes: readonly string[],
+): Promise<string[]> {
+  if (codes.length === 0) return [];
+  const rows = await tx.execute<{ sku_id: string }>(sql`
+    select distinct sv.sku_id
+    from catalog.sku_values sv
+    join catalog.attributes a on a.org_id = sv.org_id and a.id = sv.attribute_id
+    join catalog.attribute_values v on v.org_id = sv.org_id and v.id = sv.value_id
+    where sv.org_id = ${orgId} and a.kind = 'size'
+      and v.code = any (${sql.param([...codes])}::text[])
+  `);
+  return rows.map((row) => row.sku_id);
+}
+
 export async function skusByCodes(
   tx: Tx,
   orgId: string,

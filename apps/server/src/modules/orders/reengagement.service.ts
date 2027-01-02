@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
 import { withOrg, type Tx } from '@elysium/db';
-import { businessDate, poisha, takaParts } from '@elysium/domain';
+import { businessDate } from '@elysium/domain';
 import { lapsedSince } from '@elysium/domain/crm';
 import { audiencePhoneHashes, metaAudienceCsv } from '@elysium/domain/marketing';
 import { sql } from 'drizzle-orm';
@@ -14,6 +14,7 @@ import { EXPORT_ROW_LIMIT } from './buyers.service.js';
 import * as crm from './crm.repository.js';
 import {
   CSV_CONTENT_TYPE,
+  takaCell,
   toCsv,
   toXlsx,
   XLSX_CONTENT_TYPE,
@@ -70,19 +71,13 @@ const EXPORT_COLUMNS: readonly TabularColumn[] = [
   { header: 'Last order (Asia/Dhaka)', kind: 'date' },
 ];
 
-/** Exact taka with two decimals, as text: a float column would round somebody's money. */
-function taka(value: string): string {
-  const parts = takaParts(poisha(value));
-  return `${parts.negative ? '-' : ''}${String(parts.taka)}.${String(parts.poisha).padStart(2, '0')}`;
-}
-
 function exportCells(row: crm.LapsedRow): TabularCell[] {
   return [
     row.name,
     row.phone_e164,
     row.segment,
     row.delivered_count,
-    taka(row.ltv_poisha),
+    takaCell(row.ltv_poisha),
     row.last_order_on,
   ];
 }

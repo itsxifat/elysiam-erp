@@ -40,6 +40,23 @@ export interface Customer {
   readonly stats: CustomerStats;
 }
 
+/** A row of the Customers list: the customer, and the sizes they bought and kept (D-1079). */
+export interface CustomerRow extends Customer {
+  readonly sizes: readonly { readonly label: string; readonly units: number }[];
+}
+
+/** A size the brand sells: `code` is what the filter sends, `label` what it shows. */
+export interface CustomerSize {
+  readonly code: string;
+  readonly label: string;
+}
+
+export interface CustomerFilters {
+  readonly q?: string | undefined;
+  /** Size codes: customers who bought any of them. */
+  readonly sizes?: readonly string[] | undefined;
+}
+
 export interface BuyerProfile {
   readonly customer: Customer;
   readonly averageOrderPoisha: string | null;
@@ -95,8 +112,21 @@ function query(params: Record<string, string | number | undefined>): string {
   return text === '' ? '' : `?${text}`;
 }
 
-export const listCustomers = (q: string | undefined, limit: number, offset: number) =>
-  api.get<{ items: Customer[] }>(`/v1/customers${query({ q, limit, offset })}`);
+const customerParams = ({ q, sizes }: CustomerFilters) => ({ q, sizes: sizes?.join(',') });
+
+export const listCustomers = (filters: CustomerFilters, limit: number, offset: number) =>
+  api.get<{ items: CustomerRow[]; total: number }>(
+    `/v1/customers${query({ ...customerParams(filters), limit, offset })}`,
+  );
+
+export const listCustomerSizes = () => api.get<{ items: CustomerSize[] }>('/v1/customers/sizes');
+
+/** The file, opened by the browser with the cookie it already has (see the buyer export). */
+export const customersExportUrl = (filters: CustomerFilters, format: 'csv' | 'xlsx') =>
+  new URL(
+    `/v1/customers/export${query({ ...customerParams(filters), format })}`,
+    env.VITE_API_URL,
+  ).toString();
 
 /** Set (a date), clear (`null`) or leave (absent) a buyer's occasions. */
 export const updateOccasions = (

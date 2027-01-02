@@ -15,6 +15,13 @@ export const LAPSED_PAGE_SIZE = 50;
 /** A hand-edited address bar falls back to the default view rather than an error. */
 export const customerSearchSchema = z.object({
   q: z.string().trim().min(2).max(64).optional().catch(undefined),
+  /** Size codes (D-1079). A list, so that trousers' `32` stays text in the address. */
+  sizes: z
+    .array(z.string().regex(/^[A-Z0-9]{1,8}$/))
+    .min(1)
+    .max(50)
+    .optional()
+    .catch(undefined),
   page: z.coerce.number().int().min(1).max(4_000).catch(1).default(1),
 });
 export type CustomerSearch = z.infer<typeof customerSearchSchema>;

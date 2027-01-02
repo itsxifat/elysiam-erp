@@ -715,6 +715,10 @@ export const ORDERS_ROUTE_FIXTURES: Readonly<Record<string, () => Promise<Call> 
 
   'GET /v1/customers': () => ({ url: '/v1/customers' }),
 
+  'GET /v1/customers/sizes': () => ({ url: '/v1/customers/sizes' }),
+
+  'GET /v1/customers/export': () => ({ url: '/v1/customers/export?format=csv&sizes=M,L' }),
+
   'POST /v1/customers': () => ({
     url: '/v1/customers',
     // A fresh number per call, so every admitted role's create makes a new buyer rather than

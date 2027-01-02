@@ -95,7 +95,9 @@ Sign in as **Sales agent**.
 5. **Queue** lists orders nobody has taken yet. **Claim** one to make it yours.
 6. On an open order, **Record advance** records money a buyer paid ahead by bKash, Nagad
    or bank. Use a made-up transaction ID. Accounts must then check it (section 6).
-7. **Customers** lists buyers with their orders, deliveries and lifetime value.
+7. **Customers** lists buyers with their orders, deliveries and lifetime value. Press one or more
+   sizes under **Bought size** to keep only the buyers who bought any of them; **Export CSV** and
+   **Export Excel** (admins and marketing) download the list as filtered.
 8. **Cancel order** on an order that is not shipped asks for a reason and gives the stock
    back.
 

@@ -127,12 +127,39 @@ export const customerQuerySchema = z
   .object({
     /** A phone fragment, a name fragment, or a whole number. */
     q: z.string().trim().min(2).max(64).optional(),
+    /**
+     * Size codes, comma-separated or repeated (`sizes=M,XL`): customers who bought any of them
+     * and kept it, or have it on the way (D-1079).
+     */
+    sizes: z
+      .union([z.string(), z.array(z.string())])
+      .transform((value) => [
+        ...new Set(
+          (Array.isArray(value) ? value : value.split(',')).map((code) =>
+            code.trim().toUpperCase(),
+          ),
+        ),
+      ])
+      .pipe(
+        z
+          .array(z.string().regex(/^[A-Z0-9]{1,8}$/, 'A size is a code such as M or 42.'))
+          .min(1)
+          .max(50),
+      )
+      .optional(),
     limit: z.coerce.number().int().min(1).max(100).default(25),
     offset: z.coerce.number().int().min(0).max(100_000).default(0),
   })
   .strict();
 
 export type CustomerQuery = z.infer<typeof customerQuerySchema>;
+
+export const customerExportQuerySchema = customerQuerySchema
+  .omit({ limit: true, offset: true })
+  .extend({ format: z.enum(['csv', 'xlsx']).default('csv') })
+  .strict();
+
+export type CustomerExportQuery = z.infer<typeof customerExportQuerySchema>;
 
 export const createOrderLineSchema = z
   .object({

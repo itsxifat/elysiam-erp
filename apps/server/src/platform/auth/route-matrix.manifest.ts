@@ -383,6 +383,9 @@ export const ROUTE_MATRIX_MANIFEST: readonly string[] = [
   'POST /v1/orders/bulk-transition',
   'GET /v1/orders/documents',
   'GET /v1/customers/lookup',
+  // D-1079: the Customers list's sizes, and the list as a file.
+  'GET /v1/customers/sizes',
+  'GET /v1/customers/export',
   'GET /v1/delivery-zones/areas',
   'GET /v1/buyers',
   'GET /v1/buyers/export',

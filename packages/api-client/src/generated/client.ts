@@ -635,7 +635,13 @@ export const OPERATIONS = {
     path: '/v1/customers/{id}/profile',
     ability: 'read:Customer',
   },
+  getV1CustomersExport: {
+    method: 'GET',
+    path: '/v1/customers/export',
+    ability: 'export:BuyerExport',
+  },
   getV1CustomersLookup: { method: 'GET', path: '/v1/customers/lookup', ability: 'read:Customer' },
+  getV1CustomersSizes: { method: 'GET', path: '/v1/customers/sizes', ability: 'read:Customer' },
   getV1DeliveryZones: { method: 'GET', path: '/v1/delivery-zones', ability: 'read:Catalog' },
   getV1DeliveryZonesAreas: {
     method: 'GET',
@@ -3551,9 +3557,15 @@ export function createApiClient(runtime: ApiRuntime) {
       input: { readonly path: { readonly id: string } },
       options?: RequestOptions,
     ): Promise<unknown> => request(runtime, OPERATIONS.getV1CustomersByIdProfile, input, options),
+    /** GET /v1/customers/export */
+    getV1CustomersExport: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1CustomersExport, undefined, options),
     /** GET /v1/customers/lookup */
     getV1CustomersLookup: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1CustomersLookup, undefined, options),
+    /** GET /v1/customers/sizes */
+    getV1CustomersSizes: (options?: RequestOptions): Promise<unknown> =>
+      request(runtime, OPERATIONS.getV1CustomersSizes, undefined, options),
     /** GET /v1/delivery-zones */
     getV1DeliveryZones: (options?: RequestOptions): Promise<unknown> =>
       request(runtime, OPERATIONS.getV1DeliveryZones, undefined, options),

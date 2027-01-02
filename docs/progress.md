@@ -5489,3 +5489,35 @@ test`). Elysiam had one packing open at the deploy, which finishes the old way (
   - An ncom order has no delivery zone, though ncom sends the one picked (`shippingMethodTitle`)
     (owner: claude, if wanted).
   - `erp.beownz.com` has no DNS record; the ERP behind it answers (owner: human).
+
+## 2027-01-02 · Customers by the sizes they bought, and the list as a file (D-1079)
+
+- **Asked:** the client: filter customers by one or more purchased sizes (M to 5XL) from their
+  purchase history, and export the filtered list, for size-specific campaigns.
+- **Built:** on the Customers page, the brand's sizes as buttons (any of those pressed matches), a
+  Sizes bought column, the total, and Export CSV and Export Excel for admins and marketing.
+  `GET /v1/customers?sizes=`, `/v1/customers/sizes` and `/v1/customers/export`; the catalog's
+  `sizes` and `skuIdsBySizes`; `ON_THE_WAY_STATUSES` in the domain. No migration.
+- **What counts:** a piece on the way, or delivered and kept. Refused, returned, swapped and
+  cancelled pieces do not, so the figures are lower than the buyer list's under Orders.
+- **On live data** (read only, 2027-01-02): M to 5XL matches 2,207 customers on Elysiam (L 668,
+  XL 623, M 401, XXL 369, 3XL 176, 4XL 148, 5XL 130) and 52 on Orvo; eight counts took 0.14 s.
+  Beownz has no orders yet. Nobody has opted out of offers.
+- **Tests:** real Postgres (`customer-list.e2e.test.ts`, 14: each way a size is kept, refused,
+  returned, swapped or cancelled, each role's reach, the file, its audit row); a browser on a stubbed
+  API (`customer-sizes.spec.ts`, 3, at 1440 and 390 px; pictures in `docs/review/customer-sizes/`);
+  the CRM and buyer suites; the full role matrix. Full `pnpm verify` not run (minimal tests until
+  final, D-758): typecheck, lint, format and every `check:*` but the schema drift (no schema change)
+  passed. The first download is 249.6 KB of 250.
+- **Auditors:** ledger-auditor: 0 critical, 3 warnings, all fixed with tests: the list had begun to
+  return every customer's email; a sales agent could learn a size from a colleague's undelivered
+  order; the reach of a branch manager and of a shared buyer had no test.
+- **Decisions:** D-1079. **New dependencies:** none.
+- **Not deployed:** waiting for the owner's go-ahead.
+- **Follow-ups:**
+  - Elysiam and Beownz call 2XL `XXL`, Orvo `2XL`: rename the label in Catalog if the client wants
+    one word (owner: human).
+  - A customer who opted out and then changed their primary number is still in this file and the
+    lapsed buyers', which match the number that opted out (owner: claude).
+  - The All buyers tab is not shown as the open one on the Customers page, as before this change
+    (owner: claude).

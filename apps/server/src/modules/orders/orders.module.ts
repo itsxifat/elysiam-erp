@@ -10,6 +10,7 @@ import { AdvancesController } from './advances.controller.js';
 import { AdvancesService } from './advances.service.js';
 import { BuyerCreditService } from './buyer-credit.service.js';
 import { BuyersService } from './buyers.service.js';
+import { CustomerListService } from './customer-list.service.js';
 import { CustomersService } from './customers.service.js';
 import { DeskService } from './desk.service.js';
 import { DocumentsService } from './documents.service.js';
@@ -172,6 +173,8 @@ import { CustomerNumbersService } from './numbers.service.js';
     // M16: the buyer profile and the re-engagement list — screens, like the buyer list.
     BuyerProfileService,
     ReengagementService,
+    // D-1079: the Customers list with its size filter, and its file.
+    CustomerListService,
     { provide: ORDERS_API, useClass: OrdersApiService },
     // M41: the owner's gate on every desk write, and auto-assign (D-710, D-717).
     OwnershipGate,

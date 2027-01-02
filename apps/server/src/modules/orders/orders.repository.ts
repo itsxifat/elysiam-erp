@@ -60,7 +60,7 @@ export interface CustomerRow extends Record<string, unknown> {
  * normalise to ISO 8601 (§23), which is what `isoOf` in `orders.service.ts` does.
  */
 
-const CUSTOMER_COLUMNS = sql`c.id, c.phone_e164, c.name, c.email, c.birthday, c.anniversary, c.gender,
+export const CUSTOMER_COLUMNS = sql`c.id, c.phone_e164, c.name, c.email, c.birthday, c.anniversary, c.gender,
   c.age_band, c.profession, c.tags, c.notes, c.orders_total, c.delivered_count,
   c.returned_count, c.cancelled_count, c.ltv_poisha, c.first_order_at, c.last_order_at,
   c.merged_into_customer_id`;

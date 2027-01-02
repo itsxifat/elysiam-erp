@@ -1,5 +1,7 @@
 import { crc32, deflateRawSync } from 'node:zlib';
 
+import { poisha, takaParts } from '@elysium/domain';
+
 /**
  * CSV and XLSX for the buyer list export (M11 Build list; acceptance check 2).
  *
@@ -31,6 +33,12 @@ export interface TabularColumn {
 }
 
 export type TabularCell = string | number | null;
+
+/** Exact taka with two decimals, as text: a float column would round somebody's money. */
+export function takaCell(value: string): string {
+  const parts = takaParts(poisha(value));
+  return `${parts.negative ? '-' : ''}${String(parts.taka)}.${String(parts.poisha).padStart(2, '0')}`;
+}
 
 const FORMULA_LEAD = /^[=+\-@\t\r]/;
 

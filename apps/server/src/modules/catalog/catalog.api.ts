@@ -50,6 +50,13 @@ export interface VariantParts {
   readonly other: string | null;
 }
 
+/** A size the brand sells, for picking customers by it (D-1079). */
+export interface CatalogSize {
+  /** The value's code (`XL`, `32`), the same size in every size list. */
+  readonly code: string;
+  readonly label: string;
+}
+
 /** What `stockCatalog` reads for the detailed stock view (D-1076). */
 export interface StockCatalog {
   readonly categories: readonly {
@@ -115,6 +122,16 @@ export interface CatalogApi {
    * category, comes back with null there; an unknown id is simply absent.
    */
   skuFacets(tx: Tx, orgId: string, ids: readonly string[]): Promise<SkuFacets[]>;
+
+  /**
+   * Every size some SKU has, in the order the brand lists them (D-1079). A code in two size
+   * lists (men's `M` and women's `M`) is one size here. An archived size stays while a SKU
+   * carries it: it is still in what people bought.
+   */
+  sizes(tx: Tx, orgId: string): Promise<CatalogSize[]>;
+
+  /** The SKUs, of any status, whose size is one of these codes (D-1079). */
+  skuIdsBySizes(tx: Tx, orgId: string, codes: readonly string[]): Promise<string[]>;
 
   /** SKU ids by code, any status (M14a's opening stock). An unknown code is absent. */
   skusByCodes(tx: Tx, orgId: string, codes: readonly string[]): Promise<Map<string, string>>;
@@ -608,6 +625,14 @@ export class CatalogApiService implements CatalogApi {
       categoryName: row.category_name,
       sizeLabel: row.size_label,
     }));
+  }
+
+  async sizes(tx: Tx, orgId: string): Promise<CatalogSize[]> {
+    return repo.sizesInUse(tx, orgId);
+  }
+
+  async skuIdsBySizes(tx: Tx, orgId: string, codes: readonly string[]): Promise<string[]> {
+    return repo.skuIdsBySizes(tx, orgId, [...new Set(codes)]);
   }
 
   async skusByCodes(tx: Tx, orgId: string, codes: readonly string[]): Promise<Map<string, string>> {

@@ -26,6 +26,7 @@ import { RequireAbility } from '../../platform/auth/abilities.js';
 import { scopeHasNoRowDimension } from '../../platform/auth/scope.js';
 import { requireContext } from '../../platform/http/context.js';
 import { BuyersService } from './buyers.service.js';
+import { CustomerListService } from './customer-list.service.js';
 import { CustomersService } from './customers.service.js';
 import { DeskService } from './desk.service.js';
 import { DocumentsService } from './documents.service.js';
@@ -47,6 +48,7 @@ import {
   createCustomerSchema,
   createOrderSchema,
   customerLookupSchema,
+  customerExportQuerySchema,
   customerQuerySchema,
   deliverOrderSchema,
   documentQuerySchema,
@@ -615,13 +617,14 @@ export class OrdersController {
  * §6 scopes `sales` to "customers of own orders", which has no column on
  * `sales.customers` to hang it on — the agent who first took someone's call does not own
  * the relationship. So the scope is applied as an EXISTS over the orders the caller
- * reaches, in `CustomersService`. See the comment there: mapping it onto a customer
+ * reaches, in `CustomerListService`. See the comment there: mapping it onto a customer
  * column would have made "own" either meaningless or wrong.
  */
 @Controller('v1/customers')
 export class CustomersController {
   constructor(
     private readonly customers: CustomersService,
+    private readonly customerList: CustomerListService,
     private readonly desk: DeskService,
     private readonly profiles: BuyerProfileService,
   ) {}
@@ -630,7 +633,35 @@ export class CustomersController {
   @Get()
   async list(@Req() request: FastifyRequest, @Query() query: unknown) {
     const parsed = parse(customerQuerySchema, query ?? {});
-    return this.customers.list(requireContext(request), request, parsed);
+    return this.customerList.list(requireContext(request), request, parsed);
+  }
+
+  /** The sizes the list can be narrowed to (D-1079). */
+  @RequireAbility('read', 'Customer')
+  @Get('sizes')
+  async sizes(@Req() request: FastifyRequest) {
+    return this.customerList.sizes(requireContext(request), request);
+  }
+
+  /**
+   * The list as a file (D-1079): `export BuyerExport`, like the buyer list's, because it is the
+   * same kind of thing, everybody's numbers. Sent with `@Res()` beside its row count.
+   */
+  @RequireAbility('export', 'BuyerExport')
+  @Get('export')
+  async export(
+    @Req() request: FastifyRequest,
+    @Query() query: unknown,
+    @Res() reply: FastifyReply,
+  ) {
+    const parsed = parse(customerExportQuerySchema, query ?? {});
+    const file = await this.customerList.export(requireContext(request), request, parsed);
+    await reply
+      .header('content-type', file.contentType)
+      .header('content-disposition', `attachment; filename="${file.filename}"`)
+      .header('x-row-count', String(file.rows))
+      .header('cache-control', 'no-store')
+      .send(file.bytes);
   }
 
   /**

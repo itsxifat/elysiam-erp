@@ -1033,6 +1033,7 @@ interface CourierAdapter {
   - a daily job at 09:00 Asia/Dhaka issues a personal promo code and sends a notification
   - it runs at most once per customer per occasion per year
 - Re-engagement lists (no purchase in N days, plus filters) export to CSV, and from Phase 3 to a Meta custom audience using hashed phones.
+- **Customers by size** (D-1079): the Customers list (`GET /v1/customers?sizes=M,XL`) narrows to those who bought any of the chosen sizes, shows the sizes each one bought, and counts them. The sizes offered are the ones the brand's variants carry (`GET /v1/customers/sizes`), one per code across its size lists. A piece counts while its order is on the way (`ON_THE_WAY_STATUSES`) and, once the parcel has its outcome, while the buyer holds it (the line's delivered quantity). `GET /v1/customers/export` is the filtered list as CSV or Excel: `export BuyerExport`, audited, capped like the buyer list, without numbers that opted out.
 
 ### Notifications (`notify`)
 

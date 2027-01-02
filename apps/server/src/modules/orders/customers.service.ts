@@ -13,7 +13,7 @@ import { checkedArea } from './area.helpers.js';
 import * as repo from './orders.repository.js';
 import { mapOrderErrors, OrdersError } from './orders.errors.js';
 import type { CustomerAddressInput, CustomerAddressView } from '@elysium/contracts/customers';
-import type { CreateCustomerInput, CustomerQuery, UpdateCustomerInput } from './orders.schemas.js';
+import type { CreateCustomerInput, UpdateCustomerInput } from './orders.schemas.js';
 
 /**
  * Buyers (architecture §9 "Customers").
@@ -93,67 +93,8 @@ export class CustomersService {
     @Inject(IAM_API) private readonly iam: IamApi,
   ) {}
 
-  async list(context: ActiveContext, request: object, query: CustomerQuery) {
-    /*
-     * §6 gives sales `read Customer` at `own` scope: "customers of own orders".
-     *
-     * A customer row has no `created_by` of its own that means anything useful — the
-     * agent who first took their call is not who owns the relationship — so the scope is
-     * applied through the orders the caller owns. That is why the filter is an EXISTS
-     * over `sales.orders` rather than a column on `sales.customers`: the scope is a fact
-     * about the orders, and mapping it onto a customer column would have made "own"
-     * either meaningless or wrong.
-     */
-    const orderScope = scopeWhere(request, {
-      createdBy: sql`o.created_by`,
-      assignedTo: sql`o.assigned_to`,
-      branchId: sql`o.branch_id`,
-    });
-    // As in `assertVisible`: the EXISTS is what "customers of own orders" means, and a
-    // caller whose cell is `org` must still see a buyer who has not ordered yet.
-    const visible =
-      scopeOf(request).kind === 'all'
-        ? sql`true`
-        : sql`(
-            exists (
-              select 1 from sales.orders o
-              where o.org_id = c.org_id and o.customer_id = c.id and ${orderScope}
-            )
-            or not exists (
-              select 1 from sales.orders o
-              where o.org_id = c.org_id and o.customer_id = c.id
-            )
-          )`;
-
-    return withOrg({ orgId: context.orgId, userId: context.userId }, async (tx) => {
-      const rows = await tx.execute<repo.CustomerRow>(sql`
-        select c.id, c.phone_e164, c.name, c.birthday, c.anniversary, c.gender,
-               c.age_band, c.profession, c.tags, c.notes, c.orders_total, c.delivered_count,
-               c.returned_count, c.cancelled_count, c.ltv_poisha, c.first_order_at, c.last_order_at,
-               c.merged_into_customer_id
-        from sales.customers c
-        where c.org_id = ${context.orgId}
-          -- M48 (D-884): a merged record is reached through the one it joined.
-          and c.merged_into_customer_id is null
-          and ${
-            query.q === undefined
-              ? sql`true`
-              : // M48 (D-877): any number the person uses now, not only the primary.
-                sql`(c.name ilike ${`%${query.q}%`} or exists (
-                    select 1 from sales.customer_phones p
-                    where p.org_id = c.org_id and p.customer_id = c.id and p.retired_at is null
-                      and p.phone_e164 ilike ${`%${query.q}%`}))`
-          }
-          and ${visible}
-        order by c.last_order_at desc nulls last, c.created_at desc
-        limit ${query.limit} offset ${query.offset}
-      `);
-      return { items: [...rows].map(toCustomerView) };
-    });
-  }
-
   /**
-   * The same EXISTS, for one buyer.
+   * The list's reach (`CustomerListService.reach`), for one buyer.
    *
    * A list that filters and a `GET /:id` that does not is the commonest shape of this
    * bug: the index respects §6 and the detail page hands over any row to anyone who can
